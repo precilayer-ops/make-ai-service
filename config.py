@@ -33,11 +33,13 @@ class Settings(BaseSettings):
     INSTANCE_NAME: str = "PIPL"
     ENVIRONMENT: str = "development"
     LOG_LEVEL: str = "info"
+    JWT_KEY: str = ""
+    ALLOWED_ORIGINS: Optional[str] = None
 
-    # Google Gemini AI
+    # Google Gemini AI (must be supplied via .env* / environment; never hardcode credentials)
     GEMINI_API_KEY: str = ""
-    GEMINI_FLASH_MODEL: str = "gemini-3.5-flash"
-    GEMINI_PRO_MODEL: str = "gemini-2.5-pro"
+    GEMINI_FLASH_MODEL: str = "gemini-3.1-flash-lite"
+    GEMINI_PRO_MODEL: str = "gemini-4-argon"
 
     # AWS Credentials
     AWS_REGION: str = "ap-south-1"
@@ -46,11 +48,15 @@ class Settings(BaseSettings):
     S3_QUOTATION_BUCKET: Optional[str] = None
     S3_QUAOAR_BUCKET: Optional[str] = None
 
-    # Database URIs
+    # Database URIs & Optional Explicit DB Names
     ERP_MONGO_URI: str = "mongodb://localhost:27017/erp?readPreference=secondaryPreferred"
     SC_MONGO_URI: Optional[str] = "mongodb://localhost:27017/sc?readPreference=secondaryPreferred"
     MES_MONGO_URI: str = "mongodb://localhost:27017/mes?readPreference=secondaryPreferred"
     AI_CHAT_MONGO_URI: str = "mongodb://localhost:27017/ai_service"
+    ERP_DB_NAME: Optional[str] = None
+    SC_DB_NAME: Optional[str] = None
+    MES_DB_NAME: Optional[str] = None
+    AI_CHAT_DB_NAME: Optional[str] = None
 
     # Quaoar CAD Microservice
     QUAOAR_URL: str = "http://localhost:4004"

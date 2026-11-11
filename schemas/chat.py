@@ -1,4 +1,4 @@
-from typing import List, Optional, Literal
+from typing import Any, Dict, List, Optional, Literal
 from pydantic import BaseModel, Field
 
 
@@ -8,6 +8,10 @@ class ChatMessage(BaseModel):
         description="Role of the message author. Note: 'assistant' is mapped to 'model' for Gemini."
     )
     content: str = Field(..., description="Text content of the message.")
+    files: Optional[List[Dict[str, Any]]] = Field(
+        default=None,
+        description="Optional list of attached files (drawings, PDFs, 3D STEP models, images)."
+    )
 
 
 class ChatRequest(BaseModel):
@@ -25,7 +29,7 @@ class ChatRequest(BaseModel):
     )
     model: Optional[str] = Field(
         default=None,
-        description="Gemini model override (defaults to gemini-2.5-flash)."
+        description="Gemini model override (defaults to configured GEMINI_FLASH_MODEL, e.g. gemini-3.1-flash-lite or gemini-3.8-flash)."
     )
     temperature: Optional[float] = Field(
         default=0.7,

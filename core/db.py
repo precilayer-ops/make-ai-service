@@ -1,6 +1,7 @@
 import logging
 from typing import Any, Optional, Set
 from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorDatabase
+from pymongo import MongoClient
 from config import settings
 
 logger = logging.getLogger("make_ai_service.db")
@@ -15,6 +16,7 @@ class ReadOnlyCollectionProxy:
     """
     Hard-boundary proxy intercepting any write, update, replace, or delete operations.
     Enforces the strict rule: NO WRITE OPERATIONS ALLOWED.
+    Works identically for both async Motor and synchronous PyMongo collections.
     """
     FORBIDDEN_OPERATIONS: Set[str] = {
         "insert_one", "insert_many",
@@ -34,30 +36,34 @@ class ReadOnlyCollectionProxy:
     def name(self) -> str:
         return self._collection.name
 
+    def _blocked_fn(self, name: str):
+        def forbidden_write(*args, **kwargs):
+            err_msg = (
+                f"[SECURITY VIOLATION - HARD RULE ENFORCED] "
+                f"Write operation '{name}' was BLOCKED on read-only database '{self._db_name}.{self._collection.name}'. "
+                f"Only READ operations (find, find_one, aggregate, count_documents) are permitted."
+            )
+            logger.error(err_msg)
+            raise ReadOnlySecurityViolation(err_msg)
+        return forbidden_write
+
     def __getattr__(self, name: str) -> Any:
         if name in self.FORBIDDEN_OPERATIONS:
-            def forbidden_write(*args, **kwargs):
-                err_msg = (
-                    f"[SECURITY VIOLATION - HARD RULE ENFORCED] "
-                    f"Write operation '{name}' was BLOCKED on read-only database '{self._db_name}.{self._collection.name}'. "
-                    f"Only READ operations (find, find_one, aggregate, count_documents) are permitted."
-                )
-                logger.error(err_msg)
-                raise ReadOnlySecurityViolation(err_msg)
-            return forbidden_write
-
+            return self._blocked_fn(name)
         return getattr(self._collection, name)
 
     def __getitem__(self, name: str) -> Any:
+        if name in self.FORBIDDEN_OPERATIONS:
+            return self._blocked_fn(name)
         return getattr(self._collection, name)
 
 
 class ReadOnlyDatabaseProxy:
     """
-    Wraps an AsyncIOMotorDatabase so that all collection accesses are automatically
-    intercepted and secured by ReadOnlyCollectionProxy.
+    Wraps an AsyncIOMotorDatabase or PyMongo Database so that all collection accesses
+    are automatically intercepted and secured by ReadOnlyCollectionProxy.
     """
-    def __init__(self, database: AsyncIOMotorDatabase):
+    def __init__(self, database: Any):
         self._database = database
 
     @property
@@ -77,10 +83,20 @@ class ReadOnlyDatabaseProxy:
             return forbidden_ddl
 
         attr = getattr(self._database, name)
-        # If accessing collection as an attribute (e.g. db.quotes or db.suppliers)
         if hasattr(attr, "find") and hasattr(attr, "insert_one"):
             return ReadOnlyCollectionProxy(attr, self._database.name)
         return attr
+
+
+def _resolve_db(client: Any, explicit_name: Optional[str], default_pipl: str, default_ndcs: str):
+    """Resolve database using explicit config name, URI default DB, or instance default."""
+    if explicit_name and explicit_name.strip():
+        return client[explicit_name.strip()]
+    try:
+        return client.get_default_database()
+    except Exception:
+        fallback = default_ndcs if "ndcs" in settings.INSTANCE_NAME.lower() else default_pipl
+        return client[fallback]
 
 
 class DatabaseManager:
@@ -90,6 +106,10 @@ class DatabaseManager:
         self.mes_client: Optional[AsyncIOMotorClient] = None
         self.ai_client: Optional[AsyncIOMotorClient] = None
 
+        # Synchronous PyMongo clients for Gemini function-calling tools
+        self._sync_erp_client: Optional[MongoClient] = None
+        self._sync_sc_client: Optional[MongoClient] = None
+
         # Protected read-only proxies
         self.erp_db: Optional[ReadOnlyDatabaseProxy] = None
         self.sc_db: Optional[ReadOnlyDatabaseProxy] = None
@@ -98,8 +118,43 @@ class DatabaseManager:
         # AI Chat Database (Read-write for chat history, messages, and uploaded context)
         self.ai_db: Optional[AsyncIOMotorDatabase] = None
 
+    def get_sync_erp_db(self) -> ReadOnlyDatabaseProxy:
+        """Return a strictly read-only synchronous PyMongo proxy for ERP analytics & CAD tools."""
+        if self._sync_erp_client is None:
+            self._sync_erp_client = MongoClient(
+                settings.ERP_MONGO_URI,
+                serverSelectionTimeoutMS=5000,
+                readPreference="secondaryPreferred",
+            )
+            logger.info("Initialized read-only synchronous ERP MongoClient.")
+        raw_db = _resolve_db(
+            self._sync_erp_client,
+            settings.ERP_DB_NAME,
+            "pipl-make-local",
+            "ndcs-make-local",
+        )
+        return ReadOnlyDatabaseProxy(raw_db)
+
+    def get_sync_sc_db(self) -> ReadOnlyDatabaseProxy:
+        """Return a strictly read-only synchronous PyMongo proxy for Supply Chain tools."""
+        if self._sync_sc_client is None:
+            uri = settings.SC_MONGO_URI or settings.ERP_MONGO_URI
+            self._sync_sc_client = MongoClient(
+                uri,
+                serverSelectionTimeoutMS=5000,
+                readPreference="secondaryPreferred",
+            )
+            logger.info("Initialized read-only synchronous SC MongoClient.")
+        raw_db = _resolve_db(
+            self._sync_sc_client,
+            settings.SC_DB_NAME,
+            "pipl-sc-local",
+            "ndcs-sc-local",
+        )
+        return ReadOnlyDatabaseProxy(raw_db)
+
     async def connect(self):
-        """Initialize connection pools to MongoDB databases."""
+        """Initialize connection pools and create required indexes on AI Chat store."""
         try:
             # 1. ERP Database (Strictly READ-ONLY query pool)
             if settings.ERP_MONGO_URI:
@@ -109,11 +164,12 @@ class DatabaseManager:
                     minPoolSize=2,
                     serverSelectionTimeoutMS=5000,
                 )
-                try:
-                    raw_erp_db = self.erp_client.get_default_database()
-                except Exception:
-                    default_erp = "ndcs-make-local" if "ndcs" in settings.INSTANCE_NAME.lower() else "pipl-make-local"
-                    raw_erp_db = self.erp_client[default_erp]
+                raw_erp_db = _resolve_db(
+                    self.erp_client,
+                    settings.ERP_DB_NAME,
+                    "pipl-make-local",
+                    "ndcs-make-local",
+                )
                 self.erp_db = ReadOnlyDatabaseProxy(raw_erp_db)
                 logger.info(f"Connected to ERP MongoDB database: {self.erp_db.name} [STRICT READ-ONLY ENFORCED]")
 
@@ -125,11 +181,12 @@ class DatabaseManager:
                     minPoolSize=2,
                     serverSelectionTimeoutMS=5000,
                 )
-                try:
-                    raw_sc_db = self.sc_client.get_default_database()
-                except Exception:
-                    default_sc_name = "ndcs-sc-local" if "ndcs" in settings.INSTANCE_NAME.lower() else "pipl-sc-local"
-                    raw_sc_db = self.sc_client[default_sc_name]
+                raw_sc_db = _resolve_db(
+                    self.sc_client,
+                    settings.SC_DB_NAME,
+                    "pipl-sc-local",
+                    "ndcs-sc-local",
+                )
                 self.sc_db = ReadOnlyDatabaseProxy(raw_sc_db)
                 logger.info(f"Connected to SC MongoDB database: {self.sc_db.name} [STRICT READ-ONLY ENFORCED]")
 
@@ -141,14 +198,16 @@ class DatabaseManager:
                     minPoolSize=2,
                     serverSelectionTimeoutMS=5000,
                 )
-                try:
-                    raw_mes_db = self.mes_client.get_default_database()
-                except Exception:
-                    raw_mes_db = self.mes_client["precilayer-mes-dev"]
+                raw_mes_db = _resolve_db(
+                    self.mes_client,
+                    settings.MES_DB_NAME,
+                    "precilayer-mes-dev",
+                    "precilayer-mes-dev",
+                )
                 self.mes_db = ReadOnlyDatabaseProxy(raw_mes_db)
                 logger.info(f"Connected to MES MongoDB database: {self.mes_db.name} [STRICT READ-ONLY ENFORCED]")
 
-            # 4. AI Service Database (For chat history, saved quotes, cache)
+            # 4. AI Service Database (Read-write for chat history, saved quotes, cache)
             if settings.AI_CHAT_MONGO_URI:
                 self.ai_client = AsyncIOMotorClient(
                     settings.AI_CHAT_MONGO_URI,
@@ -156,26 +215,28 @@ class DatabaseManager:
                     minPoolSize=2,
                     serverSelectionTimeoutMS=5000,
                 )
-                try:
-                    self.ai_db = self.ai_client.get_default_database()
-                except Exception:
-                    default_db_name = "ndcs-ai-service-local" if "ndcs" in settings.INSTANCE_NAME.lower() else "pipl-ai-service-local"
-                    self.ai_db = self.ai_client[default_db_name]
-                logger.info(f"Connected to AI Chat MongoDB database: {self.ai_db.name}")
+                self.ai_db = _resolve_db(
+                    self.ai_client,
+                    settings.AI_CHAT_DB_NAME,
+                    "pipl-ai-service-local",
+                    "ndcs-ai-service-local",
+                )
+                await self.ai_db["conversations"].create_index([("user_id", 1), ("updated_at", -1)], background=True)
+                await self.ai_db["messages"].create_index([("conversation_id", 1), ("created_at", 1)], background=True)
+                await self.ai_db["audit_logs"].create_index([("user_id", 1), ("created_at", -1)], background=True)
+                await self.ai_db["audit_logs"].create_index([("created_at", -1)], background=True)
+                logger.info(f"Connected to AI Chat MongoDB database: {self.ai_db.name} (indexes ensured)")
 
         except Exception as e:
             logger.error(f"Error connecting to MongoDB: {str(e)}")
 
     async def disconnect(self):
         """Close all connection pools."""
-        if self.erp_client:
-            self.erp_client.close()
-        if self.sc_client:
-            self.sc_client.close()
-        if self.mes_client:
-            self.mes_client.close()
-        if self.ai_client:
-            self.ai_client.close()
+        for attr in ("erp_client", "sc_client", "mes_client", "ai_client", "_sync_erp_client", "_sync_sc_client"):
+            client = getattr(self, attr, None)
+            if client:
+                client.close()
+                setattr(self, attr, None)
         logger.info("All MongoDB connection pools closed.")
 
 
