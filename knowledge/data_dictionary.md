@@ -8,9 +8,9 @@ This document serves as the ground-truth schema registry and relational referenc
 
 | Subsystem | Primary Database (PIPL) | Primary Database (NDCS) | Key Domain Responsibility | Port |
 | :--- | :--- | :--- | :--- | :--- |
-| **ERP** | `pipl-make-local` | `ndcs-make-local` | Customer Quotes, Confirmed Sales Orders, Invoices, Customers, Material Library | 7000 / 4006 |
-| **Supply Chain (SC)** | `pipl-sc-local` | `ndcs-sc-local` | Vendor Purchase Orders (POs), Supplier Companies, Bills, Supplier RFQ Offers | 7001 / 4006 |
-| **MES** | `precilayer-mes-dev` | `ndcs-mes-dev` | Factory Operations, CNC Workcenters, Quality Control, Job Card Routing | N/A |
+| **MAKE (ERP)** | `pipl-make-local` | `ndcs-make-local` | Customer Quotes, Confirmed Sales Orders, Invoices, Customers, Material Library (Read-Only) | 7000 / 4006 |
+| **Supply Chain (SC)** | `pipl-sc-local` | `ndcs-sc-local` | Vendor Purchase Orders (POs), Supplier Companies, Bills, Supplier RFQ Offers (Read-Only) | 7001 / 4006 |
+| **MES** | `precilayer-manage-local` | `precilayer-mes-dev` | Shop-Floor WIP (`pl_projects`), Machines (`pl_machines`), `timelogs`, `downtimelogs`, `pl_ncrs`, `pl_capas`, Raw Stock & Tooling (Read-Only) | N/A |
 | **AI Microservice** | `pipl-ai-service-local` | `ndcs-ai-service-local`| Chat conversations, messages, file metadata, usage analytics | 4006 / 4007 |
 
 ---

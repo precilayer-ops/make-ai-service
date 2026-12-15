@@ -145,11 +145,11 @@ class TestAuthAndSecurity(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(forbidden.intersection(rec.keys()), set())
 
     def test_context_window_capped_at_latest_12_turns(self):
-        from core.gemini_client import gemini_manager
+        from core.llm_router import llm_router
 
         orig_env = settings.ENVIRONMENT
         orig_ai_db = db_manager.ai_db
-        orig_stream = gemini_manager.generate_chat_stream
+        orig_stream = llm_router.generate_chat_stream
         conv_api._mem_conversations.clear()
         conv_api._mem_messages.clear()
         captured_batches = []
@@ -162,7 +162,7 @@ class TestAuthAndSecurity(unittest.IsolatedAsyncioTestCase):
         try:
             settings.ENVIRONMENT = "development"
             db_manager.ai_db = None
-            gemini_manager.generate_chat_stream = fake_stream
+            llm_router.generate_chat_stream = fake_stream
 
             tok = jwt.encode({"_id": "ctx_admin", "userType": "admin"}, settings.JWT_KEY, algorithm="HS256")
             hdr = {"Authorization": f"Bearer {tok}"}
@@ -198,7 +198,7 @@ class TestAuthAndSecurity(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(captured_batches[0][0], "Turn 4")
             self.assertEqual(captured_batches[0][-1], "Turn 15")
         finally:
-            gemini_manager.generate_chat_stream = orig_stream
+            llm_router.generate_chat_stream = orig_stream
             settings.ENVIRONMENT = orig_env
             db_manager.ai_db = orig_ai_db
             conv_api._mem_conversations.clear()

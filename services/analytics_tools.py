@@ -6,7 +6,7 @@ import time
 from typing import Any, Dict, List, Optional
 from bson import ObjectId
 from config import settings
-from core.db import db_manager
+from core.db import db_manager, serialize_mongo
 
 logger = logging.getLogger("make_ai_service.analytics")
 
@@ -14,13 +14,18 @@ _currency_cache: Dict[str, Any] = {"value": None, "expires_at": 0.0}
 
 
 def get_analytics_db():
-    """Return read-only ERP database proxy via centralized DatabaseManager."""
+    """Return read-only MAKE (ERP) database proxy via centralized DatabaseManager."""
     return db_manager.get_sync_erp_db()
 
 
 def get_sc_analytics_db():
-    """Return read-only Supply Chain database proxy via centralized DatabaseManager."""
+    """Return read-only Supply Chain (SC) database proxy via centralized DatabaseManager."""
     return db_manager.get_sync_sc_db()
+
+
+def get_mes_analytics_db():
+    """Return read-only MES database proxy via centralized DatabaseManager."""
+    return db_manager.get_sync_mes_db()
 
 
 def get_org_currency() -> Dict[str, str]:
@@ -44,19 +49,6 @@ def get_org_currency() -> Dict[str, str]:
     default_code = "INR" if "pipl" in settings.INSTANCE_NAME.lower() else "USD"
     default_symbol = "₹" if default_code == "INR" else "$"
     return {"currency": default_code, "currency_symbol": default_symbol}
-
-
-def serialize_mongo(obj: Any) -> Any:
-    """Helper to convert MongoDB BSON types to JSON serializable objects."""
-    if isinstance(obj, ObjectId):
-        return str(obj)
-    if isinstance(obj, datetime):
-        return obj.isoformat()
-    if isinstance(obj, list):
-        return [serialize_mongo(item) for item in obj]
-    if isinstance(obj, dict):
-        return {k: serialize_mongo(v) for k, v in obj.items()}
-    return obj
 
 
 def _year_date_match(year: Optional[int]) -> Dict[str, Any]:
@@ -492,53 +484,73 @@ def query_database_records(
     collection_name: str,
     filter_json: str = "{}",
     projection_fields: str = "",
-    limit: int = 15
+    limit: int = 15,
+    database: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
-    Execute a flexible, strictly read-only query on any ERP or Supply Chain collection.
-    Use this tool when the user asks about specific records, invoices, purchase orders,
-    suppliers, users, parts, materials, or custom entity details not covered by aggregate summaries.
+    Execute a flexible, strictly read-only query on any MAKE (ERP), Supply Chain (SC), or MES collection.
+    Use this tool when the user asks about specific records across the 3 connected read-only databases
+    not covered by aggregate summary tools.
 
     Available collections:
-    ERP:
+    MAKE (ERP):
     - 'quotes': Customer RFQs and confirmed sales orders (fields: RefId, myorders, price1, status, userId, createdAt)
     - 'invoices': Billing invoices (fields: invoiceNumber, invoiceTotalAmount, status, isPaid, userId, createdAt)
     - 'users': Customer and admin users (fields: firstName, lastName, email, companySiteId)
     - 'companies': Customer company accounts (fields: companyName, country, currency, status)
     - 'stockitems': Raw material and tooling inventory
 
-    Supply Chain:
+    Supply Chain (SC):
     - 'purchaseorders': Supplier purchase orders (fields: pORefId, totalAmount, status, supplierId, createdAt)
     - 'suppliercompanies' (or 'suppliers'): Approved manufacturing vendors and subcontractors
     - 'bills': Supplier bills (fields: billNumber, purchaseOrderId, billTotalAmount, status)
     - 'supplierrfqoffers': Supplier RFQ quotes
     - 'poissues': Purchase order quality or delay issues
 
+    MES:
+    - 'pl_projects', 'pl_job_orders': Shop-floor jobs/projects, status, operations, quantities
+    - 'pl_machines': Shop machines (`code`, `name`, `status`, `hourlyRate`, `controllerBrand`)
+    - 'timelogs', 'downtimelogs': Operator clock logs and machine downtime events
+    - 'pl_ncrs', 'pl_capas', 'qualityinspections': Quality nonconformances, CAPAs, and inspections
+    - 'pl_raw_materials', 'pl_tool_assemblies', 'pl_pm_work_orders': Stock, tooling crib, and maintenance
+
     Args:
-        collection_name: The MongoDB collection to query (e.g. 'invoices', 'quotes', 'users', 'companies', 'purchaseorders', 'suppliercompanies').
+        collection_name: The MongoDB collection to query (e.g. 'invoices', 'purchaseorders', 'pl_projects', 'pl_ncrs').
         filter_json: A valid JSON string containing the MongoDB query filter (e.g. '{"status": "sent"}' or '{}').
         projection_fields: Comma-separated list of field names to return (e.g. 'pORefId, totalAmount, status').
         limit: Maximum number of records to return (default 15, max 50).
+        database: Optional target DB override: 'make' (or 'erp'), 'sc', or 'mes'. Auto-detected when omitted.
 
     Returns:
         A list of matching records with ObjectIds serialized as strings.
     """
     try:
-        # Route to Supply Chain database for SC collections
+        coll_clean = collection_name.strip().lower()
+        if coll_clean in {"sessions"}:
+            return {"error": f"Collection '{coll_clean}' is restricted for security.", "instance": settings.INSTANCE_NAME}
+
         sc_collections = {
             "purchaseorders", "bills", "suppliercompanies", "supplierrfqoffers",
-            "poissues", "suppliers", "supplierusers"
+            "poissues", "suppliers", "supplierusers",
         }
-        coll_clean = collection_name.strip().lower()
+        mes_collections = {
+            "timelogs", "downtimelogs", "qualityinspections", "activitylogs",
+            "nonconformances", "capas", "joborders", "parts",
+        }
+        db_override = (database or "").strip().lower()
 
-        if coll_clean in sc_collections:
-            target_coll = "suppliercompanies" if coll_clean == "suppliers" else coll_clean
+        if db_override == "mes" or (not db_override and (coll_clean in mes_collections or coll_clean.startswith(("pl_", "recovery_")))):
+            db = get_mes_analytics_db()
+            coll = db[collection_name.strip()]
+            source_db = "MES"
+        elif db_override == "sc" or (not db_override and coll_clean in sc_collections):
+            target_coll = "suppliercompanies" if coll_clean == "suppliers" else collection_name.strip()
             db = get_sc_analytics_db()
             coll = db[target_coll]
             source_db = "Supply Chain"
         else:
             db = get_analytics_db()
-            coll = db[collection_name]
+            coll = db[collection_name.strip()]
             source_db = "ERP"
 
         try:
@@ -549,7 +561,7 @@ def query_database_records(
         SENSITIVE_FIELD_BLACKLIST = {
             "password", "salt", "token", "resetPasswordToken", "resetPasswordExpires",
             "otp", "secretKey", "accessToken", "refreshToken", "hashedPassword",
-            "bankAccount", "bankDetails", "creditCard"
+            "bankAccount", "bankDetails", "creditCard", "session",
         }
 
         proj = None
@@ -558,10 +570,10 @@ def query_database_records(
             if fields:
                 proj = {f: 1 for f in fields if f not in SENSITIVE_FIELD_BLACKLIST}
         elif coll_clean in ("users", "supplierusers"):
-            # Enforce safe default projection on user accounts
+            # Enforce safe default projection on user accounts across MAKE, SC, and MES
             proj = {
-                "firstName": 1, "lastName": 1, "email": 1, "userType": 1,
-                "companySiteId": 1, "status": 1, "createdAt": 1
+                "firstName": 1, "lastName": 1, "username": 1, "email": 1, "userType": 1,
+                "role": 1, "companySiteId": 1, "status": 1, "createdAt": 1,
             }
 
         docs_cursor = coll.find(filt, proj).limit(min(limit, 50))
@@ -574,8 +586,8 @@ def query_database_records(
                     if k in SENSITIVE_FIELD_BLACKLIST or "password" in k.lower() or "secret" in k.lower() or "token" in k.lower():
                         d.pop(k, None)
 
-        # If querying purchaseorders, enrich with supplier company name via targeted $in lookup
-        if coll_clean == "purchaseorders" and docs:
+        # If querying SC purchaseorders, enrich with supplier company name via targeted $in lookup
+        if source_db == "Supply Chain" and coll_clean == "purchaseorders" and docs:
             sc_db = get_sc_analytics_db()
             supplier_oids = []
             for d in docs:
@@ -610,24 +622,34 @@ def query_database_records(
         return {"error": str(e), "instance": settings.INSTANCE_NAME}
 
 
-def get_knowledge_reference(topic: str = "all") -> Dict[str, Any]:
+def get_knowledge_reference(topic: str = "all", query: Optional[str] = None) -> Dict[str, Any]:
     """
-    Retrieve operational knowledge, database schema definitions, business rules,
-    or manufacturing standards from the system knowledge base.
-    Use this tool whenever you need exact field definitions, relational schema mappings,
-    status lifecycles (e.g. PO statuses, confirmed order criteria), or standard tolerances.
+    Search or retrieve operational knowledge, company lead times, quoting policies,
+    database schema definitions, business rules, or manufacturing standards from the
+    system knowledge base.
+    Prefer passing `query` with specific keywords (e.g. 'rush lead time anodize',
+    'setup amortization', 'confirmed order') to fetch only the relevant sections; or
+    pass `topic` matching any loaded topic listed in the system prompt's Knowledge Base index.
 
     Args:
-        topic: The knowledge topic to query: 'data_dictionary', 'business_rules', 'manufacturing_standards', or 'all'.
+        topic: Topic name from the Available Knowledge Base Topics index, or 'all' (default).
+        query: Optional keyword search phrase to retrieve the most relevant matching sections.
 
     Returns:
-        Structured text containing the ground-truth reference material.
+        Dictionary containing matching reference content and available topic names.
     """
-    from core.knowledge_base import get_full_knowledge
-    content = get_full_knowledge(topic)
+    from core.knowledge_base import get_full_knowledge, get_knowledge_cache, search_knowledge
+
+    available_topics = sorted(get_knowledge_cache().keys())
+    if query and query.strip():
+        content = search_knowledge(query=query, topic=topic)
+    else:
+        content = get_full_knowledge(topic)
     return {
         "instance": settings.INSTANCE_NAME,
         "topic": topic,
+        "query": query,
+        "available_topics": available_topics,
         "content": content
     }
 
@@ -749,8 +771,9 @@ def get_manufacturing_master_data(
         return {"error": str(e), "instance": settings.INSTANCE_NAME}
 
 
-# Active analytical tools available to Gemini Function Calling
+# Active analytical tools available to AI Function Calling across MAKE (ERP), SC, and MES
 from services.cad_estimator import estimate_cad_part_cost
+from services.mes_tools import MES_TOOLS
 
 ERP_ANALYTICS_TOOLS = [
     get_customer_order_rankings,
@@ -760,5 +783,6 @@ ERP_ANALYTICS_TOOLS = [
     get_manufacturing_master_data,
     get_knowledge_reference,
     query_database_records,
-    estimate_cad_part_cost
+    estimate_cad_part_cost,
+    *MES_TOOLS,
 ]

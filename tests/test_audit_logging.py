@@ -115,7 +115,7 @@ class TestAuditLogging(unittest.TestCase):
             real_ai_db = db_manager.ai_db
             try:
                 db_manager.ai_db = fake_ai_db
-                with patch("api.v1.chat.gemini_manager.generate_chat", new=AsyncMock(return_value=mocked_resp)):
+                with patch("api.v1.chat.llm_router.generate_chat", new=AsyncMock(return_value=mocked_resp)):
                     res = client.post("/api/v1/ai/chat", json={"prompt": "Speed?"}, headers=headers)
                 self.assertEqual(res.status_code, 200)
                 docs = fake_ai_db["audit_logs"].docs

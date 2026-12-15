@@ -8,6 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from config import settings
 from core.db import db_manager
 from core.gemini_client import gemini_manager
+from core.llm_router import llm_router
 from api.v1.router import api_v1_router
 
 logging.basicConfig(
@@ -121,6 +122,8 @@ async def health_check():
             "erp_database": "connected" if erp_connected else "disconnected",
             "sc_database": "connected" if sc_connected else "disconnected",
             "mes_database": "connected" if mes_connected else "disconnected",
+            "bedrock_api": "configured" if llm_router.is_bedrock_configured() else "credentials_not_set",
+            "bedrock_region": settings.BEDROCK_AWS_REGION,
             "gemini_api": "ready" if gemini_ready else "key_missing_or_uninitialized",
             "quaoar_url": settings.QUAOAR_URL
         }

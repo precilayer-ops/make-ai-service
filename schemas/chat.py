@@ -29,7 +29,11 @@ class ChatRequest(BaseModel):
     )
     model: Optional[str] = Field(
         default=None,
-        description="Gemini model override (defaults to configured GEMINI_FLASH_MODEL, e.g. gemini-3.1-flash-lite or gemini-3.8-flash)."
+        description="Optional model or Bedrock inference profile override (e.g. global.anthropic.claude-sonnet-5-5 or gemini-3.1-flash-lite)."
+    )
+    provider_mode: Optional[Literal["auto", "fast", "engineering", "bedrock", "gemini"]] = Field(
+        default=None,
+        description="Optional routing tier: 'auto', 'fast', 'engineering', 'bedrock', or 'gemini'."
     )
     temperature: Optional[float] = Field(
         default=0.7,

@@ -24,6 +24,7 @@ from fastapi.responses import StreamingResponse
 from config import settings
 from core.db import db_manager
 from core.gemini_client import gemini_manager, get_system_instruction_async
+from core.llm_router import llm_router
 from schemas.chat import ChatMessage
 from services.audit_logger import audited_sse_stream
 from schemas.conversation import (
@@ -536,10 +537,11 @@ async def send_message_stream(
     }
     return StreamingResponse(
         audited_sse_stream(
-            gemini_manager.generate_chat_stream(
+            llm_router.generate_chat_stream(
                 messages=history_messages,
                 system_instruction=resolved_system_instruction,
                 model=req.model,
+                provider_mode=req.provider_mode,
             ),
             user=current_user,
             endpoint=f"/api/v1/ai/conversations/{conversation_id}/messages",

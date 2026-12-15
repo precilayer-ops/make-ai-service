@@ -7,6 +7,7 @@ from fastapi.responses import StreamingResponse
 from api.deps import get_current_user
 from config import settings
 from core.gemini_client import gemini_manager
+from core.llm_router import llm_router
 from schemas.chat import ChatRequest, ChatResponse
 from services.audit_logger import audited_sse_stream, record_audit_log
 
@@ -37,12 +38,13 @@ async def chat_completion(
 
     start_time = time.perf_counter()
     try:
-        response = await gemini_manager.generate_chat(
+        response = await llm_router.generate_chat(
             prompt=request.prompt,
             messages=request.messages,
             system_instruction=request.system_instruction,
             model=request.model,
-            temperature=request.temperature
+            temperature=request.temperature,
+            provider_mode=request.provider_mode,
         )
         await record_audit_log(
             user=current_user,
@@ -110,12 +112,13 @@ async def chat_stream(
 
     return StreamingResponse(
         audited_sse_stream(
-            gemini_manager.generate_chat_stream(
+            llm_router.generate_chat_stream(
                 prompt=request.prompt,
                 messages=request.messages,
                 system_instruction=request.system_instruction,
                 model=request.model,
-                temperature=request.temperature
+                temperature=request.temperature,
+                provider_mode=request.provider_mode,
             ),
             user=current_user,
             endpoint="/api/v1/ai/chat/stream",
@@ -153,7 +156,7 @@ async def test_stream(
 
     return StreamingResponse(
         audited_sse_stream(
-            gemini_manager.generate_chat_stream(prompt=prompt),
+            llm_router.generate_chat_stream(prompt=prompt),
             user=current_user,
             endpoint="/api/v1/ai/chat/stream/test",
         ),
