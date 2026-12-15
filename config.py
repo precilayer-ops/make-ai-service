@@ -8,7 +8,17 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 
 def get_env_file() -> str:
-    """Determine which .env file to load based on INSTANCE or NODE_ENV."""
+    """Determine which .env file to load based on INSTANCE, NODE_ENV, or ENVIRONMENT."""
+    node_env = os.getenv("NODE_ENV", os.getenv("ENVIRONMENT", "")).strip().lower()
+    if node_env in ("development", "dev"):
+        dev_file = os.path.join(BASE_DIR, ".env.development")
+        if os.path.exists(dev_file):
+            return dev_file
+    elif node_env in ("production", "prod"):
+        prod_file = os.path.join(BASE_DIR, ".env.production")
+        if os.path.exists(prod_file):
+            return prod_file
+
     env = os.getenv("INSTANCE", os.getenv("NODE_ENV", "local")).lower()
     if "pipl" in env:
         target = os.path.join(BASE_DIR, ".env.pipl")
@@ -16,9 +26,13 @@ def get_env_file() -> str:
         target = os.path.join(BASE_DIR, ".env.ndcs")
     else:
         target = os.path.join(BASE_DIR, ".env")
-        if not os.path.exists(target):
-            target = os.path.join(BASE_DIR, ".env.example")
-    return target
+    if os.path.exists(target):
+        return target
+    for fallback in (".env.development", ".env", ".env.example"):
+        candidate = os.path.join(BASE_DIR, fallback)
+        if os.path.exists(candidate):
+            return candidate
+    return os.path.join(BASE_DIR, ".env.example")
 
 
 class Settings(BaseSettings):

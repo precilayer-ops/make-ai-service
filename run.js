@@ -24,6 +24,7 @@ console.log(`[make-ai-service] Using Python: ${pythonBin}`);
 
 const env = {
   ...process.env,
+  NODE_ENV: process.env.NODE_ENV || "development",
   INSTANCE: instanceName,
   PORT: String(port),
   PYTHONUNBUFFERED: "1",
