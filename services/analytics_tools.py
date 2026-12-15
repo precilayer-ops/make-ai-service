@@ -773,6 +773,8 @@ def get_manufacturing_master_data(
 
 # Active analytical tools available to AI Function Calling across MAKE (ERP), SC, and MES
 from services.cad_estimator import estimate_cad_part_cost
+from services.cam_advisor import CAM_ADVISOR_TOOLS
+from services.cross_db_tools import CROSS_DB_TOOLS
 from services.mes_tools import MES_TOOLS
 
 ERP_ANALYTICS_TOOLS = [
@@ -785,4 +787,6 @@ ERP_ANALYTICS_TOOLS = [
     query_database_records,
     estimate_cad_part_cost,
     *MES_TOOLS,
+    *CROSS_DB_TOOLS,
+    *CAM_ADVISOR_TOOLS,
 ]
