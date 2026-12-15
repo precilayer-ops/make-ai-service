@@ -56,8 +56,14 @@ class Settings(BaseSettings):
     AWS_REGION: str = "ap-south-1"
     AWS_ACCESS_KEY_ID: Optional[str] = None
     AWS_SECRET_ACCESS_KEY: Optional[str] = None
-    S3_QUOTATION_BUCKET: Optional[str] = None
-    S3_QUAOAR_BUCKET: Optional[str] = None
+    S3_QUOTATION_BUCKET: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("S3_QUOTATION_BUCKET", "AWS_USER_FILE_BUCKET_NAME"),
+    )
+    S3_QUAOAR_BUCKET: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("S3_QUAOAR_BUCKET", "AWS_S3_QUAOAR_BUCKET_NAME"),
+    )
 
     # Database URIs & Optional Explicit DB Names (100% Read-Only on MAKE, SC, MES)
     MAKE_MONGO_URI: str = Field(
