@@ -29,11 +29,11 @@ class ChatRequest(BaseModel):
     )
     model: Optional[str] = Field(
         default=None,
-        description="Optional model or Bedrock inference profile override (e.g. global.anthropic.claude-sonnet-5-5 or gemini-3.1-flash-lite)."
+        description="Optional Bedrock inference profile override (e.g. apac.amazon.nova-pro-v1:0 or global.anthropic.claude-sonnet-4-6)."
     )
-    provider_mode: Optional[Literal["auto", "fast", "engineering", "bedrock", "gemini"]] = Field(
+    provider_mode: Optional[Literal["auto", "fast", "engineering", "bedrock"]] = Field(
         default=None,
-        description="Optional routing tier: 'auto', 'fast', 'engineering', 'bedrock', or 'gemini'."
+        description="Optional routing tier: 'auto', 'fast', 'engineering', or 'bedrock'."
     )
     temperature: Optional[float] = Field(
         default=0.7,
@@ -53,6 +53,7 @@ class ChatResponse(BaseModel):
     output_tokens: int = Field(default=0, description="Total output tokens generated across tool rounds.")
     total_tokens: int = Field(default=0, description="Total tokens consumed (input + output).")
     tool_calls_count: int = Field(default=0, description="Number of tool invocations executed in this turn.")
+    tool_names: List[str] = Field(default_factory=list, description="Names of tools invoked during this turn.")
 
 
 class StreamChunk(BaseModel):

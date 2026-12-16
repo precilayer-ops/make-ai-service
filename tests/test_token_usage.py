@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from api.v1.metrics import get_usage_metrics
+from api.v1.metrics import get_ai_service_health, get_usage_metrics
 from services.audit_logger import audited_sse_stream, estimate_cost_usd, record_audit_log
 
 
@@ -48,6 +48,7 @@ class TestTokenCostAndAudit(unittest.IsolatedAsyncioTestCase):
                 output_tokens=300,
                 total_tokens=1800,
                 tool_calls_count=2,
+                tool_names=["estimate_cad_part_cost", "get_cam_setup_and_tooling_advice"],
             )
 
         mock_col.insert_one.assert_awaited_once()
@@ -58,6 +59,7 @@ class TestTokenCostAndAudit(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(doc["output_tokens"], 300)
         self.assertEqual(doc["total_tokens"], 1800)
         self.assertEqual(doc["tool_calls_count"], 2)
+        self.assertEqual(doc["tool_names"], ["estimate_cad_part_cost", "get_cam_setup_and_tooling_advice"])
         self.assertGreater(doc["estimated_cost_usd"], 0.0)
 
     async def test_audited_sse_stream_captures_usage_chunk(self):
@@ -107,6 +109,9 @@ class TestUsageMetricsEndpoint(unittest.IsolatedAsyncioTestCase):
             {
                 "_id": None,
                 "requests": 5,
+                "success_count": 4,
+                "error_count": 1,
+                "cancelled_count": 0,
                 "input_tokens": 4000,
                 "output_tokens": 1000,
                 "total_tokens": 5000,
@@ -137,12 +142,16 @@ class TestUsageMetricsEndpoint(unittest.IsolatedAsyncioTestCase):
                 "estimated_cost_usd": 0.00048,
             }
         ]
+        daily = [{"_id": "2026-12-16", "requests": 5, "total_tokens": 5000, "estimated_cost_usd": 0.00048}]
+        tools = [{"_id": "estimate_cad_part_cost", "calls": 3}]
 
         mock_col = MagicMock()
         mock_col.aggregate.side_effect = [
             _FakeCursor(totals),
             _FakeCursor(by_user),
             _FakeCursor(by_model),
+            _FakeCursor(daily),
+            _FakeCursor(tools),
         ]
 
         with patch("api.v1.metrics.db_manager") as mock_db:
@@ -155,8 +164,24 @@ class TestUsageMetricsEndpoint(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(res["status"], "ok")
         self.assertEqual(res["totals"]["total_tokens"], 5000)
+        self.assertEqual(res["totals"]["success_rate_pct"], 80.0)
+        self.assertEqual(res["totals"]["error_count"], 1)
         self.assertEqual(res["by_user"][0]["user_email"], "ops@precilayer.com")
         self.assertEqual(res["by_model"][0]["model"], "apac.amazon.nova-lite-v1:0")
+        self.assertEqual(res["daily_trend"][0]["date"], "2026-12-16")
+        self.assertEqual(res["top_tools"][0]["tool"], "estimate_cad_part_cost")
+
+    async def test_get_ai_service_health(self):
+        with patch("api.v1.metrics.db_manager") as mock_db, patch(
+            "api.v1.metrics.llm_router.is_bedrock_configured", return_value=True
+        ):
+            mock_db.erp_db = object()
+            mock_db.sc_db = object()
+            mock_db.mes_db = object()
+            mock_db.ai_db = object()
+            res = await get_ai_service_health(current_user={"id": "u-1", "email": "ops@precilayer.com"})
+        self.assertEqual(res["status"], "healthy")
+        self.assertEqual(res["services"]["bedrock_api"], "configured")
 
 
 if __name__ == "__main__":

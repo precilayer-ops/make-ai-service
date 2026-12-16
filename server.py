@@ -7,7 +7,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from config import settings
 from core.db import db_manager
-from core.gemini_client import gemini_manager
 from core.llm_router import llm_router
 from api.v1.router import api_v1_router
 
@@ -111,7 +110,6 @@ async def health_check():
     erp_connected = db_manager.erp_db is not None
     sc_connected = db_manager.sc_db is not None
     mes_connected = db_manager.mes_db is not None
-    gemini_ready = gemini_manager.client is not None
 
     return {
         "status": "healthy",
@@ -124,7 +122,6 @@ async def health_check():
             "mes_database": "connected" if mes_connected else "disconnected",
             "bedrock_api": "configured" if llm_router.is_bedrock_configured() else "credentials_not_set",
             "bedrock_region": settings.BEDROCK_AWS_REGION,
-            "gemini_api": "ready" if gemini_ready else "key_missing_or_uninitialized",
             "quaoar_url": settings.QUAOAR_URL
         }
     }

@@ -39,9 +39,9 @@ class SendMessageRequest(BaseModel):
     content: str = Field(..., description="User message content")
     files: Optional[List[Dict[str, Any]]] = Field(default=None, description="Optional attached files")
     model: Optional[str] = Field(default=None, description="Optional model or Bedrock inference profile override")
-    provider_mode: Optional[Literal["auto", "fast", "engineering", "bedrock", "gemini"]] = Field(
+    provider_mode: Optional[Literal["auto", "fast", "engineering", "bedrock"]] = Field(
         default=None,
-        description="Optional routing tier: 'auto', 'fast', 'engineering', 'bedrock', or 'gemini'."
+        description="Optional routing tier: 'auto', 'fast', 'engineering', or 'bedrock'."
     )
     system_instruction: Optional[str] = Field(default=None, description="Optional custom system prompt")
     ai_estimate: bool = Field(

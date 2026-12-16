@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 import jwt  # noqa: E402
 
 from config import settings  # noqa: E402
-from core import gemini_client  # noqa: E402
+from core import prompts  # noqa: E402
 from core import knowledge_base as kb  # noqa: E402
 from server import app  # noqa: E402
 from services.analytics_tools import get_knowledge_reference  # noqa: E402
@@ -39,7 +39,7 @@ class TestKnowledgeBase(unittest.TestCase):
         self.assertIn("`lead_times_and_slas`", ctx)
         self.assertIn("`quoting_and_pricing_policies`", ctx)
 
-        prompt = gemini_client.get_system_instruction()
+        prompt = prompts.get_system_instruction()
         self.assertIn("`lead_times_and_slas`", prompt)
         self.assertIn("Speed Tiers & CNC Machining Base Lead Times", prompt)
         self.assertIn("Precilayer India Private Limited", pipl_cache_val := cache["quoting_and_pricing_policies"])
