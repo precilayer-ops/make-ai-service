@@ -12,6 +12,29 @@ from core.db import db_manager
 logger = logging.getLogger("make_ai_service.audit")
 
 
+_MODEL_PRICING_PER_1M: Dict[str, tuple] = {
+    "nova-lite": (0.06, 0.24),
+    "nova-micro": (0.035, 0.14),
+    "nova-pro": (0.80, 3.20),
+    "haiku": (1.00, 5.00),
+    "sonnet": (3.00, 15.00),
+    "opus": (15.00, 75.00),
+    "gemini": (0.10, 0.40),
+}
+
+
+def estimate_cost_usd(model: Optional[str], input_tokens: int, output_tokens: int) -> float:
+    """Estimate USD inference cost from model family and token counts."""
+    m = (model or "").lower()
+    in_rate, out_rate = (0.10, 0.40)
+    for key, rates in _MODEL_PRICING_PER_1M.items():
+        if key in m:
+            in_rate, out_rate = rates
+            break
+    cost = (max(0, input_tokens) * in_rate + max(0, output_tokens) * out_rate) / 1_000_000.0
+    return round(cost, 6)
+
+
 async def record_audit_log(
     *,
     user: Optional[Dict[str, Any]],
@@ -21,11 +44,19 @@ async def record_audit_log(
     latency_ms: float,
     conversation_id: Optional[str] = None,
     response_chars: int = 0,
+    input_tokens: int = 0,
+    output_tokens: int = 0,
+    total_tokens: int = 0,
+    tool_calls_count: int = 0,
     error: Optional[str] = None,
 ) -> None:
-    """Persist structured AI telemetry strictly in ai_db['audit_logs'] without impacting callers."""
+    """Persist structured AI telemetry & token usage strictly in ai_db['audit_logs'] without impacting callers."""
     if db_manager.ai_db is None:
         return
+
+    in_t = int(input_tokens or 0)
+    out_t = int(output_tokens or 0)
+    tot_t = int(total_tokens or (in_t + out_t))
 
     doc = {
         "_id": str(uuid.uuid4()),
@@ -37,6 +68,11 @@ async def record_audit_log(
         "status": status,
         "latency_ms": round(latency_ms, 2),
         "response_chars": int(response_chars),
+        "input_tokens": in_t,
+        "output_tokens": out_t,
+        "total_tokens": tot_t,
+        "tool_calls_count": int(tool_calls_count or 0),
+        "estimated_cost_usd": estimate_cost_usd(model, in_t, out_t),
         "error": str(error)[:500] if error else None,
         "instance": settings.INSTANCE_NAME,
         "created_at": datetime.utcnow().isoformat(),
@@ -63,6 +99,7 @@ async def audited_sse_stream(
     stream_error: Optional[str] = None
     status_label = "success"
     cancelled = False
+    usage_totals = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0, "tool_calls_count": 0}
 
     try:
         async for sse_chunk in generator:
@@ -73,6 +110,12 @@ async def audited_sse_stream(
                         reply_parts.append(payload["text"])
                     if payload.get("model"):
                         resolved_model = payload["model"]
+                    if isinstance(payload.get("usage"), dict):
+                        u = payload["usage"]
+                        usage_totals["input_tokens"] = int(u.get("input_tokens") or 0)
+                        usage_totals["output_tokens"] = int(u.get("output_tokens") or 0)
+                        usage_totals["total_tokens"] = int(u.get("total_tokens") or 0)
+                        usage_totals["tool_calls_count"] = int(u.get("tool_calls_count") or 0)
                     if payload.get("error"):
                         stream_error = str(payload["error"])
                         status_label = "error"
@@ -103,6 +146,10 @@ async def audited_sse_stream(
             status=status_label,
             latency_ms=latency_ms,
             response_chars=response_chars,
+            input_tokens=usage_totals["input_tokens"],
+            output_tokens=usage_totals["output_tokens"],
+            total_tokens=usage_totals["total_tokens"],
+            tool_calls_count=usage_totals["tool_calls_count"],
             error=stream_error,
         )
         if cancelled:

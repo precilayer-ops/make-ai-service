@@ -149,7 +149,7 @@ def parse_step_file(file_path: str) -> Dict[str, Any]:
 def analyze_step_via_quaoar(
     step_bytes: bytes,
     filename: str,
-    timeout_seconds: float = 45.0,
+    timeout_seconds: float = 150.0,
 ) -> Optional[Dict[str, Any]]:
     """Submit a STEP/STP payload to Quaoar `/api/v1/process` and poll for B-Rep features if live."""
     base_url = (settings.QUAOAR_URL or "").strip().rstrip("/")
@@ -697,16 +697,26 @@ def estimate_cad_part_cost(
         except Exception as e:
             logger.warning(f"Error querying quotes for CAD part {clean_name}: {e}")
 
-        # PRIORITY 2: Check staging_part_datas directly
+        # PRIORITY 2: Check staging_part_datas directly (handles '-', '_', spaces, and timestamp prefixes)
         if not found_data:
             try:
-                stg = db["staging_part_datas"].find_one({
-                    "$or": [
-                        {"file": {"$regex": re.escape(base_no_ext), "$options": "i"}},
-                        {"name": {"$regex": re.escape(base_no_ext), "$options": "i"}},
-                        {"refId_version_filename": {"$regex": re.escape(base_no_ext), "$options": "i"}},
-                    ]
-                })
+                tokens = [re.escape(t) for t in re.split(r"[-_.\s]+", base_no_ext.strip()) if t]
+                flex_pattern = r"[-_.\s]*".join(tokens) if tokens else re.escape(base_no_ext)
+                stg_cursor = (
+                    db["staging_part_datas"]
+                    .find(
+                        {
+                            "$or": [
+                                {"file": {"$regex": flex_pattern, "$options": "i"}},
+                                {"name": {"$regex": flex_pattern, "$options": "i"}},
+                                {"refId_version_filename": {"$regex": flex_pattern, "$options": "i"}},
+                            ]
+                        }
+                    )
+                    .sort("_id", -1)
+                    .limit(1)
+                )
+                stg = next(stg_cursor, None)
                 if stg and (stg.get("bboxDx_mm") or 0) > 0:
                     norm = _extract_staging_geometry(stg, default_name=clean_name)
                     dx, dy, dz = norm["dx_mm"], norm["dy_mm"], norm["dz_mm"]
@@ -894,6 +904,12 @@ def estimate_cad_part_cost(
         fits_weight = raw_billet_weight_kg <= rates["max_weight_kg"]
 
         dfm_notes: List[str] = []
+        if volume_method == "geometric_heuristic_62pct":
+            dfm_notes.append(
+                "⚠️ Low Dimension Confidence: Quaoar B-Rep geometry service was unavailable or timed out; "
+                "dimensions below come from raw STEP Cartesian point bounds and may be inaccurate for assemblies "
+                "or offset coordinate origins. Verify dimensions against the 2D drawing."
+            )
         if not fits_envelope or not fits_weight:
             dfm_notes.append(
                 f"⚠️ Machine envelope alert: Part ({dx}×{dy}×{dz} mm, {raw_billet_weight_kg} kg) exceeds "
