@@ -265,11 +265,12 @@ class LLMRouter:
         temperature: float,
         tool_config: Dict[str, Any],
         registry: Dict[str, Callable[..., Any]],
-    ) -> Tuple[str, str]:
-        """Execute multi-round Bedrock Converse tool-calling loop."""
+    ) -> Tuple[str, str, Dict[str, int]]:
+        """Execute multi-round Bedrock Converse tool-calling loop and accumulate token usage."""
         client = self.bedrock_client
         working_msgs = list(messages)
         infer_cfg = {"temperature": temperature, "maxTokens": 4096}
+        usage_totals = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0, "tool_calls_count": 0}
 
         for _ in range(_MAX_TOOL_ROUNDS):
             resp = await asyncio.to_thread(
@@ -280,6 +281,14 @@ class LLMRouter:
                 inferenceConfig=infer_cfg,
                 toolConfig=tool_config,
             )
+            u = resp.get("usage") or {}
+            in_t = int(u.get("inputTokens") or 0)
+            out_t = int(u.get("outputTokens") or 0)
+            tot_t = int(u.get("totalTokens") or (in_t + out_t))
+            usage_totals["input_tokens"] += in_t
+            usage_totals["output_tokens"] += out_t
+            usage_totals["total_tokens"] += tot_t
+
             out_msg = resp.get("output", {}).get("message", {})
             stop_reason = resp.get("stopReason", "end_turn")
             working_msgs.append(out_msg)
@@ -288,13 +297,14 @@ class LLMRouter:
                 texts = [b["text"] for b in out_msg.get("content", []) if "text" in b]
                 raw_text = "\n".join(texts).strip()
                 clean_text = re.sub(r"<thinking>.*?</thinking>\s*", "", raw_text, flags=re.DOTALL).strip()
-                return clean_text, stop_reason
+                return clean_text, stop_reason, usage_totals
 
             tool_results = []
             for block in out_msg.get("content", []):
                 if "toolUse" not in block:
                     continue
                 tu = block["toolUse"]
+                usage_totals["tool_calls_count"] += 1
                 result_str = await asyncio.to_thread(
                     _execute_tool, registry, tu["name"], tu.get("input") or {}
                 )
@@ -306,7 +316,7 @@ class LLMRouter:
                 })
             working_msgs.append({"role": "user", "content": tool_results})
 
-        return "Reached maximum tool execution rounds without a final response.", "max_tokens"
+        return "Reached maximum tool execution rounds without a final response.", "max_tokens", usage_totals
 
     async def generate_chat(
         self,
@@ -336,7 +346,7 @@ class LLMRouter:
 
             for m_id in candidates:
                 try:
-                    text, stop_reason = await self._run_bedrock_converse(
+                    text, stop_reason, usage_totals = await self._run_bedrock_converse(
                         m_id, converse_msgs, sys_prompt, temp_val, tool_config, registry
                     )
                     return ChatResponse(
@@ -345,6 +355,10 @@ class LLMRouter:
                         finish_reason=stop_reason.upper(),
                         latency_ms=round((time.perf_counter() - start_time) * 1000, 2),
                         instance=settings.INSTANCE_NAME,
+                        input_tokens=usage_totals["input_tokens"],
+                        output_tokens=usage_totals["output_tokens"],
+                        total_tokens=usage_totals["total_tokens"],
+                        tool_calls_count=usage_totals["tool_calls_count"],
                     )
                 except (ClientError, BotoCoreError, Exception) as e:
                     last_err = e
@@ -389,6 +403,7 @@ class LLMRouter:
             for m_id in candidates:
                 yielded_any = False
                 working_msgs = list(converse_msgs)
+                usage_totals = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0, "tool_calls_count": 0}
                 try:
                     for _ in range(_MAX_TOOL_ROUNDS):
                         resp = await asyncio.to_thread(
@@ -402,6 +417,7 @@ class LLMRouter:
                         stream_events = await asyncio.to_thread(lambda r=resp: list(r.get("stream", [])))
                         assistant_blocks: List[Dict[str, Any]] = []
                         active_blocks: Dict[int, Dict[str, Any]] = {}
+                        round_text_chunks: List[str] = []
                         stop_reason = "end_turn"
 
                         for ev in stream_events:
@@ -422,9 +438,8 @@ class LLMRouter:
                                 delta = ev["contentBlockDelta"].get("delta", {})
                                 if "text" in delta:
                                     txt = delta["text"]
-                                    yielded_any = True
                                     active_blocks.setdefault(idx, {"type": "text", "text": ""})["text"] += txt
-                                    yield f"data: {json.dumps({'text': txt, 'done': False})}\n\n"
+                                    round_text_chunks.append(txt)
                                 elif "toolUse" in delta:
                                     active_blocks.setdefault(idx, {"type": "toolUse", "input_str": ""})["input_str"] += delta["toolUse"].get("input", "")
                             elif "contentBlockStop" in ev:
@@ -445,12 +460,24 @@ class LLMRouter:
                                         })
                             elif "messageStop" in ev:
                                 stop_reason = ev["messageStop"].get("stopReason", "end_turn")
+                            elif "metadata" in ev:
+                                u = (ev["metadata"] or {}).get("usage") or {}
+                                in_t = int(u.get("inputTokens") or 0)
+                                out_t = int(u.get("outputTokens") or 0)
+                                tot_t = int(u.get("totalTokens") or (in_t + out_t))
+                                usage_totals["input_tokens"] += in_t
+                                usage_totals["output_tokens"] += out_t
+                                usage_totals["total_tokens"] += tot_t
 
                         if assistant_blocks:
                             working_msgs.append({"role": "assistant", "content": assistant_blocks})
 
                         if stop_reason != "tool_use":
-                            yield f"data: {json.dumps({'text': '', 'done': True, 'model': m_id})}\n\n"
+                            # Only stream text to the user on the final answer round (drops pre-tool internal narration).
+                            for txt in round_text_chunks:
+                                yielded_any = True
+                                yield f"data: {json.dumps({'text': txt, 'done': False})}\n\n"
+                            yield f"data: {json.dumps({'text': '', 'done': True, 'model': m_id, 'usage': usage_totals})}\n\n"
                             return
 
                         tool_results = []
@@ -458,6 +485,7 @@ class LLMRouter:
                             if "toolUse" not in blk:
                                 continue
                             tu = blk["toolUse"]
+                            usage_totals["tool_calls_count"] += 1
                             result_str = await asyncio.to_thread(
                                 _execute_tool, registry, tu["name"], tu.get("input") or {}
                             )
@@ -469,7 +497,7 @@ class LLMRouter:
                             })
                         working_msgs.append({"role": "user", "content": tool_results})
 
-                    yield f"data: {json.dumps({'text': '', 'done': True, 'model': m_id})}\n\n"
+                    yield f"data: {json.dumps({'text': '', 'done': True, 'model': m_id, 'usage': usage_totals})}\n\n"
                     return
 
                 except Exception as e:

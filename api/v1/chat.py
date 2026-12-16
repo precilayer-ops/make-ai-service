@@ -53,6 +53,10 @@ async def chat_completion(
             status="success",
             latency_ms=response.latency_ms,
             response_chars=len(response.text or ""),
+            input_tokens=response.input_tokens,
+            output_tokens=response.output_tokens,
+            total_tokens=response.total_tokens,
+            tool_calls_count=response.tool_calls_count,
         )
         return response
 
