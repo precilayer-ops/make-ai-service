@@ -51,13 +51,8 @@ class Settings(BaseSettings):
     JWT_KEY: str = ""
     ALLOWED_ORIGINS: Optional[str] = None
 
-    # Google Gemini AI (optional fallback / legacy direct provider)
-    GEMINI_API_KEY: str = ""
-    GEMINI_FLASH_MODEL: str = "gemini-3.1-flash-lite"
-    GEMINI_PRO_MODEL: str = "gemini-4-argon"
-
-    # Amazon Bedrock (Primary AWS-native AI inference in ap-south-1)
-    AI_PROVIDER_MODE: str = "auto"  # 'auto', 'fast', 'engineering', 'bedrock', or 'gemini'
+    # Amazon Bedrock (AWS-native AI inference in ap-south-1)
+    AI_PROVIDER_MODE: str = "auto"  # 'auto', 'fast', 'engineering', or 'bedrock'
     BEDROCK_AWS_REGION: str = "ap-south-1"
     BEDROCK_AWS_ACCESS_KEY_ID: Optional[str] = None
     BEDROCK_AWS_SECRET_ACCESS_KEY: Optional[str] = None

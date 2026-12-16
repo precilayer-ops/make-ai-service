@@ -46,9 +46,6 @@ class TestBedrockLLMRouter(unittest.TestCase):
         self.assertEqual(prov3, "bedrock")
         self.assertEqual(media_cands[0], "global.anthropic.claude-sonnet-4-6")
 
-        prov_g, _ = select_bedrock_models("Hi", None, "gemini-3.8-flash", "auto", has_media=False)
-        self.assertEqual(prov_g, "gemini")
-
     def test_bedrock_converse_executes_tool_call_and_returns_answer(self):
         calls = []
 
@@ -128,13 +125,11 @@ class TestBedrockLLMRouter(unittest.TestCase):
         self.assertTrue(any(e.get("text") == "Found open POs." for e in events))
         self.assertTrue(any(e.get("done") is True and e.get("model") == "in.anthropic.claude-haiku-4-5-20251001-v1:0" for e in events))
 
-    def test_falls_back_to_gemini_when_bedrock_unconfigured(self):
+    def test_raises_when_bedrock_unconfigured(self):
         router = LLMRouter()
-        mock_resp = ChatResponse(text="Gemini fallback", model="gemini-3.1-flash-lite", finish_reason="STOP", latency_ms=10.0, instance="PIPL")
-        with patch.object(router, "is_bedrock_configured", return_value=False), \
-             patch("core.llm_router.gemini_manager.generate_chat", new=AsyncMock(return_value=mock_resp)):
-            resp = asyncio.run(router.generate_chat(prompt="Hello"))
-        self.assertEqual(resp.text, "Gemini fallback")
+        with patch.object(router, "is_bedrock_configured", return_value=False):
+            with self.assertRaises(RuntimeError):
+                asyncio.run(router.generate_chat(prompt="Hello"))
 
 
 if __name__ == "__main__":

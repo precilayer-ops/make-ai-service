@@ -23,7 +23,7 @@ from fastapi.responses import StreamingResponse
 
 from config import settings
 from core.db import db_manager
-from core.gemini_client import gemini_manager, get_system_instruction_async
+from core.prompts import get_system_instruction_async
 from core.llm_router import llm_router
 from schemas.chat import ChatMessage
 from services.audit_logger import audited_sse_stream

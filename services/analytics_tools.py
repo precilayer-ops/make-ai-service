@@ -137,24 +137,47 @@ def get_sales_analytics(year: Optional[int] = None) -> Dict[str, Any]:
         return {"error": str(e), "instance": settings.INSTANCE_NAME}
 
 
-def get_customer_order_rankings(year: Optional[int] = None, top_n: int = 10) -> Dict[str, Any]:
+def get_customer_order_rankings(
+    year: Optional[int] = None,
+    top_n: int = 10,
+    overdue_only: bool = False,
+) -> Dict[str, Any]:
     """
-    Retrieve customer order rankings, top purchasing clients, customer order counts, and total spending.
-    Use this tool whenever the user asks:
-    - Which customer has the most orders?
-    - Who are our top customers / clients by revenue or spend?
-    - How many orders has each customer placed?
-    - Breakdown of orders and revenue by customer or company.
-
+    Retrieve customer order rankings (top clients by order count/spend) OR overdue sales orders (`overdue_only=True`).
     Args:
-        year: Optional calendar year to filter orders (e.g. 2026). If omitted, returns all-time/current data.
-        top_n: Number of top customers to return (default 10).
-
-    Returns:
-        List of customers ranked by order volume and total spend, including customer name, company, email, order count, total spent, and average order value.
+        year: Optional calendar year filter (e.g. 2026).
+        top_n: Max records to return (default 10).
+        overdue_only: Set True when asked specifically about overdue sales orders (SOs) / past-due invoices.
     """
     try:
         db = get_analytics_db()
+        curr = get_org_currency()
+        now_dt = datetime.utcnow()
+        closed_inv_statuses = ["paid", "completed", "delivered", "cancelled", "canceled", "closed"]
+        overdue_inv_filter = {
+            "dueDate": {"$lt": now_dt},
+            "status": {"$nin": closed_inv_statuses},
+        }
+        overdue_so_count = db["invoices"].count_documents(overdue_inv_filter)
+        overdue_so_sample = list(
+            db["invoices"]
+            .find(
+                overdue_inv_filter,
+                {"_id": 1, "salesOrderId": 1, "invoiceNo": 1, "status": 1, "dueDate": 1, "deliveryDate": 1, "shippedDate": 1, "totalAmount": 1},
+            )
+            .sort("dueDate", 1)
+            .limit(min(top_n, 25))
+        )
+
+        if overdue_only:
+            return serialize_mongo({
+                "instance": settings.INSTANCE_NAME,
+                "currency": curr["currency"],
+                "currency_symbol": curr["currency_symbol"],
+                "overdue_sales_orders_count": overdue_so_count,
+                "overdue_sales_orders": overdue_so_sample,
+            })
+
         match_filter: Dict[str, Any] = {"myorders": True}
         if year:
             start_date = datetime(year, 1, 1)
@@ -209,15 +232,16 @@ def get_customer_order_rankings(year: Optional[int] = None, top_n: int = 10) -> 
                 "avg_order_value": round(float(r.get("avg_order_value", 0.0)), 2)
             })
 
-        curr = get_org_currency()
-        return {
+        return serialize_mongo({
             "instance": settings.INSTANCE_NAME,
             "currency": curr["currency"],
             "currency_symbol": curr["currency_symbol"],
             "year": year or "All Time / Current",
             "top_customers": rankings,
-            "total_active_ordering_customers": len(rankings)
-        }
+            "total_active_ordering_customers": len(rankings),
+            "overdue_sales_orders_count": overdue_so_count,
+            "overdue_sales_orders_sample": overdue_so_sample,
+        })
     except Exception as e:
         logger.error(f"Error in get_customer_order_rankings: {e}")
         return {"error": str(e), "instance": settings.INSTANCE_NAME}
