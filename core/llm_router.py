@@ -11,7 +11,7 @@ import boto3
 from botocore.exceptions import BotoCoreError, ClientError
 
 from config import settings
-from core.gemini_client import UPLOAD_DIR, gemini_manager, get_system_instruction_async
+from core.prompts import UPLOAD_DIR, get_system_instruction_async
 from schemas.chat import ChatMessage, ChatResponse
 from services.analytics_tools import ERP_ANALYTICS_TOOLS
 
@@ -186,13 +186,10 @@ def select_bedrock_models(
     has_media: bool = False,
 ) -> Tuple[str, List[str]]:
     """
-    Decide routing provider ('bedrock' vs 'gemini') and ordered Bedrock inference profile IDs.
+    Decide ordered AWS Bedrock inference profile IDs for the request.
     """
     mode = (provider_mode or settings.AI_PROVIDER_MODE or "auto").strip().lower()
     override = (model_override or "").strip()
-
-    if mode == "gemini" or override.lower().startswith("gemini-"):
-        return "gemini", []
 
     if override and any(override.startswith(p) for p in ("global.", "in.", "apac.", "us.", "eu.", "anthropic.", "amazon.")):
         candidates = [override, settings.BEDROCK_FAST_MODEL, settings.BEDROCK_FALLBACK_MODEL]
@@ -229,7 +226,7 @@ def _execute_tool(registry: Dict[str, Callable[..., Any]], name: str, tool_input
 
 
 class LLMRouter:
-    """Unified AWS-native Bedrock (Claude / Nova) + Gemini fallback router without LangGraph."""
+    """Unified AWS Bedrock (Nova / Claude) router."""
 
     def __init__(self):
         self._bedrock_client = None
@@ -364,16 +361,10 @@ class LLMRouter:
                     last_err = e
                     logger.warning(f"Bedrock profile '{m_id}' failed ({e}); trying next candidate...")
 
-            if not gemini_manager.is_configured() and last_err is not None:
+            if last_err is not None:
                 raise last_err
 
-        return await gemini_manager.generate_chat(
-            prompt=prompt,
-            messages=messages,
-            system_instruction=system_instruction,
-            model=model if (model and model.startswith("gemini-")) else None,
-            temperature=temperature,
-        )
+        raise RuntimeError("AWS Bedrock credentials are not configured.")
 
     async def generate_chat_stream(
         self,
@@ -507,14 +498,7 @@ class LLMRouter:
                         return
                     logger.warning(f"Bedrock stream profile '{m_id}' failed ({e}); failing over...")
 
-        async for chunk in gemini_manager.generate_chat_stream(
-            prompt=prompt,
-            messages=messages,
-            system_instruction=system_instruction,
-            model=model if (model and model.startswith("gemini-")) else None,
-            temperature=temperature,
-        ):
-            yield chunk
+        yield f"data: {json.dumps({'error': 'AWS Bedrock is not configured or all model profiles failed.', 'done': True})}\n\n"
 
 
 llm_router = LLMRouter()

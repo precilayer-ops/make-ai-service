@@ -142,7 +142,7 @@ async def audited_sse_stream(
             user=user,
             endpoint=endpoint,
             conversation_id=conversation_id,
-            model=resolved_model or settings.GEMINI_FLASH_MODEL,
+            model=resolved_model or settings.BEDROCK_FAST_MODEL,
             status=status_label,
             latency_ms=latency_ms,
             response_chars=response_chars,
