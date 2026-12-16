@@ -23,7 +23,7 @@ jobs:
           echo "APP_ENV=$BRANCH_NAME" >> $GITHUB_ENV
 
           if [[ "$BRANCH_NAME" == *"-deploy" ]]; then
-            echo "PROJECT_DIR=/opt/erp-application/make-ai-service/$BRANCH_NAME" >> $GITHUB_ENV
+            echo "PROJECT_DIR=/opt/make-ai-service/$BRANCH_NAME" >> $GITHUB_ENV
           else
             echo "PROJECT_DIR=/home/ubuntu/make-ai-service/$BRANCH_NAME" >> $GITHUB_ENV
           fi

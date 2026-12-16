@@ -1,0 +1,792 @@
+from datetime import datetime
+import json
+import logging
+import re
+import time
+from typing import Any, Dict, List, Optional
+from bson import ObjectId
+from config import settings
+from core.db import db_manager, serialize_mongo
+
+logger = logging.getLogger("make_ai_service.analytics")
+
+_currency_cache: Dict[str, Any] = {"value": None, "expires_at": 0.0}
+
+
+def get_analytics_db():
+    """Return read-only MAKE (ERP) database proxy via centralized DatabaseManager."""
+    return db_manager.get_sync_erp_db()
+
+
+def get_sc_analytics_db():
+    """Return read-only Supply Chain (SC) database proxy via centralized DatabaseManager."""
+    return db_manager.get_sync_sc_db()
+
+
+def get_mes_analytics_db():
+    """Return read-only MES database proxy via centralized DatabaseManager."""
+    return db_manager.get_sync_mes_db()
+
+
+def get_org_currency() -> Dict[str, str]:
+    """Retrieve the authoritative currency and symbol configured in organization setup (cached 60s)."""
+    now = time.monotonic()
+    if _currency_cache["value"] is not None and now < _currency_cache["expires_at"]:
+        return dict(_currency_cache["value"])
+
+    try:
+        db = get_analytics_db()
+        org = db["organizationsetups"].find_one({}, {"organizationCurrency": 1, "organizationCurrencySymbol": 1})
+        if org:
+            code = org.get("organizationCurrency") or ("INR" if "pipl" in settings.INSTANCE_NAME.lower() else "USD")
+            symbol = org.get("organizationCurrencySymbol") or ("₹" if code == "INR" else "$")
+            res = {"currency": code, "currency_symbol": symbol}
+            _currency_cache["value"] = res
+            _currency_cache["expires_at"] = now + 60.0
+            return dict(res)
+    except Exception as e:
+        logger.warning(f"Error querying organizationsetups currency: {e}")
+    default_code = "INR" if "pipl" in settings.INSTANCE_NAME.lower() else "USD"
+    default_symbol = "₹" if default_code == "INR" else "$"
+    return {"currency": default_code, "currency_symbol": default_symbol}
+
+
+def _year_date_match(year: Optional[int]) -> Dict[str, Any]:
+    """Build a MongoDB match filter restricting `createdAt` to valid dates and optional year."""
+    if year is None:
+        return {"createdAt": {"$type": "date"}}
+    return {
+        "createdAt": {
+            "$gte": datetime(year, 1, 1),
+            "$lt": datetime(year + 1, 1, 1),
+        }
+    }
+
+
+def get_sales_analytics(year: Optional[int] = None) -> Dict[str, Any]:
+    """
+    Retrieve monthly sales revenue and confirmed customer order analytics from the ERP database.
+    Use this tool whenever the user asks about sales performance, revenue, best or worst months,
+    turnover, annual or monthly sales numbers, or confirmed order volume.
+
+    Args:
+        year: The calendar year to filter sales by (e.g. 2026 or 2025). If omitted, returns all available months.
+
+    Returns:
+        A dictionary containing:
+        - invoice_monthly_revenue: Invoiced billing grouped by year-month
+        - confirmed_order_monthly_value: Confirmed customer orders (myorders=True) grouped by year-month
+        - peak_confirmed_order_month: The month with the highest confirmed order value and its total
+        - peak_invoiced_month: The month with the highest invoiced amount and its total
+        - total_invoiced_revenue: Total invoiced amount across months
+        - total_confirmed_orders: Total confirmed order amount across months
+    """
+    try:
+        db = get_analytics_db()
+        date_match = _year_date_match(year)
+
+        inv_pipeline = [
+            {"$match": date_match},
+            {
+                "$group": {
+                    "_id": {"$dateToString": {"format": "%Y-%m", "date": "$createdAt"}},
+                    "total": {"$sum": {"$toDouble": {"$ifNull": ["$invoiceTotalAmount", 0]}}},
+                }
+            },
+            {"$sort": {"_id": 1}},
+        ]
+        order_pipeline = [
+            {"$match": {**date_match, "myorders": True}},
+            {
+                "$group": {
+                    "_id": {"$dateToString": {"format": "%Y-%m", "date": "$createdAt"}},
+                    "total": {"$sum": {"$toDouble": {"$ifNull": ["$price1", 0]}}},
+                }
+            },
+            {"$sort": {"_id": 1}},
+        ]
+
+        inv_monthly = {
+            row["_id"]: round(float(row["total"]), 2)
+            for row in db["invoices"].aggregate(inv_pipeline)
+            if row.get("_id")
+        }
+        order_monthly = {
+            row["_id"]: round(float(row["total"]), 2)
+            for row in db["quotes"].aggregate(order_pipeline)
+            if row.get("_id")
+        }
+
+        peak_order_month = max(order_monthly.items(), key=lambda x: x[1]) if order_monthly else ("None", 0.0)
+        peak_inv_month = max(inv_monthly.items(), key=lambda x: x[1]) if inv_monthly else ("None", 0.0)
+
+        curr = get_org_currency()
+        return {
+            "instance": settings.INSTANCE_NAME,
+            "currency": curr["currency"],
+            "currency_symbol": curr["currency_symbol"],
+            "invoice_monthly_revenue": inv_monthly,
+            "confirmed_order_monthly_value": order_monthly,
+            "peak_confirmed_order_month": {"month": peak_order_month[0], "total_amount": peak_order_month[1]},
+            "peak_invoiced_month": {"month": peak_inv_month[0], "total_amount": peak_inv_month[1]},
+            "total_invoiced_revenue": round(sum(inv_monthly.values()), 2),
+            "total_confirmed_orders": round(sum(order_monthly.values()), 2)
+        }
+    except Exception as e:
+        logger.error(f"Error in get_sales_analytics: {e}")
+        return {"error": str(e), "instance": settings.INSTANCE_NAME}
+
+
+def get_customer_order_rankings(year: Optional[int] = None, top_n: int = 10) -> Dict[str, Any]:
+    """
+    Retrieve customer order rankings, top purchasing clients, customer order counts, and total spending.
+    Use this tool whenever the user asks:
+    - Which customer has the most orders?
+    - Who are our top customers / clients by revenue or spend?
+    - How many orders has each customer placed?
+    - Breakdown of orders and revenue by customer or company.
+
+    Args:
+        year: Optional calendar year to filter orders (e.g. 2026). If omitted, returns all-time/current data.
+        top_n: Number of top customers to return (default 10).
+
+    Returns:
+        List of customers ranked by order volume and total spend, including customer name, company, email, order count, total spent, and average order value.
+    """
+    try:
+        db = get_analytics_db()
+        match_filter: Dict[str, Any] = {"myorders": True}
+        if year:
+            start_date = datetime(year, 1, 1)
+            end_date = datetime(year + 1, 1, 1)
+            match_filter["createdAt"] = {"$gte": start_date, "$lt": end_date}
+
+        pipeline = [
+            {"$match": match_filter},
+            {"$group": {
+                "_id": "$userId",
+                "order_count": {"$sum": 1},
+                "total_spent": {"$sum": "$price1"},
+                "avg_order_value": {"$avg": "$price1"}
+            }},
+            {"$sort": {"order_count": -1, "total_spent": -1}},
+            {"$limit": min(top_n, 50)}
+        ]
+
+        raw_ranks = list(db["quotes"].aggregate(pipeline))
+        rankings = []
+
+        for r in raw_ranks:
+            uid = r.get("_id")
+            user_name = "Unknown Customer"
+            email = "Unknown"
+            company = "N/A"
+
+            if uid:
+                try:
+                    user_obj_id = ObjectId(str(uid)) if not isinstance(uid, ObjectId) else uid
+                    u = db["users"].find_one({"_id": user_obj_id})
+                    if u:
+                        first = u.get("firstName") or ""
+                        last = u.get("lastName") or ""
+                        user_name = f"{first} {last}".strip() or u.get("email") or "Customer"
+                        email = u.get("email") or ""
+                        cid = u.get("companySiteId")
+                        if cid:
+                            c_obj_id = ObjectId(str(cid)) if not isinstance(cid, ObjectId) else cid
+                            c = db["companies"].find_one({"_id": c_obj_id})
+                            if c:
+                                company = c.get("companyName") or "N/A"
+                except Exception:
+                    pass
+
+            rankings.append({
+                "customer_name": user_name,
+                "company": company,
+                "email": email,
+                "order_count": r.get("order_count", 0),
+                "total_spent": round(float(r.get("total_spent", 0.0)), 2),
+                "avg_order_value": round(float(r.get("avg_order_value", 0.0)), 2)
+            })
+
+        curr = get_org_currency()
+        return {
+            "instance": settings.INSTANCE_NAME,
+            "currency": curr["currency"],
+            "currency_symbol": curr["currency_symbol"],
+            "year": year or "All Time / Current",
+            "top_customers": rankings,
+            "total_active_ordering_customers": len(rankings)
+        }
+    except Exception as e:
+        logger.error(f"Error in get_customer_order_rankings: {e}")
+        return {"error": str(e), "instance": settings.INSTANCE_NAME}
+
+
+def get_rfq_quote_summary(year: Optional[int] = None) -> Dict[str, Any]:
+    """
+    Retrieve quotation and RFQ summary statistics from the ERP database.
+    Use this tool when the user asks about quotation conversion rates, pending RFQs,
+    win/loss rates, or quotation volume trends.
+
+    Args:
+        year: The calendar year to filter by (e.g. 2026). If omitted, returns all available months.
+
+    Returns:
+        A dictionary containing:
+        - total_rfqs_received: Total quotations generated in the ERP
+        - confirmed_orders_count: Total orders placed from quotes
+        - conversion_rate_percent: Percentage of quotes converted into confirmed orders
+        - monthly_rfq_counts: Count of RFQs received per month
+    """
+    try:
+        db = get_analytics_db()
+        pipeline = [
+            {"$match": _year_date_match(year)},
+            {
+                "$group": {
+                    "_id": {"$dateToString": {"format": "%Y-%m", "date": "$createdAt"}},
+                    "total_rfqs": {"$sum": 1},
+                    "confirmed_orders": {
+                        "$sum": {"$cond": [{"$eq": ["$myorders", True]}, 1, 0]}
+                    },
+                }
+            },
+            {"$sort": {"_id": 1}},
+        ]
+
+        monthly_rfqs: Dict[str, int] = {}
+        monthly_orders: Dict[str, int] = {}
+        total_quotes = 0
+        total_orders = 0
+
+        for row in db["quotes"].aggregate(pipeline):
+            key = row.get("_id")
+            if not key:
+                continue
+            rfqs = int(row.get("total_rfqs") or 0)
+            orders = int(row.get("confirmed_orders") or 0)
+            monthly_rfqs[key] = rfqs
+            total_quotes += rfqs
+            if orders > 0:
+                monthly_orders[key] = orders
+                total_orders += orders
+
+        conv_rate = round((total_orders / total_quotes * 100), 1) if total_quotes > 0 else 0.0
+
+        curr = get_org_currency()
+        return {
+            "instance": settings.INSTANCE_NAME,
+            "currency": curr["currency"],
+            "currency_symbol": curr["currency_symbol"],
+            "total_rfqs_received": total_quotes,
+            "confirmed_orders_count": total_orders,
+            "conversion_rate_percent": conv_rate,
+            "monthly_rfq_counts": monthly_rfqs,
+            "monthly_confirmed_order_counts": monthly_orders
+        }
+    except Exception as e:
+        logger.error(f"Error in get_rfq_quote_summary: {e}")
+        return {"error": str(e), "instance": settings.INSTANCE_NAME}
+
+
+def get_purchase_order_summary(status: Optional[str] = None, supplier_name: Optional[str] = None) -> Dict[str, Any]:
+    """
+    Retrieve purchase order (PO) metrics, supplier breakdowns, and open supplier orders from the Supply Chain database.
+    Use this tool whenever the user asks:
+    - How many purchase orders exist, or total purchase orders?
+    - Which suppliers have open orders, active POs, or current jobs?
+    - Supplier spending, supplier breakdown, or PO status overview (draft, awaiting acceptance, order processing, shipped, billed).
+    - Details or list of purchase orders (e.g. S-PLS-*, S-PIPL_*).
+
+    Args:
+        status: Optional filter by PO status (e.g. 'Order Processing', 'Awaiting PO Acceptance', 'Shipped', 'Delivered').
+        supplier_name: Optional filter by supplier company name (e.g. 'Sujeet Suppliers', 'supplier-company').
+
+    Returns:
+        Summary metrics including total PO count, total spend, status breakdown, supplier distribution, and itemized PO records.
+    """
+    try:
+        sc_db = get_sc_analytics_db()
+
+        billed_agg = list(
+            sc_db["bills"].aggregate([
+                {"$match": {"status": "approved", "purchaseOrderId": {"$ne": None}}},
+                {"$group": {"_id": "$purchaseOrderId"}},
+                {"$count": "billed_count"},
+            ])
+        )
+        billed_count = int(billed_agg[0]["billed_count"]) if billed_agg else 0
+
+        record_filters: Dict[str, Any] = {}
+        if status and status.strip():
+            record_filters["po_status"] = {"$regex": re.escape(status.strip()), "$options": "i"}
+        if supplier_name and supplier_name.strip():
+            record_filters["supp_name"] = {"$regex": re.escape(supplier_name.strip()), "$options": "i"}
+
+        records_branch: List[Dict[str, Any]] = []
+        if record_filters:
+            records_branch.append({"$match": record_filters})
+        records_branch.extend([
+            {"$sort": {"_id": 1}},
+            {"$limit": 50},
+            {
+                "$lookup": {
+                    "from": "bills",
+                    "let": {"poid": "$_id"},
+                    "pipeline": [
+                        {
+                            "$match": {
+                                "$expr": {
+                                    "$and": [
+                                        {"$eq": ["$status", "approved"]},
+                                        {"$eq": [{"$toString": "$purchaseOrderId"}, {"$toString": "$$poid"}]},
+                                    ]
+                                }
+                            }
+                        },
+                        {"$limit": 1},
+                        {"$project": {"_id": 1}},
+                    ],
+                    "as": "_billed_docs",
+                }
+            },
+            {
+                "$project": {
+                    "_id": 1,
+                    "pORefId": 1,
+                    "supp_name": 1,
+                    "amt": 1,
+                    "po_status": 1,
+                    "createdAt": 1,
+                    "is_billed": {"$gt": [{"$size": "$_billed_docs"}, 0]},
+                }
+            },
+        ])
+
+        pipeline = [
+            {
+                "$lookup": {
+                    "from": "suppliercompanies",
+                    "let": {"sid": "$supplierId"},
+                    "pipeline": [
+                        {"$match": {"$expr": {"$eq": [{"$toString": "$_id"}, {"$toString": "$$sid"}]}}},
+                        {"$limit": 1},
+                        {"$project": {"companyName": 1, "supplierRefId": 1}},
+                    ],
+                    "as": "_supp",
+                }
+            },
+            {
+                "$addFields": {
+                    "amt": {"$round": [{"$toDouble": {"$ifNull": ["$totalAmount", 0]}}, 2]},
+                    "_supp_doc": {"$arrayElemAt": ["$_supp", 0]},
+                    "po_status": {
+                        "$cond": [
+                            {"$and": [{"$ne": ["$status", None]}, {"$ne": ["$status", ""]}]},
+                            "$status",
+                            {"$cond": [{"$ifNull": ["$shippedDate", False]}, "Shipped", "Order Processing"]},
+                        ]
+                    },
+                }
+            },
+            {
+                "$addFields": {
+                    "supp_name": {
+                        "$ifNull": [
+                            "$_supp_doc.companyName",
+                            {"$ifNull": ["$_supp_doc.supplierRefId", "Unknown Supplier"]},
+                        ]
+                    }
+                }
+            },
+            {
+                "$facet": {
+                    "totals": [{"$group": {"_id": None, "count": {"$sum": 1}, "total_val": {"$sum": "$amt"}}}],
+                    "statuses": [{"$group": {"_id": "$po_status", "count": {"$sum": 1}}}],
+                    "suppliers": [
+                        {
+                            "$group": {
+                                "_id": "$supp_name",
+                                "order_count": {"$sum": 1},
+                                "total_spend": {"$sum": "$amt"},
+                                "statuses": {"$addToSet": "$po_status"},
+                            }
+                        },
+                        {"$sort": {"order_count": -1}},
+                    ],
+                    "records": records_branch,
+                }
+            },
+        ]
+
+        facet_res = list(sc_db["purchaseorders"].aggregate(pipeline))
+        facet = facet_res[0] if facet_res else {}
+
+        totals = (facet.get("totals") or [{}])[0]
+        total_purchase_orders = int(totals.get("count") or 0)
+        total_val = round(float(totals.get("total_val") or 0.0), 2)
+
+        status_counts: Dict[str, int] = {
+            "Draft": 0,
+            "Awaiting PO Acceptance": 0,
+            "Order Processing": 0,
+            "Shipped": 0,
+            "Billed": billed_count,
+            "Completed": 0,
+            "Issues": 0,
+        }
+        for s_row in facet.get("statuses", []):
+            s_key = s_row.get("_id")
+            if s_key:
+                status_counts[s_key] = status_counts.get(s_key, 0) + int(s_row.get("count") or 0)
+
+        supplier_summary = [
+            {
+                "supplier_name": row.get("_id") or "Unknown Supplier",
+                "order_count": int(row.get("order_count") or 0),
+                "total_spend": round(float(row.get("total_spend") or 0.0), 2),
+                "statuses": list(row.get("statuses") or []),
+            }
+            for row in facet.get("suppliers", [])
+        ]
+
+        po_records = [
+            {
+                "po_id": str(p.get("_id")),
+                "po_number": p.get("pORefId") or "N/A",
+                "supplier_name": p.get("supp_name") or "Unknown Supplier",
+                "total_amount": round(float(p.get("amt") or 0.0), 2),
+                "status": p.get("po_status") or "Order Processing",
+                "is_billed": bool(p.get("is_billed")),
+                "created_at": str(p.get("createdAt") or ""),
+            }
+            for p in facet.get("records", [])
+        ]
+
+        curr = get_org_currency()
+        return {
+            "instance": settings.INSTANCE_NAME,
+            "currency": curr["currency"],
+            "currency_symbol": curr["currency_symbol"],
+            "total_purchase_orders": total_purchase_orders,
+            "total_po_value": total_val,
+            "status_summary": status_counts,
+            "suppliers_with_orders": supplier_summary,
+            "purchase_orders": po_records
+        }
+    except Exception as e:
+        logger.error(f"Error in get_purchase_order_summary: {e}")
+        return {"error": str(e), "instance": settings.INSTANCE_NAME}
+
+
+def query_database_records(
+    collection_name: str,
+    filter_json: str = "{}",
+    projection_fields: str = "",
+    limit: int = 15,
+    database: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Execute a flexible, strictly read-only query on any MAKE (ERP), Supply Chain (SC), or MES collection.
+    Use this tool when the user asks about specific records across the 3 connected read-only databases
+    not covered by aggregate summary tools.
+
+    Available collections:
+    MAKE (ERP):
+    - 'quotes': Customer RFQs and confirmed sales orders (fields: RefId, myorders, price1, status, userId, createdAt)
+    - 'invoices': Billing invoices (fields: invoiceNumber, invoiceTotalAmount, status, isPaid, userId, createdAt)
+    - 'users': Customer and admin users (fields: firstName, lastName, email, companySiteId)
+    - 'companies': Customer company accounts (fields: companyName, country, currency, status)
+    - 'stockitems': Raw material and tooling inventory
+
+    Supply Chain (SC):
+    - 'purchaseorders': Supplier purchase orders (fields: pORefId, totalAmount, status, supplierId, createdAt)
+    - 'suppliercompanies' (or 'suppliers'): Approved manufacturing vendors and subcontractors
+    - 'bills': Supplier bills (fields: billNumber, purchaseOrderId, billTotalAmount, status)
+    - 'supplierrfqoffers': Supplier RFQ quotes
+    - 'poissues': Purchase order quality or delay issues
+
+    MES:
+    - 'pl_projects', 'pl_job_orders': Shop-floor jobs/projects, status, operations, quantities
+    - 'pl_machines': Shop machines (`code`, `name`, `status`, `hourlyRate`, `controllerBrand`)
+    - 'timelogs', 'downtimelogs': Operator clock logs and machine downtime events
+    - 'pl_ncrs', 'pl_capas', 'qualityinspections': Quality nonconformances, CAPAs, and inspections
+    - 'pl_raw_materials', 'pl_tool_assemblies', 'pl_pm_work_orders': Stock, tooling crib, and maintenance
+
+    Args:
+        collection_name: The MongoDB collection to query (e.g. 'invoices', 'purchaseorders', 'pl_projects', 'pl_ncrs').
+        filter_json: A valid JSON string containing the MongoDB query filter (e.g. '{"status": "sent"}' or '{}').
+        projection_fields: Comma-separated list of field names to return (e.g. 'pORefId, totalAmount, status').
+        limit: Maximum number of records to return (default 15, max 50).
+        database: Optional target DB override: 'make' (or 'erp'), 'sc', or 'mes'. Auto-detected when omitted.
+
+    Returns:
+        A list of matching records with ObjectIds serialized as strings.
+    """
+    try:
+        coll_clean = collection_name.strip().lower()
+        if coll_clean in {"sessions"}:
+            return {"error": f"Collection '{coll_clean}' is restricted for security.", "instance": settings.INSTANCE_NAME}
+
+        sc_collections = {
+            "purchaseorders", "bills", "suppliercompanies", "supplierrfqoffers",
+            "poissues", "suppliers", "supplierusers",
+        }
+        mes_collections = {
+            "timelogs", "downtimelogs", "qualityinspections", "activitylogs",
+            "nonconformances", "capas", "joborders", "parts",
+        }
+        db_override = (database or "").strip().lower()
+
+        if db_override == "mes" or (not db_override and (coll_clean in mes_collections or coll_clean.startswith(("pl_", "recovery_")))):
+            db = get_mes_analytics_db()
+            coll = db[collection_name.strip()]
+            source_db = "MES"
+        elif db_override == "sc" or (not db_override and coll_clean in sc_collections):
+            target_coll = "suppliercompanies" if coll_clean == "suppliers" else collection_name.strip()
+            db = get_sc_analytics_db()
+            coll = db[target_coll]
+            source_db = "Supply Chain"
+        else:
+            db = get_analytics_db()
+            coll = db[collection_name.strip()]
+            source_db = "ERP"
+
+        try:
+            filt = json.loads(filter_json) if filter_json and filter_json.strip() else {}
+        except Exception:
+            filt = {}
+
+        SENSITIVE_FIELD_BLACKLIST = {
+            "password", "salt", "token", "resetPasswordToken", "resetPasswordExpires",
+            "otp", "secretKey", "accessToken", "refreshToken", "hashedPassword",
+            "bankAccount", "bankDetails", "creditCard", "session",
+        }
+
+        proj = None
+        if projection_fields:
+            fields = [f.strip() for f in projection_fields.split(",") if f.strip()]
+            if fields:
+                proj = {f: 1 for f in fields if f not in SENSITIVE_FIELD_BLACKLIST}
+        elif coll_clean in ("users", "supplierusers"):
+            # Enforce safe default projection on user accounts across MAKE, SC, and MES
+            proj = {
+                "firstName": 1, "lastName": 1, "username": 1, "email": 1, "userType": 1,
+                "role": 1, "companySiteId": 1, "status": 1, "createdAt": 1,
+            }
+
+        docs_cursor = coll.find(filt, proj).limit(min(limit, 50))
+        docs = [serialize_mongo(d) for d in docs_cursor]
+
+        # Post-retrieval scrubber: guaranteed exclusion of credentials/tokens
+        for d in docs:
+            if isinstance(d, dict):
+                for k in list(d.keys()):
+                    if k in SENSITIVE_FIELD_BLACKLIST or "password" in k.lower() or "secret" in k.lower() or "token" in k.lower():
+                        d.pop(k, None)
+
+        # If querying SC purchaseorders, enrich with supplier company name via targeted $in lookup
+        if source_db == "Supply Chain" and coll_clean == "purchaseorders" and docs:
+            sc_db = get_sc_analytics_db()
+            supplier_oids = []
+            for d in docs:
+                sid = d.get("supplierId")
+                if sid:
+                    try:
+                        supplier_oids.append(ObjectId(str(sid)))
+                    except Exception:
+                        pass
+            if supplier_oids:
+                supp_map = {
+                    str(s["_id"]): s.get("companyName") or "Unknown"
+                    for s in sc_db["suppliercompanies"].find({"_id": {"$in": supplier_oids}}, {"companyName": 1})
+                }
+                for d in docs:
+                    s_id = str(d.get("supplierId"))
+                    if s_id and s_id in supp_map:
+                        d["supplierName"] = supp_map[s_id]
+
+        curr = get_org_currency()
+        return {
+            "instance": settings.INSTANCE_NAME,
+            "currency": curr["currency"],
+            "currency_symbol": curr["currency_symbol"],
+            "source_database": source_db,
+            "collection": coll_clean,
+            "count": len(docs),
+            "records": docs
+        }
+    except Exception as e:
+        logger.error(f"Error in query_database_records: {e}")
+        return {"error": str(e), "instance": settings.INSTANCE_NAME}
+
+
+def get_knowledge_reference(topic: str = "all", query: Optional[str] = None) -> Dict[str, Any]:
+    """
+    Search or retrieve operational knowledge, company lead times, quoting policies,
+    database schema definitions, business rules, or manufacturing standards from the
+    system knowledge base.
+    Prefer passing `query` with specific keywords (e.g. 'rush lead time anodize',
+    'setup amortization', 'confirmed order') to fetch only the relevant sections; or
+    pass `topic` matching any loaded topic listed in the system prompt's Knowledge Base index.
+
+    Args:
+        topic: Topic name from the Available Knowledge Base Topics index, or 'all' (default).
+        query: Optional keyword search phrase to retrieve the most relevant matching sections.
+
+    Returns:
+        Dictionary containing matching reference content and available topic names.
+    """
+    from core.knowledge_base import get_full_knowledge, get_knowledge_cache, search_knowledge
+
+    available_topics = sorted(get_knowledge_cache().keys())
+    if query and query.strip():
+        content = search_knowledge(query=query, topic=topic)
+    else:
+        content = get_full_knowledge(topic)
+    return {
+        "instance": settings.INSTANCE_NAME,
+        "topic": topic,
+        "query": query,
+        "available_topics": available_topics,
+        "content": content
+    }
+
+
+def get_manufacturing_master_data(
+    category: str,
+    search_query: Optional[str] = None,
+    limit: int = 15
+) -> Dict[str, Any]:
+    """
+    Query the ERP master database for live manufacturing engineering masters:
+    materials, surface finishes, machine tools, certifications, and tolerances.
+    Use this tool whenever the user asks about:
+    - Supported materials, material grades, densities, or raw alloy properties (category='materials')
+    - Available surface treatments, coatings, plating, anodizing, or finishes (category='finishes')
+    - Machine capabilities, 3-axis/5-axis milling, turning, lathe capabilities (category='machines')
+    - Quality inspection reports, certificates, CoC, MTR, DIR (category='certifications')
+    - Standard or precision CNC machining tolerances (category='tolerances')
+
+    Args:
+        category: Master category: 'materials', 'finishes', 'machines', 'certifications', or 'tolerances'.
+        search_query: Optional keyword or alloy/finish name to search (e.g. 'Inconel', 'Anodiz', 'PEEK', 'CoC', 'Titanium').
+        limit: Max records to return (default 15).
+
+    Returns:
+        Structured catalog of verified engineering masters from the live database.
+    """
+    try:
+        db = get_analytics_db()
+        cat = category.strip().lower()
+        records = []
+
+        if "mat" in cat:
+            filt = {}
+            if search_query:
+                filt = {
+                    "$or": [
+                        {"cnc_material": {"$regex": search_query, "$options": "i"}},
+                        {"cnc_grade": {"$regex": search_query, "$options": "i"}},
+                        {"cnc_material_desc": {"$regex": search_query, "$options": "i"}}
+                    ]
+                }
+            docs = list(db["cnc_materials"].find(filt, {
+                "cnc_material": 1, "cnc_grade": 1, "cnc_material_desc": 1,
+                "cnc_material_density_gms_cm3": 1, "cnc_hardening": 1, "cnc_hardening_scale": 1
+            }).limit(min(limit, 50)))
+            for d in docs:
+                records.append({
+                    "material": d.get("cnc_material"),
+                    "grade": d.get("cnc_grade"),
+                    "density_g_cm3": d.get("cnc_material_density_gms_cm3"),
+                    "hardness": f"{d.get('cnc_hardening')} {d.get('cnc_hardening_scale', '')}".strip() if d.get("cnc_hardening") else "Standard",
+                    "description": (d.get("cnc_material_desc") or "").strip()
+                })
+
+        elif "finish" in cat or "surface" in cat:
+            filt = {}
+            if search_query:
+                filt = {
+                    "$or": [
+                        {"cnc_surface_finish": {"$regex": search_query, "$options": "i"}},
+                        {"cnc_sf_desc": {"$regex": search_query, "$options": "i"}}
+                    ]
+                }
+            docs = list(db["cnc_surface_finishes"].find(filt, {
+                "cnc_surface_finish": 1, "cnc_sf_desc": 1, "cnc_sf_colour": 1
+            }).limit(min(limit, 50)))
+            for d in docs:
+                records.append({
+                    "finish_name": d.get("cnc_surface_finish"),
+                    "description": (d.get("cnc_sf_desc") or "").strip(),
+                    "colors": d.get("cnc_sf_colour") or "Standard"
+                })
+
+        elif "mac" in cat:
+            filt = {"cnc_machine": {"$regex": search_query, "$options": "i"}} if search_query else {}
+            docs = list(db["cnc_machines"].find(filt, {
+                "cnc_machine": 1, "cnc_per_hr_cost2": 1, "cnc_min_set_up_cost2": 1
+            }).limit(min(limit, 20)))
+            for d in docs:
+                records.append({
+                    "machine": d.get("cnc_machine"),
+                    "hourly_rate": d.get("cnc_per_hr_cost2"),
+                    "setup_cost": d.get("cnc_min_set_up_cost2")
+                })
+
+        elif "cert" in cat:
+            filt = {"name": {"$regex": search_query, "$options": "i"}} if search_query else {}
+            docs = list(db["certifications"].find(filt, {"name": 1, "description": 1}).limit(min(limit, 20)))
+            for d in docs:
+                records.append({
+                    "certification": d.get("name"),
+                    "description": d.get("description") or "Standard conformance compliance"
+                })
+
+        elif "tol" in cat:
+            filt = {"cnc_tolerance": {"$regex": search_query, "$options": "i"}} if search_query else {}
+            docs = list(db["cnc_tolerances"].find(filt, {
+                "cnc_tolerance": 1, "cnc_tol_2D_dwg_required": 1
+            }).limit(min(limit, 20)))
+            for d in docs:
+                records.append({
+                    "tolerance_standard": d.get("cnc_tolerance"),
+                    "requires_2d_drawing": d.get("cnc_tol_2D_dwg_required")
+                })
+
+        curr = get_org_currency()
+        return {
+            "instance": settings.INSTANCE_NAME,
+            "currency": curr["currency"],
+            "currency_symbol": curr["currency_symbol"],
+            "category": cat,
+            "search_query": search_query or "All",
+            "count": len(records),
+            "records": records
+        }
+    except Exception as e:
+        logger.error(f"Error in get_manufacturing_master_data: {e}")
+        return {"error": str(e), "instance": settings.INSTANCE_NAME}
+
+
+# Active analytical tools available to AI Function Calling across MAKE (ERP), SC, and MES
+from services.cad_estimator import estimate_cad_part_cost
+from services.cam_advisor import CAM_ADVISOR_TOOLS
+from services.cross_db_tools import CROSS_DB_TOOLS
+from services.mes_tools import MES_TOOLS
+
+ERP_ANALYTICS_TOOLS = [
+    get_customer_order_rankings,
+    get_purchase_order_summary,
+    get_sales_analytics,
+    get_rfq_quote_summary,
+    get_manufacturing_master_data,
+    get_knowledge_reference,
+    query_database_records,
+    estimate_cad_part_cost,
+    *MES_TOOLS,
+    *CROSS_DB_TOOLS,
+    *CAM_ADVISOR_TOOLS,
+]

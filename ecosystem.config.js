@@ -11,7 +11,10 @@ module.exports = {
       max_memory_restart: '1G',
       env: {
         PORT: 4006,
-        INSTANCE_NAME: 'PIPL'
+        INSTANCE: 'pipl',
+        INSTANCE_NAME: 'PIPL',
+        ENVIRONMENT: 'production',
+        NODE_ENV: 'production'
       }
     },
     {
@@ -24,8 +27,11 @@ module.exports = {
       watch: false,
       max_memory_restart: '1G',
       env: {
-        PORT: 4008,
-        INSTANCE_NAME: 'NDCS'
+        PORT: 4007,
+        INSTANCE: 'ndcs',
+        INSTANCE_NAME: 'NDCS',
+        ENVIRONMENT: 'production',
+        NODE_ENV: 'production'
       }
     }
   ]
