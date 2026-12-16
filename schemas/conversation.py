@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field
 
 
@@ -38,5 +38,9 @@ class ConversationDetail(BaseModel):
 class SendMessageRequest(BaseModel):
     content: str = Field(..., description="User message content")
     files: Optional[List[Dict[str, Any]]] = Field(default=None, description="Optional attached files")
-    model: Optional[str] = Field(default=None, description="Optional model override")
+    model: Optional[str] = Field(default=None, description="Optional model or Bedrock inference profile override")
+    provider_mode: Optional[Literal["auto", "fast", "engineering", "bedrock", "gemini"]] = Field(
+        default=None,
+        description="Optional routing tier: 'auto', 'fast', 'engineering', 'bedrock', or 'gemini'."
+    )
     system_instruction: Optional[str] = Field(default=None, description="Optional custom system prompt")
