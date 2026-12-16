@@ -56,6 +56,7 @@ async def chat_completion(
             output_tokens=response.output_tokens,
             total_tokens=response.total_tokens,
             tool_calls_count=response.tool_calls_count,
+            tool_names=response.tool_names,
         )
         return response
 

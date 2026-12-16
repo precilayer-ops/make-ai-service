@@ -262,12 +262,18 @@ class LLMRouter:
         temperature: float,
         tool_config: Dict[str, Any],
         registry: Dict[str, Callable[..., Any]],
-    ) -> Tuple[str, str, Dict[str, int]]:
+    ) -> Tuple[str, str, Dict[str, Any]]:
         """Execute multi-round Bedrock Converse tool-calling loop and accumulate token usage."""
         client = self.bedrock_client
         working_msgs = list(messages)
         infer_cfg = {"temperature": temperature, "maxTokens": 4096}
-        usage_totals = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0, "tool_calls_count": 0}
+        usage_totals: Dict[str, Any] = {
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "total_tokens": 0,
+            "tool_calls_count": 0,
+            "tool_names": [],
+        }
 
         for _ in range(_MAX_TOOL_ROUNDS):
             resp = await asyncio.to_thread(
@@ -302,6 +308,7 @@ class LLMRouter:
                     continue
                 tu = block["toolUse"]
                 usage_totals["tool_calls_count"] += 1
+                usage_totals["tool_names"].append(tu["name"])
                 result_str = await asyncio.to_thread(
                     _execute_tool, registry, tu["name"], tu.get("input") or {}
                 )
@@ -356,6 +363,7 @@ class LLMRouter:
                         output_tokens=usage_totals["output_tokens"],
                         total_tokens=usage_totals["total_tokens"],
                         tool_calls_count=usage_totals["tool_calls_count"],
+                        tool_names=usage_totals["tool_names"],
                     )
                 except (ClientError, BotoCoreError, Exception) as e:
                     last_err = e
@@ -394,7 +402,13 @@ class LLMRouter:
             for m_id in candidates:
                 yielded_any = False
                 working_msgs = list(converse_msgs)
-                usage_totals = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0, "tool_calls_count": 0}
+                usage_totals: Dict[str, Any] = {
+                    "input_tokens": 0,
+                    "output_tokens": 0,
+                    "total_tokens": 0,
+                    "tool_calls_count": 0,
+                    "tool_names": [],
+                }
                 try:
                     for _ in range(_MAX_TOOL_ROUNDS):
                         resp = await asyncio.to_thread(
@@ -477,6 +491,7 @@ class LLMRouter:
                                 continue
                             tu = blk["toolUse"]
                             usage_totals["tool_calls_count"] += 1
+                            usage_totals["tool_names"].append(tu["name"])
                             result_str = await asyncio.to_thread(
                                 _execute_tool, registry, tu["name"], tu.get("input") or {}
                             )

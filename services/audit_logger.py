@@ -48,6 +48,7 @@ async def record_audit_log(
     output_tokens: int = 0,
     total_tokens: int = 0,
     tool_calls_count: int = 0,
+    tool_names: Optional[list] = None,
     error: Optional[str] = None,
 ) -> None:
     """Persist structured AI telemetry & token usage strictly in ai_db['audit_logs'] without impacting callers."""
@@ -72,6 +73,7 @@ async def record_audit_log(
         "output_tokens": out_t,
         "total_tokens": tot_t,
         "tool_calls_count": int(tool_calls_count or 0),
+        "tool_names": [str(t) for t in (tool_names or []) if t][:20],
         "estimated_cost_usd": estimate_cost_usd(model, in_t, out_t),
         "error": str(error)[:500] if error else None,
         "instance": settings.INSTANCE_NAME,
@@ -99,7 +101,13 @@ async def audited_sse_stream(
     stream_error: Optional[str] = None
     status_label = "success"
     cancelled = False
-    usage_totals = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0, "tool_calls_count": 0}
+    usage_totals: Dict[str, Any] = {
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "total_tokens": 0,
+        "tool_calls_count": 0,
+        "tool_names": [],
+    }
 
     try:
         async for sse_chunk in generator:
@@ -116,6 +124,7 @@ async def audited_sse_stream(
                         usage_totals["output_tokens"] = int(u.get("output_tokens") or 0)
                         usage_totals["total_tokens"] = int(u.get("total_tokens") or 0)
                         usage_totals["tool_calls_count"] = int(u.get("tool_calls_count") or 0)
+                        usage_totals["tool_names"] = list(u.get("tool_names") or [])
                     if payload.get("error"):
                         stream_error = str(payload["error"])
                         status_label = "error"
@@ -150,6 +159,7 @@ async def audited_sse_stream(
             output_tokens=usage_totals["output_tokens"],
             total_tokens=usage_totals["total_tokens"],
             tool_calls_count=usage_totals["tool_calls_count"],
+            tool_names=usage_totals["tool_names"],
             error=stream_error,
         )
         if cancelled:

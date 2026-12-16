@@ -53,6 +53,7 @@ class ChatResponse(BaseModel):
     output_tokens: int = Field(default=0, description="Total output tokens generated across tool rounds.")
     total_tokens: int = Field(default=0, description="Total tokens consumed (input + output).")
     tool_calls_count: int = Field(default=0, description="Number of tool invocations executed in this turn.")
+    tool_names: List[str] = Field(default_factory=list, description="Names of tools invoked during this turn.")
 
 
 class StreamChunk(BaseModel):
