@@ -45,10 +45,14 @@ class ChatRequest(BaseModel):
 
 class ChatResponse(BaseModel):
     text: str = Field(..., description="The complete generated text response.")
-    model: str = Field(..., description="The Gemini model used for generation.")
+    model: str = Field(..., description="The model used for generation.")
     finish_reason: Optional[str] = Field(default=None, description="Reason the generation finished.")
     latency_ms: float = Field(..., description="Round-trip request latency in milliseconds.")
     instance: str = Field(..., description="Current running instance (PIPL or NDCS).")
+    input_tokens: int = Field(default=0, description="Total input tokens consumed across tool rounds.")
+    output_tokens: int = Field(default=0, description="Total output tokens generated across tool rounds.")
+    total_tokens: int = Field(default=0, description="Total tokens consumed (input + output).")
+    tool_calls_count: int = Field(default=0, description="Number of tool invocations executed in this turn.")
 
 
 class StreamChunk(BaseModel):

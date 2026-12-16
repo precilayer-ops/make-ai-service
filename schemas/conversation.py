@@ -44,3 +44,7 @@ class SendMessageRequest(BaseModel):
         description="Optional routing tier: 'auto', 'fast', 'engineering', 'bedrock', or 'gemini'."
     )
     system_instruction: Optional[str] = Field(default=None, description="Optional custom system prompt")
+    ai_estimate: bool = Field(
+        default=False,
+        description="When True, force pure AI engineering cost/cycle-time estimation instead of rigid ERP/CAD formulas.",
+    )

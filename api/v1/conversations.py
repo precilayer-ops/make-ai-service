@@ -535,13 +535,25 @@ async def send_message_stream(
         "Content-Type": "text/event-stream",
         "X-Accel-Buffering": "no",
     }
+    effective_system_instruction = resolved_system_instruction
+    effective_provider_mode = req.provider_mode
+    if req.ai_estimate:
+        effective_provider_mode = req.provider_mode or "engineering"
+        ai_est_note = (
+            "\n\n[AI ESTIMATE MODE ENABLED]: The user explicitly requested an AI Engineering Estimate. "
+            "Use your own CNC manufacturing & engineering judgment (setups, roughing/finishing minutes, tooling, "
+            "material weight/cost, and margin) rather than relying solely on rigid ERP/Quaoar formulas if they "
+            "fail or look inaccurate, and clearly label the response as an 'AI Engineering Estimate'."
+        )
+        effective_system_instruction = (effective_system_instruction or "") + ai_est_note
+
     return StreamingResponse(
         audited_sse_stream(
             llm_router.generate_chat_stream(
                 messages=history_messages,
-                system_instruction=resolved_system_instruction,
+                system_instruction=effective_system_instruction,
                 model=req.model,
-                provider_mode=req.provider_mode,
+                provider_mode=effective_provider_mode,
             ),
             user=current_user,
             endpoint=f"/api/v1/ai/conversations/{conversation_id}/messages",
