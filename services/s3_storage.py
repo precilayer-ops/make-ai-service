@@ -18,7 +18,8 @@ logger = logging.getLogger("make_ai_service.s3")
 
 CAD_EXTENSIONS = {".stp", ".step"}
 DOC_IMAGE_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg", ".webp"}
-ALLOWED_EXTENSIONS = CAD_EXTENSIONS | DOC_IMAGE_EXTENSIONS
+NC_PROGRAM_EXTENSIONS = {".nc", ".gcode"}
+ALLOWED_EXTENSIONS = CAD_EXTENSIONS | DOC_IMAGE_EXTENSIONS | NC_PROGRAM_EXTENSIONS
 
 MAX_CAD_BYTES = 50 * 1024 * 1024       # 50 MB limit for 3D STEP files
 MAX_DOC_IMAGE_BYTES = 20 * 1024 * 1024  # 20 MB limit for PDF blueprints & images

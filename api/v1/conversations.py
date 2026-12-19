@@ -537,15 +537,19 @@ async def send_message_stream(
     }
     effective_system_instruction = resolved_system_instruction
     effective_provider_mode = req.provider_mode
+    disable_tools = False
     if req.ai_estimate:
         effective_provider_mode = req.provider_mode or "engineering"
-        ai_est_note = (
-            "\n\n[AI ESTIMATE MODE ENABLED]: The user explicitly requested an AI Engineering Estimate. "
-            "Use your own CNC manufacturing & engineering judgment (setups, roughing/finishing minutes, tooling, "
-            "material weight/cost, and margin) rather than relying solely on rigid ERP/Quaoar formulas if they "
-            "fail or look inaccurate, and clearly label the response as an 'AI Engineering Estimate'."
+        disable_tools = True
+        effective_system_instruction = (
+            "You are a senior CNC & Manufacturing Cost Engineer operating in STRICT INDEPENDENT AI ESTIMATE MODE.\n"
+            "HARD RULES:\n"
+            "1. DO NOT use, reference, or rely on ANY database master values, ERP machine hourly rates, ERP material costs, ERP MRR tables, or Quaoar master formulas.\n"
+            "2. Base ALL calculations 100% independently on standard industry engineering values (typical shop hourly rate, standard alloy density & market raw material cost/kg, standard carbide MRR, setups, roughing/finishing cycle minutes, tooling wear, surface finish/heat treatment allowances, and margin).\n"
+            "3. State every assumption explicitly in a short, scannable breakdown (material, stock size, weight, MRR, cycle time, hourly rate, setup, tooling, unit price & quantity breaks).\n"
+            "4. Label the response header clearly as: **Independent AI Engineering Estimate (Standard Industry Values — No ERP Database Masters Used)**.\n"
+            "5. Stay strictly on Precilayer manufacturing/CAD/DFM/costing topics and keep formatting concise in plain text units (no LaTeX for dimensions/units)."
         )
-        effective_system_instruction = (effective_system_instruction or "") + ai_est_note
 
     return StreamingResponse(
         audited_sse_stream(
@@ -554,6 +558,7 @@ async def send_message_stream(
                 system_instruction=effective_system_instruction,
                 model=req.model,
                 provider_mode=effective_provider_mode,
+                disable_tools=disable_tools,
             ),
             user=current_user,
             endpoint=f"/api/v1/ai/conversations/{conversation_id}/messages",

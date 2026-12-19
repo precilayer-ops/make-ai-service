@@ -1,58 +1,41 @@
-# Make AI Service - Business Rules & Operational Workflows
+# Business Rules & Domain Logic Specifications
 
-This document outlines the core business logic, status definitions, multi-instance rules, and analytical calculation criteria for the Make AI Service.
+This document governs how Precibot interprets business metrics, database routing, and manufacturing KPIs across **MAKE (ERP)**, **Supply Chain (SC)**, and **MES**.
 
----
+## 1. Instance & Organization Isolation
+- **PIPL (Precilayer India Private Limited):** `pipl-make-local` (ERP), `pipl-sc-local` (SC), `precilayer-manage-local` (MES), `pipl-ai-service-local` (AI). Primary currency: **INR (`₹`)**.
+- **NDCS (Next Day Custom Solutions / Dainsta):** `ndcs-make-local` (ERP), `ndcs-sc-local` (SC). Primary currency: **EUR (`€`) / USD (`$`)**.
+- Always read the live currency code/symbol from `organizationsetups` (`organizationCurrency`, `organizationCurrencySymbol`).
 
-## 1. Core Business Definitions & KPIs
+## 2. Database Routing Rules (Strictly 100% Read-Only)
+1. **MAKE (ERP) DB (`database="make"`):**
+   - Quotes/RFQs (`quotes` — NO `status` string field; use booleans `myorders`, `isSent`, `isCancelled`, `isActive` + `quotationOutcome`), Confirmed Sales Orders (`checkouts`), Customer Invoices (`invoices` linked via `salesOrderId → checkouts._id`), Customers (`users`, `companies`), CNC & 3D Masters (`cnc_materials`, `cnc_surface_finishes`, `cnc_heat_treatments`, `cnc_tolerances`, `cnc_machines`, `threedmaterials`, etc.), CAD Geometry Cache (`staging_part_datas`).
+2. **Supply Chain (SC) DB (`database="sc"`):**
+   - Purchase Orders (`purchaseorders`), Approved Vendors (`suppliercompanies`), Supplier Bills (`bills`), Supplier RFQ Offers (`rfqoffers`, `supplierrfqoffers`), PO Issues (`poissues` linked via `orderId → purchaseorders._id`, flag `isIssueClosed`).
+3. **MES Shop-Floor DB (`database="mes"`):**
+   - Active WIP Job Orders (`pl_projects`, `pl_job_orders`), Machines (`pl_machines`), Operator Time (`timelogs`), Downtime (`downtimelogs`), Quality (`pl_ncrs`, `pl_capas`, `qualityinspections`), Raw Material Stock (`pl_raw_materials`), Tool Crib (`pl_tool_assemblies`), Preventive Maintenance (`pl_pm_plans`, `pl_pm_work_orders`).
+   - Always query **`pl_*`** collections, never legacy duplicates (`projects`, `joborders`, `machines`, `nonconformances`, `capas`).
 
-### A. Confirmed Orders vs. Quotes (ERP)
-* **Quotation (RFQ):** Any document in `quotes` where `myorders` is `False`, `None`, or omitted.
-* **Confirmed Sales Order:** Any document in `quotes` where `myorders == True`.
-* **Annual Confirmed Revenue:** Sum of `price1` across all `quotes` with `myorders == True` filtered by the requested calendar year.
-* **Quotation Conversion Rate:**
-  $$\text{Conversion Rate} = \left(\frac{\text{Count of Confirmed Orders}}{\text{Total RFQs Received}}\right) \times 100\%$$
+## 3. Core Metric Definitions
+- **Material / Finish / Heat-Treatment Usage on Quotations:**
+  - Always aggregate from **`quotes.partsData[]`** (`cncMaterial` → `cnc_materials`, `cncSurfaceFinish` → `cnc_surface_finishes`, `cncHeatTreatment` → `cnc_heat_treatments`, `cncTolerance` → `cnc_tolerances`, `threeDMaterial` → `threedmaterials`) using `aggregate_database_records`.
+  - **NEVER** query `staging_part_datas` for material, grade, finish, or heat-treatment data — Quaoar stores geometry/DFM only.
+- **Confirmed Sales Order (SO) vs RFQ:**
+  - **Unconverted RFQ/Quote:** `quotes.myorders` is `false`/`null` and `quotes.isCancelled` is not `true`.
+  - **Confirmed SO:** `quotes.myorders == true` (and the SO execution record lives in `checkouts` with `checkouts.quoteId → quotes._id`).
+- **Overdue PO / SO Rules:**
+  - Neither `purchaseorders` nor `checkouts` has an `overdue` boolean — compute overdue by comparing `deliveryDate` / `customerExpectedDeliveryDate` against today for non-completed, non-cancelled orders.
+- **Annual / Monthly Sales Revenue:**
+  - Sum of `price1` for confirmed, non-cancelled quotes (`myorders == true`, `isCancelled != true`), or `invoiceTotalAmount` from `invoices` when asked specifically about **invoiced** totals.
+- **Quote-to-Order Conversion Rate:**
+  - `(Count of quotes with myorders == true and isCancelled != true) / (Total non-cancelled quotes) × 100%`.
+- **Sales Owner Filtering:**
+  - `adminOwnerId` is stored as a **`String`** (`users._id` as string, default `""`) on `quotes`, `checkouts`, `invoices`, `purchaseorders`, `bills`, and `rfqoffers`.
+- **Billed Purchase Order:**
+  - A PO in `purchaseorders` is considered billed when `bills` has a matching `purchaseOrderId` with `isApproved == true` or `status == "approved"`.
+- **Top Customers Ranking:**
+  - Ranked by `order_count` descending, then `total_spent` descending.
 
-### B. Purchase Orders & Open Supplier Orders (Supply Chain)
-* **Total Purchase Orders:** Total documents in `purchaseorders`.
-* **Open Supplier Orders:** Any PO currently in an active lifecycle state:
-  * `Awaiting PO Acceptance`
-  * `Order Processing`
-  * `Shipped`
-* **Closed / Inactive POs:**
-  * `Completed` (Received and QA-accepted)
-  * `Cancelled` / `Draft`
-* **Billed PO Indicator:** A Purchase Order is considered **Billed** if at least one approved bill exists in `bills` referencing its `purchaseOrderId`.
-* **Total PO Spend:** Sum of `totalAmount` across all Purchase Orders.
-
-### C. Customer Order Rankings
-* When ranking top customers or identifying who placed the most orders:
-  1. Group confirmed quotes (`myorders == True`) by `userId`.
-  2. Rank primarily by `order_count` descending, then by `total_spent` descending.
-  3. Resolve `userId` against `users` (`firstName`, `lastName`, `email`) and `companies` (`companyName`).
-
----
-
-## 2. Multi-Tenancy & Instance Conventions
-
-| Attribute | PIPL (`PIPL_MAKE`) | NDCS (`NDCS_MAKE`) |
-| :--- | :--- | :--- |
-| **Primary Domain** | `precilayer.com` | `ndcs.com` |
-| **Service Port** | 4006 | 4007 |
-| **ERP Database** | `pipl-make-local` | `ndcs-make-local` |
-| **SC Database** | `pipl-sc-local` | `ndcs-sc-local` |
-| **Default Currency** | USD (`$`) / INR (`₹`) | USD (`$`) / EUR (`€`) |
-| **Branding Rules** | Strictly PIPL / Precilayer | Strictly NDCS |
-
----
-
-## 3. Data Querying Safety & Guardrails
-
-1. **Strict 100% Read-Only Enforcement:**
-   * All analytical queries across ERP, SC, and MES databases must execute strictly as read operations (`find`, `aggregate`, `count_documents`).
-   * No data mutation (`insert`, `update`, `delete`, `drop`) is permitted under any circumstance.
-2. **Secondary Preferred Routing:**
-   * High-volume aggregation queries route to secondary replicas (`readPreference="secondaryPreferred"`) to prevent production write latency.
-3. **Database Routing Dispatcher:**
-   * If an entity relates to vendors, purchase orders, supplier bills, or supplier RFQs, queries must be dispatched to the **Supply Chain database** (`pipl-sc-local` / `ndcs-sc-local`).
-   * If an entity relates to customer sales, quotes, invoices, or customer companies, queries must be dispatched to the **ERP database** (`pipl-make-local` / `ndcs-make-local`).
+## 4. Security & Grounding Mandates
+- All database access across MAKE, SC, and MES is **100% read-only** (`find`, `find_one`, `aggregate`, `count_documents`).
+- Never invent collection names, field names, SQL queries, or demo/sample rows. If a query returns `0` matching records, report `0` matching records.
