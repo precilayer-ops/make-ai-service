@@ -1,0 +1,233 @@
+import asyncio
+import json
+import os
+import sys
+import unittest
+from unittest.mock import AsyncMock, patch
+
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if BASE_DIR not in sys.path:
+    sys.path.insert(0, BASE_DIR)
+
+from api.v1.conversations import _keep_for_mode
+from core.guardrails import StreamSanitizer, sanitize_text, wants_technical
+from core.intent import classify_intent, select_tools
+from core.llm_router import LLMRouter
+from services.analytics_tools import ERP_ANALYTICS_TOOLS
+
+
+class TestIntent(unittest.TestCase):
+    def test_classification(self):
+        cases = {
+            "What is the milestone module in the sales order details page?": "app_howto",
+            "What happens when a supplier accepts an RFQ offer?": "app_howto",
+            "How many overdue sales orders do we have?": "data",
+            "Write me a nc program for the haas vf2": "nc_cam",
+            "Quote this part from the step file": "cad_quote",
+            "What tolerance is typical for a press fit?": "general_mfg",
+            "and what about last year": "unknown",
+            "List the API endpoints for NCRs in the MES.": "app_howto",
+            "What does the quote page in the ERP let a user do?": "app_howto",
+            "How does Quaoar process an uploaded STEP file?": "app_howto",
+            "How are invoices generated in the ERP?": "app_howto",
+        }
+        for text, expected in cases.items():
+            self.assertEqual(classify_intent(text), expected, text)
+
+    def test_tool_selection_narrows_but_never_empties(self):
+        names = lambda ts: {t.__name__ for t in ts}  # noqa: E731
+        how = names(select_tools("app_howto", ERP_ANALYTICS_TOOLS))
+        self.assertIn("find_in_code", how)
+        self.assertNotIn("get_customer_order_rankings", how)
+        data = names(select_tools("data", ERP_ANALYTICS_TOOLS))
+        self.assertIn("get_purchase_order_summary", data)
+        self.assertNotIn("find_in_code", data)
+        self.assertEqual(len(select_tools("unknown", ERP_ANALYTICS_TOOLS)), len(ERP_ANALYTICS_TOOLS))
+        self.assertIn("get_manufacturing_master_data", names(select_tools("data", ERP_ANALYTICS_TOOLS)))
+
+
+CODE_ANSWER = (
+    "The milestone is completed like this:\n"
+    "```javascript\nconst x = async () => { await completeMilestone(id); };\n```\n"
+    "It lives in `src/Admin/Orders/MilestoneSection.js` and calls PATCH /sales-order/milestone/complete/:id.\n"
+    "Next sentence stays.\n"
+)
+GCODE_ANSWER = "Program:\n```text\n%\nO1000\nG21 G90\nT1 M6\nG43 H1 Z50.\nM30\n%\n```\nDone.\n"
+
+
+class TestSanitizer(unittest.TestCase):
+    def test_drops_code_paths_and_endpoints_by_default(self):
+        out = sanitize_text(CODE_ANSWER)
+        self.assertNotIn("```", out)
+        self.assertNotIn("MilestoneSection.js", out)
+        self.assertNotIn("/sales-order/", out)
+        self.assertIn("Next sentence stays.", out)
+
+    def test_keeps_everything_when_user_asks_for_technical_detail(self):
+        self.assertTrue(wants_technical("show me the code for milestone completion"))
+        self.assertEqual(sanitize_text(CODE_ANSWER, allow_technical=True), CODE_ANSWER)
+
+    def test_strips_thinking_even_when_streamed_and_technical_allowed(self):
+        text = "<thinking>plan the answer\nmore thoughts</thinking>\nReal answer.\n"
+        for allow in (False, True):
+            for size in (1, 5, 100):
+                san = StreamSanitizer(allow)
+                out = "".join(san.feed(text[i:i + size]) for i in range(0, len(text), size)) + san.flush()
+                self.assertEqual(out.strip(), "Real answer.", (allow, size))
+
+    def test_path_replacement_reads_naturally(self):
+        out = sanitize_text("Handled in the `src/a/Foo.js` file here.")
+        self.assertNotIn("the the", out)
+        self.assertNotIn("module file", out)
+
+    def test_keeps_gcode_blocks(self):
+        self.assertIn("G43 H1 Z50.", sanitize_text(GCODE_ANSWER))
+
+    def test_streaming_matches_whole_text_for_any_chunking(self):
+        whole = sanitize_text(CODE_ANSWER)
+        for size in (1, 3, 7, 50):
+            san = StreamSanitizer()
+            out = "".join(san.feed(CODE_ANSWER[i:i + size]) for i in range(0, len(CODE_ANSWER), size)) + san.flush()
+            self.assertEqual(out.rstrip("\n"), whole, size)
+
+    def test_router_stream_sanitizes_model_output(self):
+        deltas = [CODE_ANSWER[i:i + 9] for i in range(0, len(CODE_ANSWER), 9)]
+
+        class FakeStream:
+            def converse_stream(self, **kwargs):
+                events = [{"contentBlockStart": {"contentBlockIndex": 0, "start": {}}}]
+                events += [{"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"text": d}}} for d in deltas]
+                events += [{"contentBlockStop": {"contentBlockIndex": 0}}, {"messageStop": {"stopReason": "end_turn"}}]
+                return {"stream": events}
+
+        async def run():
+            router = LLMRouter()
+            router._bedrock_client = FakeStream()
+            with patch.object(router, "is_bedrock_configured", return_value=True), \
+                 patch("core.llm_router.get_system_instruction_async", new=AsyncMock(return_value="sys")):
+                chunks = [json.loads(c[6:]) async for c in router.generate_chat_stream(prompt="thanks a lot")]
+            return "".join(c.get("text", "") for c in chunks)
+
+        text = asyncio.run(run())
+        self.assertNotIn("```", text)
+        self.assertNotIn("MilestoneSection.js", text)
+        self.assertIn("Next sentence stays.", text)
+
+
+class TestModeSeparation(unittest.TestCase):
+    def test_modes_do_not_share_assistant_answers(self):
+        user = {"role": "user", "content": "q"}
+        db_reply = {"role": "model", "mode": "database"}
+        legacy_reply = {"role": "model"}
+        est_reply = {"role": "model", "mode": "ai_estimate"}
+        self.assertTrue(all(_keep_for_mode(d, True) for d in (user, est_reply)))
+        self.assertFalse(any(_keep_for_mode(d, True) for d in (db_reply, legacy_reply)))
+        self.assertTrue(all(_keep_for_mode(d, False) for d in (user, db_reply, legacy_reply)))
+        self.assertFalse(_keep_for_mode(est_reply, False))
+
+
+class TestCodeReadGate(unittest.TestCase):
+    def _router(self, replies):
+        calls = []
+
+        class Fake:
+            def converse(self, modelId, messages, system, inferenceConfig, toolConfig):
+                calls.append({"messages": list(messages), "toolConfig": toolConfig})
+                return replies[min(len(calls) - 1, len(replies) - 1)]
+
+        router = LLMRouter()
+        router._bedrock_client = Fake()
+        return router, calls
+
+    def test_howto_answer_without_code_read_is_sent_back_once(self):
+        text = lambda t: {"stopReason": "end_turn", "output": {"message": {"role": "assistant", "content": [{"text": t}]}}}  # noqa: E731
+        read = {"stopReason": "tool_use", "output": {"message": {"role": "assistant", "content": [
+            {"toolUse": {"toolUseId": "r1", "name": "read_code_file", "input": {"file_path": "a.js"}}}]}}}
+        router, calls = self._router([text("guess"), read, text("grounded answer")])
+        with patch.object(router, "is_bedrock_configured", return_value=True), \
+             patch("core.llm_router.get_system_instruction_async", new=AsyncMock(return_value="sys")), \
+             patch("core.llm_router._execute_tool", return_value="{}"):
+            res = asyncio.run(router.generate_chat(prompt="What happens when a supplier accepts an RFQ offer?"))
+        self.assertEqual(res.text, "grounded answer")
+        self.assertEqual(calls[1]["toolConfig"].get("toolChoice"), {"any": {}})
+        self.assertIn("not read the source code", calls[1]["messages"][-1]["content"][0]["text"])
+
+    def test_last_round_tells_model_to_stop_calling_tools(self):
+        use = lambda i: {"stopReason": "tool_use", "output": {"message": {"role": "assistant", "content": [  # noqa: E731
+            {"toolUse": {"toolUseId": f"t{i}", "name": "find_in_code", "input": {"query": f"q{i}"}}}]}}}
+        replies = [use(i) for i in range(5)] + [{"stopReason": "end_turn", "output": {"message": {"role": "assistant", "content": [{"text": "final"}]}}}]
+        router, calls = self._router(replies)
+        with patch.object(router, "is_bedrock_configured", return_value=True), \
+             patch("core.llm_router.get_system_instruction_async", new=AsyncMock(return_value="sys")), \
+             patch("core.llm_router._execute_tool", return_value="{}"):
+            res = asyncio.run(router.generate_chat(prompt="how does the quote pricing logic work in the erp"))
+        self.assertEqual(res.text, "final")
+        last_user = calls[-1]["messages"][-1]["content"]
+        self.assertTrue(any("tool budget is used up" in b.get("text", "") for b in last_user))
+
+    def test_tool_call_reported_with_max_tokens_is_still_executed(self):
+        use = {"toolUse": {"toolUseId": "t", "name": "lint_nc_program", "input": {"program": "x"}}}
+        replies = [{"stopReason": "max_tokens", "output": {"message": {"role": "assistant", "content": [use]}}},
+                   {"stopReason": "end_turn", "output": {"message": {"role": "assistant", "content": [{"text": "linted"}]}}}]
+        router, calls = self._router(replies)
+        with patch.object(router, "is_bedrock_configured", return_value=True), \
+             patch("core.llm_router.get_system_instruction_async", new=AsyncMock(return_value="sys")), \
+             patch("core.llm_router._execute_tool", return_value="{}") as ex:
+            res = asyncio.run(router.generate_chat(prompt="check this nc program for errors please"))
+        self.assertEqual(res.text, "linted")
+        self.assertEqual(ex.call_count, 1)
+
+    def test_tool_call_with_empty_name_is_dropped_before_resending(self):
+        bad = {"toolUse": {"toolUseId": "x", "name": "", "input": {}}}
+        replies = [{"stopReason": "tool_use", "output": {"message": {"role": "assistant", "content": [bad, {"text": "hmm"}]}}},
+                   {"stopReason": "end_turn", "output": {"message": {"role": "assistant", "content": [{"text": "ok"}]}}}]
+        router, calls = self._router(replies)
+        with patch.object(router, "is_bedrock_configured", return_value=True), \
+             patch("core.llm_router.get_system_instruction_async", new=AsyncMock(return_value="sys")):
+            asyncio.run(router.generate_chat(prompt="how many overdue sales orders do we have"))
+        self.assertEqual(len(calls), 1)  # nothing valid to run, so the turn ends instead of looping
+        for call in calls:
+            for m in call["messages"]:
+                for b in m["content"]:
+                    self.assertNotEqual(b.get("toolUse", {"name": "x"}).get("name"), "")
+
+    def test_empty_model_reply_is_not_stored_and_nudge_keeps_roles_alternating(self):
+        empty = {"stopReason": "end_turn", "output": {"message": {"role": "assistant", "content": []}}}
+        read = {"stopReason": "tool_use", "output": {"message": {"role": "assistant", "content": [
+            {"toolUse": {"toolUseId": "r1", "name": "read_code_file", "input": {"file_path": "a.js"}}}]}}}
+        final = {"stopReason": "end_turn", "output": {"message": {"role": "assistant", "content": [{"text": "grounded"}]}}}
+        router, calls = self._router([empty, read, final])
+        with patch.object(router, "is_bedrock_configured", return_value=True), \
+             patch("core.llm_router.get_system_instruction_async", new=AsyncMock(return_value="sys")), \
+             patch("core.llm_router._execute_tool", return_value="{}"):
+            res = asyncio.run(router.generate_chat(prompt="how does the ncr module work in the mes"))
+        self.assertEqual(res.text, "grounded")
+        for call in calls:
+            msgs = call["messages"]
+            self.assertTrue(all(m["content"] for m in msgs), "no empty messages may be sent")
+            self.assertTrue(all(a["role"] != b["role"] for a, b in zip(msgs, msgs[1:])), "roles must alternate")
+
+    def test_data_question_is_not_sent_back(self):
+        text = {"stopReason": "end_turn", "output": {"message": {"role": "assistant", "content": [{"text": "3 orders"}]}}}
+        router, calls = self._router([text])
+        with patch.object(router, "is_bedrock_configured", return_value=True), \
+             patch("core.llm_router.get_system_instruction_async", new=AsyncMock(return_value="sys")):
+            res = asyncio.run(router.generate_chat(prompt="How many overdue sales orders do we have?"))
+        self.assertEqual(res.text, "3 orders")
+        self.assertEqual(len(calls), 1)
+
+
+class TestFallbackOrder(unittest.TestCase):
+    def test_plain_text_path_tries_nova_last_and_engineering_path_unchanged(self):
+        from config import settings
+        from core.llm_router import select_bedrock_models
+        with patch.object(settings, "BEDROCK_FAST_MODEL", "fast"), patch.object(settings, "BEDROCK_ENG_MODEL", "eng"), \
+             patch.object(settings, "BEDROCK_FALLBACK_MODEL", "nova"):
+            _, plain = select_bedrock_models("Show open POs", None, None, "auto")
+            _, eng = select_bedrock_models("Check GD&T tolerance and CAM setup", None, None, "auto")
+        self.assertEqual(plain, ["fast", "eng", "nova"])
+        self.assertEqual(eng, ["eng", "fast", "nova"])
+
+
+if __name__ == "__main__":
+    unittest.main()

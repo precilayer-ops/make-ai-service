@@ -23,7 +23,7 @@ from fastapi.responses import StreamingResponse
 
 from config import settings
 from core.db import db_manager
-from core.prompts import get_system_instruction_async
+from core.prompts import AI_ESTIMATE_SYSTEM_PROMPT, get_system_instruction_async
 from core.llm_router import llm_router
 from schemas.chat import ChatMessage
 from services.audit_logger import audited_sse_stream
@@ -394,6 +394,17 @@ async def delete_conversation(
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
 
 
+def _keep_for_mode(doc: Dict[str, Any], ai_estimate: bool) -> bool:
+    """History visible to a mode: user turns always; assistant turns only from the same mode.
+
+    Keeps AI Estimate answers free of database-derived figures (and vice versa). Messages saved before
+    modes existed have no tag and count as database answers.
+    """
+    if doc.get("role") == "user":
+        return True
+    return (doc.get("mode") == "ai_estimate") == ai_estimate
+
+
 @router.post("/{conversation_id}/messages", summary="Send message & stream assistant response")
 async def send_message_stream(
     conversation_id: str,
@@ -438,6 +449,7 @@ async def send_message_stream(
         "content": req.content,
         "files": req.files or [],
         "created_at": now,
+        "mode": "ai_estimate" if req.ai_estimate else "database",
     }
 
     if msg_coll is not None:
@@ -472,13 +484,13 @@ async def send_message_stream(
         try:
             recent_docs = await msg_coll.find({"conversation_id": conversation_id}).sort("created_at", -1).limit(CONTEXT_WINDOW_SIZE).to_list(length=CONTEXT_WINDOW_SIZE)
             recent_docs.reverse()
-            for m in recent_docs:
+            for m in (d for d in recent_docs if _keep_for_mode(d, req.ai_estimate)):
                 history_messages.append(ChatMessage(role=m.get("role", "user"), content=_format_msg_content(m), files=m.get("files", [])))
         except Exception:
-            for m in _mem_messages.get(conversation_id, [])[-CONTEXT_WINDOW_SIZE:]:
+            for m in (d for d in _mem_messages.get(conversation_id, [])[-CONTEXT_WINDOW_SIZE:] if _keep_for_mode(d, req.ai_estimate)):
                 history_messages.append(ChatMessage(role=m.get("role", "user"), content=_format_msg_content(m), files=m.get("files", [])))
     else:
-        for m in _mem_messages.get(conversation_id, [])[-CONTEXT_WINDOW_SIZE:]:
+        for m in (d for d in _mem_messages.get(conversation_id, [])[-CONTEXT_WINDOW_SIZE:] if _keep_for_mode(d, req.ai_estimate)):
             history_messages.append(ChatMessage(role=m.get("role", "user"), content=_format_msg_content(m), files=m.get("files", [])))
 
     # Auto-rename if conversation title is still default
@@ -512,6 +524,7 @@ async def send_message_stream(
             "content": complete_text,
             "files": [],
             "created_at": assistant_now,
+            "mode": "ai_estimate" if req.ai_estimate else "database",
         }
 
         if msg_coll is not None:
@@ -541,15 +554,7 @@ async def send_message_stream(
     if req.ai_estimate:
         effective_provider_mode = req.provider_mode or "engineering"
         disable_tools = True
-        effective_system_instruction = (
-            "You are a senior CNC & Manufacturing Cost Engineer operating in STRICT INDEPENDENT AI ESTIMATE MODE.\n"
-            "HARD RULES:\n"
-            "1. DO NOT use, reference, or rely on ANY database master values, ERP machine hourly rates, ERP material costs, ERP MRR tables, or Quaoar master formulas.\n"
-            "2. Base ALL calculations 100% independently on standard industry engineering values (typical shop hourly rate, standard alloy density & market raw material cost/kg, standard carbide MRR, setups, roughing/finishing cycle minutes, tooling wear, surface finish/heat treatment allowances, and margin).\n"
-            "3. State every assumption explicitly in a short, scannable breakdown (material, stock size, weight, MRR, cycle time, hourly rate, setup, tooling, unit price & quantity breaks).\n"
-            "4. Label the response header clearly as: **Independent AI Engineering Estimate (Standard Industry Values — No ERP Database Masters Used)**.\n"
-            "5. Stay strictly on Precilayer manufacturing/CAD/DFM/costing topics and keep formatting concise in plain text units (no LaTeX for dimensions/units)."
-        )
+        effective_system_instruction = AI_ESTIMATE_SYSTEM_PROMPT
 
     return StreamingResponse(
         audited_sse_stream(

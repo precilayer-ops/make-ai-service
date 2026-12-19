@@ -68,6 +68,29 @@ def _redact_secrets(text: str) -> str:
     return cleaned
 
 
+_CODE_MARKERS = ("package.json", "server.js", "index.js", "src", "controllers", "models", "routes", "server", "client")
+
+
+def _resolve_branch_dir(repo_dir: Path) -> Path:
+    """If a repo folder only holds per-branch deploy folders (dev-*/prod-*), read the one for this environment.
+
+    Avoids searching duplicate or wrong-environment copies. Returns the folder unchanged when it holds code itself.
+    """
+    try:
+        if any((repo_dir / m).exists() for m in _CODE_MARKERS):
+            return repo_dir
+        branches = [c for c in repo_dir.iterdir() if c.is_dir() and re.match(r"^(dev|prod)[-_]", c.name)]
+    except OSError:
+        return repo_dir
+    if not branches:
+        return repo_dir
+    from config import settings
+
+    want = "prod" if (settings.ENVIRONMENT or "").strip().lower() in ("production", "prod") else "dev"
+    matching = sorted((b for b in branches if b.name.startswith(want)), key=lambda b: (not b.name.endswith("-deploy"), b.name))
+    return matching[0] if matching else repo_dir
+
+
 def _discover_allowed_repos() -> Dict[str, Path]:
     """Return allowlisted {repo_name: Path} map for EC2 or local workspace."""
     candidates: List[Path] = []
@@ -104,8 +127,14 @@ def _discover_allowed_repos() -> Dict[str, Path]:
     repos: Dict[str, Path] = {}
     for c in candidates:
         if c.name not in _BLOCKED_DIR_NAMES:
-            repos[c.name] = c.resolve()
+            repos[c.name] = _resolve_branch_dir(c).resolve()
     return repos
+
+
+def _repo_key(name: str) -> str:
+    """Normalize repo names so 'erp-make-backend', '8xp_ndcs_make_backend' and 'make backend' all match."""
+    key = re.sub(r"[^a-z0-9]+", "-", (name or "").strip().lower()).strip("-")
+    return re.sub(r"^(8xp-ndcs-|8xp-|erp-)", "", key)
 
 
 def _is_safe_code_file(path: Path) -> bool:
@@ -153,8 +182,8 @@ def search_codebase(
 
     selected_repos: Dict[str, Path] = repos
     if repo and repo.strip():
-        rf = repo.strip().lower()
-        selected_repos = {k: v for k, v in repos.items() if rf in k.lower()}
+        rf = _repo_key(repo)
+        selected_repos = {k: v for k, v in repos.items() if rf in _repo_key(k) or _repo_key(k) in rf}
         if not selected_repos:
             return {
                 "status": "error",

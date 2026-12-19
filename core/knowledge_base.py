@@ -1,4 +1,5 @@
 import logging
+import math
 import re
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -12,6 +13,7 @@ _KNOWLEDGE_CACHE: Dict[str, str] = {}
 _CACHE_INSTANCE: Optional[str] = None
 _CACHE_DIR: Optional[Path] = None
 _HEADING_RE = re.compile(r"^(#{1,3})\s+(.+?)\s*$")
+GENERATED_PREFIX = "gen_"
 
 
 def _get_instance_subdir() -> Optional[str]:
@@ -24,7 +26,7 @@ def _get_instance_subdir() -> Optional[str]:
     return None
 
 
-def _load_dir_markdown(directory: Path) -> Dict[str, str]:
+def _load_dir_markdown(directory: Path, quiet: bool = False) -> Dict[str, str]:
     """Read all UTF-8 Markdown files from a directory sorted deterministically by filename."""
     docs: Dict[str, str] = {}
     if not directory.exists() or not directory.is_dir():
@@ -33,7 +35,8 @@ def _load_dir_markdown(directory: Path) -> Dict[str, str]:
     for md_file in sorted(directory.glob("*.md")):
         try:
             docs[md_file.stem] = md_file.read_text(encoding="utf-8").strip()
-            logger.info(f"Loaded knowledge document: {md_file.name} ({len(docs[md_file.stem])} chars)")
+            if not quiet:
+                logger.info(f"Loaded knowledge document: {md_file.name} ({len(docs[md_file.stem])} chars)")
         except Exception as e:
             logger.error(f"Failed loading knowledge file {md_file}: {e}")
     return docs
@@ -67,6 +70,14 @@ def load_knowledge_base(knowledge_dir: Optional[Path] = None) -> Dict[str, str]:
                 cache[topic] = f"{cache[topic]}\n\n---\n\n### Instance Policy ({inst_subdir.upper()})\n\n{content}"
             else:
                 cache[topic] = content
+
+    # Generated app fact sheets (scripts/build_knowledge_pack.py): knowledge/generated/<app>/<entity>.md
+    generated_dir = base_dir / "generated"
+    if generated_dir.is_dir():
+        for app_dir in sorted(p for p in generated_dir.iterdir() if p.is_dir()):
+            for topic, content in _load_dir_markdown(app_dir, quiet=True).items():
+                if content:
+                    cache[f"{GENERATED_PREFIX}{app_dir.name}_{topic}"] = content
 
     _KNOWLEDGE_CACHE = cache
     _CACHE_INSTANCE = inst_subdir
@@ -150,10 +161,18 @@ def get_knowledge_context() -> str:
         index_lines = [
             "### Available Knowledge Base Topics (query via get_knowledge_reference)",
         ]
-        for topic in sorted(cache.keys()):
+        for topic in sorted(k for k in cache if not k.startswith(GENERATED_PREFIX)):
             headings = _extract_headings(cache[topic])
             heading_summary = " | ".join(headings) if headings else "General reference"
             index_lines.append(f"- `{topic}` ({len(cache[topic])} chars): {heading_summary}")
+        generated = [k for k in cache if k.startswith(GENERATED_PREFIX)]
+        if generated:
+            apps = sorted({k.split("_")[1] for k in generated})
+            index_lines.append(
+                f"- Generated code-derived fact sheets ({len(generated)} topics) for apps: {', '.join(apps)}. "
+                "Each entity (e.g. milestone, quotes, capa) has fields, statuses, API endpoints, backend logic and UI screens. "
+                "Find them with get_knowledge_reference(query=<entity or feature name>); `gen_<app>__overview` lists every entity and page."
+            )
         sections.append("\n".join(index_lines))
 
     # Include core business rules overview
@@ -186,7 +205,11 @@ def search_knowledge(
         return get_full_knowledge(topic)
 
     raw_tokens = re.findall(r"[a-z0-9_+-]{2,}", clean_query)
-    stop_words = {"the", "and", "for", "with", "what", "are", "how", "can", "our", "from", "into", "this", "that"}
+    stop_words = {
+        "the", "and", "for", "with", "what", "are", "how", "can", "our", "from", "into", "this", "that",
+        "module", "page", "details", "detail", "about", "does", "work", "works", "which", "where", "when",
+        "explain", "tell", "show", "list", "give",
+    }
     tokens = [t for t in dict.fromkeys(raw_tokens) if t not in stop_words] or raw_tokens
     if not tokens:
         return get_full_knowledge(topic)
@@ -200,29 +223,42 @@ def search_knowledge(
             return f"Knowledge topic '{topic}' not found. Available topics: {available}"
         target_topics = matched_keys
 
-    scored: List[Tuple[int, str, str, str]] = []
+    all_sections: List[Tuple[str, str, str]] = []
     for t_key in target_topics:
-        t_lower = t_key.lower()
-        for sec_topic, heading, body in _split_sections(t_key, cache[t_key]):
-            h_lower = heading.lower()
-            b_lower = body.lower()
-            score = 0
-            if clean_query in h_lower:
-                score += 12
-            elif clean_query in b_lower:
-                score += 6
+        all_sections.extend(_split_sections(t_key, cache[t_key]))
 
-            for tok in tokens:
-                stem = tok[:-1] if len(tok) > 4 and tok.endswith("s") else tok
-                if stem in t_lower:
-                    score += 4
-                if stem in h_lower:
-                    score += 5
-                if stem in b_lower:
-                    score += min(3, b_lower.count(stem))
+    def _stem(tok: str) -> str:
+        return tok[:-1] if len(tok) > 4 and tok.endswith("s") else tok
 
-            if score > 0:
-                scored.append((score, sec_topic, heading, body))
+    # Rare query words matter most: weight each by how few sections mention it.
+    stems = [_stem(t) for t in tokens]
+    haystacks = [(h.lower(), b.lower()) for _t, h, b in all_sections]
+    n_sections = max(1, len(all_sections))
+    idf = {
+        st: math.log((n_sections + 1) / (1 + sum(1 for h, b in haystacks if st in h or st in b))) + 0.5
+        for st in stems
+    }
+
+    scored: List[Tuple[float, str, str, str]] = []
+    for (sec_topic, heading, body), (h_lower, b_lower) in zip(all_sections, haystacks):
+        t_lower = sec_topic.lower()
+        score = 0.0
+        if clean_query in h_lower:
+            score += 12
+        elif clean_query in b_lower:
+            score += 6
+
+        for st in stems:
+            w = idf[st]
+            if st in t_lower:
+                score += 4 * w
+            if st in h_lower:
+                score += 5 * w
+            if st in b_lower:
+                score += min(3, b_lower.count(st)) * w
+
+        if score > 0:
+            scored.append((score, sec_topic, heading, body))
 
     if not scored:
         available = ", ".join(sorted(cache.keys()))
