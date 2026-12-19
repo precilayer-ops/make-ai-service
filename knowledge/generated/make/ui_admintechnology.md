@@ -32,10 +32,10 @@ Works with data: threeDLeadTime, threeDMetalCC.
 
 ## AdminTechNology screen (MAKE (ERP)) - data loaded
 
-- GET /admin/get-3d-machine-by-id/:param
+- GET /admin/get-3d-process-data/:param
 - GET /api/v2/common/masters/get-3dtechnology
+- GET /api/v2/common/masters/get-leadtime-data-for-post-processing/:param
+- GET /admin/get-3d-machine-by-id/:param
 - GET /api/v2/common/masters/get-3d-material-by-id/:param
 - GET /api/v2/common/masters/get-metal-cc-data-for-material/:param
 - GET /admin/get-3d-technology-by-id/:param
-- GET /admin/get-3d-process-data/:param
-- GET /api/v2/common/masters/get-leadtime-data-for-post-processing/:param

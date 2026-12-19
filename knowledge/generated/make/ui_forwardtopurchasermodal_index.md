@@ -5,7 +5,7 @@ Shown inside: AdminCommentsSection, MyOrdersTable, MyQuoteTable, CreateInstantQu
 
 ## index screen (MAKE (ERP)) - buttons and actions
 
-- **Send** (handler `handleSend`): calls GET /comman/get-users-followers/:param -> backend `getUserFollowers` (routes/commonRoute.js); calls POST /comman/send-forward-to-purchaser-email -> backend `sendForwardToPurchaserQuotationEmail` (routes/commonRoute.js)
+- **Send** (handler `handleSend`): calls POST /comman/send-forward-to-purchaser-email -> backend `sendForwardToPurchaserQuotationEmail` (routes/commonRoute.js); calls GET /comman/get-users-followers/:param -> backend `getUserFollowers` (routes/commonRoute.js)
 
 ## index screen (MAKE (ERP)) - data loaded
 

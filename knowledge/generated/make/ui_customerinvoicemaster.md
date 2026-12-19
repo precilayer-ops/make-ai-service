@@ -38,8 +38,8 @@ Default select example
 
 ## CustomerInvoiceMaster screen (MAKE (ERP)) - data loaded
 
-- GET /comman/get-all-users
 - GET /admin/fetch-filtered-invoices
-- GET /api/v2/common/masters/get-all-company
-- GET /admin/getAdminUsers
 - GET /admin/get-invoice-for-sales-ref-search/:param
+- GET /admin/getAdminUsers
+- GET /api/v2/common/masters/get-all-company
+- GET /comman/get-all-users

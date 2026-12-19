@@ -7,7 +7,7 @@ User interface file `pages/resources-page.tsx` in the MES (shop floor) applicati
 - **Add Resource** (handler `openCreate`): opens Dialog
 - **Clear** (handler `setCatFilter`): changes what is shown on the screen (catFilter)
 - **Cancel** (handler `closeDialog`)
-- **Save** (handler `handleSave`): calls POST /api/preci/machines; calls PATCH /api/preci/machines/:param
+- **Save** (handler `handleSave`): calls PATCH /api/preci/machines/:param; calls POST /api/preci/machines
 - **Cancel** (handler `setDeleteId`): changes what is shown on the screen (deleteId)
 
 ## resources-page screen (MES (shop floor)) - other labels

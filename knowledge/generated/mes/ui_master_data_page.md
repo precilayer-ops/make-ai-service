@@ -20,7 +20,7 @@ User interface file `pages/master-data-page.tsx` in the MES (shop floor) applica
 - **₹/Kg T1** (handler `toggleSort`)
 - **₹/Kg T2** (handler `toggleSort`)
 - **Cancel** (handler `closeDialog`)
-- **Save** (handler `handleSave`): calls POST /api/preci/master-data; calls PATCH /api/preci/master-data/:param
+- **Save** (handler `handleSave`): calls PATCH /api/preci/master-data/:param; calls POST /api/preci/master-data
 - **Cancel** (handler `closePinDialog`)
 - **Set Pin** (handler `handleSetPin`): calls POST /api/preci/master-data/:param/set-pin
 

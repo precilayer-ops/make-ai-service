@@ -23,6 +23,7 @@ from core.guardrails import (
     wants_technical,
 )
 from core.intent import classify_intent, select_tools
+from core.verify import VERIFY_INTENTS, check_answer, closing_note, repair_notice
 from core.prompts import UPLOAD_DIR, get_system_instruction_async
 from schemas.chat import ChatMessage, ChatResponse
 from services.analytics_tools import ERP_ANALYTICS_TOOLS
@@ -456,6 +457,7 @@ class LLMRouter:
         registry: Dict[str, Callable[..., Any]],
         force_tool: bool = False,
         require_code: bool = False,
+        intent: str = "unknown",
     ) -> Tuple[str, str, Dict[str, Any]]:
         """Execute multi-round Bedrock Converse tool-calling loop and accumulate token usage."""
         client = self.bedrock_client
@@ -471,6 +473,7 @@ class LLMRouter:
 
         seen_calls: set = set()
         nudged = False
+        repaired = False
         force_next = False
         for round_idx in range(_MAX_TOOL_ROUNDS):
             converse_kwargs: Dict[str, Any] = {
@@ -511,6 +514,15 @@ class LLMRouter:
                 texts = [b["text"] for b in out_msg.get("content", []) if "text" in b]
                 raw_text = "\n".join(texts).strip()
                 clean_text = re.sub(r"<thinking>.*?</thinking>\s*", "", raw_text, flags=re.DOTALL).strip()
+                refs, amounts = check_answer(clean_text, working_msgs, len(messages), usage_totals["tool_names"], intent)
+                if (refs or amounts) and not repaired and round_idx < _MAX_TOOL_ROUNDS - 1:
+                    repaired = True
+                    usage_totals["verify_flags"] = refs + amounts
+                    logger.info(f"Answer verification flagged {refs + amounts}; asking the model to correct it")
+                    _add_user_text(working_msgs, repair_notice(refs, amounts))
+                    continue
+                if refs:
+                    clean_text += closing_note(refs)
                 if stop_reason == "max_tokens":
                     clean_text += _TRUNCATION_NOTICE
                 if not clean_text.strip() or clean_text.strip() == "(no content)":
@@ -521,7 +533,7 @@ class LLMRouter:
             tool_results = await _execute_tool_uses(registry, tool_uses, usage_totals, seen_calls)
             working_msgs.append({"role": "user", "content": _with_budget_notice(tool_results, round_idx)})
 
-        return "Reached maximum tool execution rounds without a final response.", "max_tokens", usage_totals
+        return _EMPTY_ANSWER, "max_tokens", usage_totals
 
     async def generate_chat(
         self,
@@ -569,7 +581,7 @@ class LLMRouter:
                 try:
                     text, stop_reason, usage_totals = await self._run_bedrock_converse(
                         m_id, converse_msgs, sys_prompt, temp_val, tool_config, registry,
-                        force_tool=force_tool, require_code=(intent == "app_howto"),
+                        force_tool=force_tool, require_code=(intent == "app_howto"), intent=intent,
                     )
                     return ChatResponse(
                         text=sanitize_text(text, wants_technical(user_text)),
@@ -627,6 +639,7 @@ class LLMRouter:
                 logger.info(f"Chat intent={intent}")
                 tool_config, registry = build_bedrock_tool_config(select_tools(intent, ERP_ANALYTICS_TOOLS))
             require_code = intent == "app_howto"
+            verify_on = intent in VERIFY_INTENTS and tool_config is not None
             temp_val = float(temperature if temperature is not None else 0.2)
             client = self.bedrock_client
             allow_technical = wants_technical(user_text)
@@ -644,6 +657,7 @@ class LLMRouter:
                 seen_calls: set = set()
                 sanitizer = StreamSanitizer(allow_technical)
                 nudged = False
+                repaired = False
                 force_next = False
                 try:
                     for round_idx in range(_MAX_TOOL_ROUNDS):
@@ -657,7 +671,9 @@ class LLMRouter:
                             stream_kwargs["toolConfig"] = _tool_config_for(tool_config, m_id, (force_tool and round_idx == 0) or force_next)
                         force_next = False
                         # How-it-works answers are held until we know source code was read (else we send the model back).
-                        hold = require_code and not nudged and not (_CODE_READ_TOOLS & set(usage_totals["tool_names"]))
+                        hold_code = require_code and not nudged and not (_CODE_READ_TOOLS & set(usage_totals["tool_names"]))
+                        # Live-data answers are held until checked against the tool results (see core/verify.py).
+                        hold = hold_code or verify_on
                         held: List[str] = []
                         assistant_blocks: List[Dict[str, Any]] = []
                         active_blocks: Dict[int, Dict[str, Any]] = {}
@@ -725,10 +741,20 @@ class LLMRouter:
                             elif stop_reason == "tool_use":
                                 stop_reason = "end_turn"
 
-                        if stop_reason != "tool_use" and hold and _needs_code_read(require_code, nudged, usage_totals["tool_names"], round_idx):
+                        if stop_reason != "tool_use" and hold_code and _needs_code_read(require_code, nudged, usage_totals["tool_names"], round_idx):
                             nudged, force_next = True, True
                             _add_user_text(working_msgs, _CODE_NUDGE)
                             continue
+
+                        refs: List[str] = []
+                        if stop_reason != "tool_use" and verify_on:
+                            refs, amounts = check_answer("".join(held), working_msgs, len(converse_msgs), usage_totals["tool_names"], intent)
+                            if (refs or amounts) and not repaired and round_idx < _MAX_TOOL_ROUNDS - 1:
+                                repaired = True
+                                usage_totals["verify_flags"] = refs + amounts
+                                logger.info(f"Answer verification flagged {refs + amounts}; asking the model to correct it")
+                                _add_user_text(working_msgs, repair_notice(refs, amounts))
+                                continue
 
                         if stop_reason != "tool_use":
                             for txt in held:
@@ -739,6 +765,8 @@ class LLMRouter:
                             tail = sanitizer.flush()
                             if tail:
                                 yield f"data: {json.dumps({'text': tail, 'done': False})}\n\n"
+                            if refs:
+                                yield f"data: {json.dumps({'text': closing_note(refs), 'done': False})}\n\n"
                             if stop_reason == "max_tokens":
                                 yield f"data: {json.dumps({'text': _TRUNCATION_NOTICE, 'done': False})}\n\n"
                             yield f"data: {json.dumps({'text': '', 'done': True, 'model': m_id, 'usage': usage_totals})}\n\n"

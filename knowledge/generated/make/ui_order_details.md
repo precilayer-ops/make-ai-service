@@ -20,11 +20,11 @@ Works with data: Invoice, checkout, issue, transactions.
 
 ## order-details screen (MAKE (ERP)) - data loaded
 
-- GET /api/v2/s3/get-presigned-url
-- GET /comman/getIssues
 - GET /comman/fetch-order-byId/:param
 - GET /comman/get-invoices-for-sales-order/:param
+- GET /comman/getIssues
+- GET /api/v2/s3/get-presigned-url
 - GET /comman/getPurchaseOrderRelatedIssue
-- GET /comman/download-individual-invoice/:param
-- GET /download-cert-of-conformance-invoice/:param
 - GET /comman/getQualityRelatedIssue
+- GET /download-cert-of-conformance-invoice/:param
+- GET /comman/download-individual-invoice/:param

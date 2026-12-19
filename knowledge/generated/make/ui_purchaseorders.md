@@ -46,8 +46,8 @@ Default select example
 
 ## PurchaseOrders screen (MAKE (ERP)) - data loaded
 
-- GET /admin/get-all-suppliers
+- GET /admin/fetch-filtered-pos
 - GET /admin/get-orders-for-ref-id-search/:param
 - GET /admin/get-purchase-orders-for-ref-id-search/:param
-- GET /admin/fetch-filtered-pos
 - GET /admin/getAdminUsers
+- GET /admin/get-all-suppliers

@@ -2,12 +2,12 @@
 
 User interface file `Admin/Orders/AdminQuote.js` in the MAKE (ERP) application.
 Shown inside: App.
-Works with data: billingAddress, quotes.
+Works with data: NvGrooves_table, billingAddress, feature_axisbores_table, feature_holes_table, feature_shafts_table, master_part_data_cnc.
 
 ## AdminQuote screen (MAKE (ERP)) - buttons and actions
 
-- **New Version** (handler `handleUpdateQuote`): asks first: "Confirm"; goes to page /admin/admin-quote/:param; calls POST /admin/update-quote-admin -> backend `updateQuoteAdmin` (routes/AdminRoute.js): saves changes to quotes; calls POST /api/v2/common/masters/get-data/:param -> backend `getData` (routes/common/commonMastersRoutes.js); calls GET /admin/fetch-rfq-by-quote-id/:param; shows: "Please select the value for  version description"; "Price update successfully"
-- **Update Existing** (handler `handleUpdateQuote`): asks first: "Confirm"; goes to page /admin/admin-quote/:param; calls POST /admin/update-quote-admin -> backend `updateQuoteAdmin` (routes/AdminRoute.js): saves changes to quotes; calls POST /api/v2/common/masters/get-data/:param -> backend `getData` (routes/common/commonMastersRoutes.js); calls GET /admin/fetch-rfq-by-quote-id/:param; shows: "Please select the value for  version description"; "Price update successfully"
+- **New Version** (handler `handleUpdateQuote`): asks first: "Confirm"; goes to page /admin/admin-quote/:param; calls POST /admin/update-quote-admin -> backend `updateQuoteAdmin` (routes/AdminRoute.js): saves changes to quotes; calls POST /api/v2/common/masters/get-data/:param -> backend `getData` (routes/common/commonMastersRoutes.js); calls POST /api/v2/common/masters/get-dfm-info-by-stagning-id-bulk -> backend `getDfmInfoByStagingPartIdBulk` (routes/common/commonMastersRoutes.js): reads NvGrooves_table, feature_axisbores_table, feature_holes_table, feature_shafts_table, master_part_data_cnc, master_parts_data_threeD, semantic_codes_warning, staging_part_data; shows: "Please select the value for  version description"; "Price update successfully"
+- **Update Existing** (handler `handleUpdateQuote`): asks first: "Confirm"; goes to page /admin/admin-quote/:param; calls POST /admin/update-quote-admin -> backend `updateQuoteAdmin` (routes/AdminRoute.js): saves changes to quotes; calls POST /api/v2/common/masters/get-data/:param -> backend `getData` (routes/common/commonMastersRoutes.js); calls POST /api/v2/common/masters/get-dfm-info-by-stagning-id-bulk -> backend `getDfmInfoByStagingPartIdBulk` (routes/common/commonMastersRoutes.js): reads NvGrooves_table, feature_axisbores_table, feature_holes_table, feature_shafts_table, master_part_data_cnc, master_parts_data_threeD, semantic_codes_warning, staging_part_data; shows: "Please select the value for  version description"; "Price update successfully"
 - **Close** (handler `handleClose`)
 - **Proceed To Sales Order** (handler `handleProceedToPO`): asks first: "Proceed with Selected Version?"; opens Modal; goes to page /admin/orders; calls POST /comman/updateQuoteShipMethod -> backend `updateQuoteShipMethod` (routes/commonRoute.js); calls POST /create/checkout -> backend `newCheckout` (routes/UserRoute.js); shows: "Something went wrong while placing the order"
 - **Close** (handler `handlePoModalClose`)
@@ -49,11 +49,11 @@ Works with data: billingAddress, quotes.
 
 ## AdminQuote screen (MAKE (ERP)) - data loaded
 
+- GET /api/v2/admin/export/cnc-quote/:param
 - GET /api/v2/common/masters/organization
-- GET /admin/getUserAddressAdmin/:param
-- GET /api/v2/common/masters/get-billing-address-by-id/:param
-- GET /api/v2/admin/masters/hsn-sac:param
-- GET /admin/getAdminUsers
-- GET /api/v2/admin/masters/zoho/taxes
-- GET /admin/get-sales-order-for-all-quote
 - GET /comman/fetch-quote-byRefId/:param
+- GET /admin/fetch-rfq-by-quote-id/:param
+- GET /admin/getAdminUsers
+- GET /api/v2/admin/masters/hsn-sac:param
+- GET /api/v2/common/masters/cnc/get-all-machine-with-population
+- GET /api/v2/common/masters/get-3dtechnology

@@ -15,9 +15,9 @@ Works with data: Company.
 ## AddEditCompany screen (MAKE (ERP)) - data loaded
 
 - GET /api/v2/admin/masters/currencies
-- GET /api/v2/admin/masters/zoho/linked-customer-ids
-- GET /api/v2/admin/masters/zoho/customers
-- GET /api/v2/admin/masters/zoho/customers/:param
-- GET /api/v2/common/masters/get-country
 - GET /admin/get-company-by-id/:param
+- GET /api/v2/common/masters/get-country
+- GET /api/v2/admin/masters/zoho/linked-customer-ids
+- GET /api/v2/admin/masters/zoho/customers/:param
+- GET /api/v2/admin/masters/zoho/customers
 - GET /api/v2/admin/masters/zoho/taxes

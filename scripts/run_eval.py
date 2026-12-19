@@ -96,6 +96,8 @@ async def main() -> int:
     lat = sorted(r["seconds"] for _, r in results)
     if lat:
         print(f"latency median {lat[len(lat)//2]:.1f}s  p90 {lat[int(len(lat)*0.9)-1]:.1f}s")
+        from core.verify import STATS
+        print(f"answer verification: {STATS['checked']} checked, {STATS['flagged']} flagged")
     json.dump({"passed": passed, "total": total, "median_s": lat[len(lat)//2] if lat else None, "results": report}, open(args.out, "w", encoding="utf-8"), indent=1, ensure_ascii=False)
     return 0 if rate >= args.min_pass else 1
 

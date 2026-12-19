@@ -13,5 +13,5 @@ Works with data: organizationAddress.
 
 ## OrganizationAddressMaster screen (MAKE (ERP)) - data loaded
 
-- GET /get-organization-address
 - GET /api/v2/common/masters/get-country
+- GET /get-organization-address

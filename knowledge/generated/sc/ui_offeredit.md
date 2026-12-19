@@ -13,6 +13,6 @@ Works with data: rfqOffer, supplierRfqOffer.
 
 ## OfferEdit screen (SC (Supply Chain)) - data loaded
 
-- GET /get-rfqs-by-rfq-ref-id/:param
 - GET /admin/get-eightx-address
 - GET /s3/get-presigned-url
+- GET /get-rfqs-by-rfq-ref-id/:param

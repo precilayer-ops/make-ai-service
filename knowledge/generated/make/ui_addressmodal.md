@@ -7,12 +7,12 @@ Works with data: Address, User.
 
 ## AddressModal screen (MAKE (ERP)) - buttons and actions
 
-- **Add** (handler `saveData`): calls GET /getAllAddress -> backend `getAllAddress` (routes/UserRoute.js): reads Address; calls POST /saveAddress -> backend `saveAddress` (routes/UserRoute.js): saves changes to Address; shows: "You can only add upto 5 addresses"; "something went wrong"; "Address added successfully"
-- **Update** (handler `updatedata`): calls GET /getAllAddress -> backend `getAllAddress` (routes/UserRoute.js): reads Address; calls PUT /updateAddress -> backend `updateAddress` (routes/UserRoute.js): saves changes to Address; shows: "something went wrong"; "Address added successfully "
+- **Add** (handler `saveData`): calls POST /saveAddress -> backend `saveAddress` (routes/UserRoute.js): saves changes to Address; calls GET /getAllAddress -> backend `getAllAddress` (routes/UserRoute.js): reads Address; shows: "You can only add upto 5 addresses"; "something went wrong"; "Address added successfully"
+- **Update** (handler `updatedata`): calls PUT /updateAddress -> backend `updateAddress` (routes/UserRoute.js): saves changes to Address; calls GET /getAllAddress -> backend `getAllAddress` (routes/UserRoute.js): reads Address; shows: "something went wrong"; "Address added successfully "
 
 ## AddressModal screen (MAKE (ERP)) - data loaded
 
 - GET /getAddress
-- GET /get-user-details-by-id/:param
-- GET /api/v2/common/masters/get-country
 - GET /getAllAddress
+- GET /api/v2/common/masters/get-country
+- GET /get-user-details-by-id/:param

@@ -13,7 +13,7 @@ Shown inside: App.
 
 ## AddUser screen (MAKE (ERP)) - data loaded
 
-- GET /api/v2/common/masters/get-billing-address-by-userid/:param
-- GET /api/v2/admin/masters/zoho/customers/:param
 - GET /api/v2/common/masters/get-country
 - GET /admin/getUserAddressAdmin/:param
+- GET /api/v2/common/masters/get-billing-address-by-userid/:param
+- GET /api/v2/admin/masters/zoho/customers/:param

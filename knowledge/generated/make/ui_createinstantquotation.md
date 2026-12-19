@@ -14,10 +14,10 @@ Shown inside: App.
 
 ## CreateInstantQuotation screen (MAKE (ERP)) - data loaded
 
+- GET /check-is-admin/:param
+- GET /:param
+- GET /comman/fetch-quote-byId/:param
+- GET /api/v2/common/masters/cnc/get-all-machine-with-population
+- GET /api/v2/common/masters/get-3dtechnology
 - GET /comman/get-all-users
 - GET /get-company-info/:param
-- GET /check-is-admin/:param
-- GET /comman/fetch-quote-byId/:param
-- GET /api/v2/common/masters/get-3dtechnology
-- GET /api/v2/common/masters/cnc/get-all-machine-with-population
-- GET /:param

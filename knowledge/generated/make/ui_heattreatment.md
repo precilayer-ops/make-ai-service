@@ -15,5 +15,5 @@ Shown inside: App.
 
 ## HeatTreatMent screen (MAKE (ERP)) - data loaded
 
-- GET /comman/cnc/ht/getById/:param
 - GET /comman/cnc/ht/get-all
+- GET /comman/cnc/ht/getById/:param

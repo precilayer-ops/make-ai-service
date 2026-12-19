@@ -8,7 +8,7 @@ Works with data: Address, Company, User, billingAddress.
 
 - **Create Admin** (handler `handleShowModal`): opens Modal
 - **Cancel** (handler `setShowModal`): changes what is shown on the screen (showModal)
-- **Save Admin User** (handler `handleSaveAdminUser`): calls POST /admin/updateUser -> backend `updateUser` (routes/AdminRoute.js): saves changes to User; calls GET /admin/getAdminUsers -> backend `getAdminUsers` (routes/AdminRoute.js): reads User; calls POST /admin/createUser -> backend `createUser` (routes/AdminRoute.js): saves changes to User; shows: "Admin user already exists"; "Error creating a user"; "Admin user updated successfully"
+- **Save Admin User** (handler `handleSaveAdminUser`): calls POST /admin/updateUser -> backend `updateUser` (routes/AdminRoute.js): saves changes to User; calls POST /admin/createUser -> backend `createUser` (routes/AdminRoute.js): saves changes to User; calls GET /admin/getAdminUsers -> backend `getAdminUsers` (routes/AdminRoute.js): reads User; shows: "Admin user already exists"; "Error creating a user"; "Admin user updated successfully"
 
 ## AdminUsers screen (MAKE (ERP)) - fields and columns
 

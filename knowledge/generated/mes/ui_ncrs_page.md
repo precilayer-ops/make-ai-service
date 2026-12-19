@@ -11,7 +11,7 @@ User interface file `pages/ncrs-page.tsx` in the MES (shop floor) application.
 - **Outsourced / External Job** (handler `setNewJobMode`): changes what is shown on the screen (newJobMode)
 - **Remove** (handler `setNewFiles`): changes what is shown on the screen (newFiles)
 - **Cancel** (handler `setShowNew`): changes what is shown on the screen (showNew)
-- **File NCR** (handler `handleSubmitNew`): calls POST /api/preci/ncrs/:param/attachments -> backend `inline` (modules/preci/routes/qms.ncrs.ts); calls POST /api/preci/ncrs
+- **File NCR** (handler `handleSubmitNew`): calls POST /api/preci/ncrs; calls POST /api/preci/ncrs/:param/attachments -> backend `inline` (modules/preci/routes/qms.ncrs.ts)
 
 ## ncrs-page screen (MES (shop floor)) - fields and columns
 
