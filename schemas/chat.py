@@ -36,7 +36,7 @@ class ChatRequest(BaseModel):
         description="Optional routing tier: 'auto', 'fast', 'engineering', or 'bedrock'."
     )
     temperature: Optional[float] = Field(
-        default=0.7,
+        default=0.2,
         ge=0.0,
         le=2.0,
         description="Sampling temperature for creativity vs precision."

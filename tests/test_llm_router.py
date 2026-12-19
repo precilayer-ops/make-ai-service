@@ -131,6 +131,101 @@ class TestBedrockLLMRouter(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 asyncio.run(router.generate_chat(prompt="Hello"))
 
+    def test_prompt_guardrails_and_max_tokens(self):
+        from core.prompts import BASE_SYSTEM_INSTRUCTION
+
+        for marker in ("SCOPE RESTRICTION", "NO DEMO DATA OR SQL", "CONCISE BY DEFAULT"):
+            self.assertIn(marker, BASE_SYSTEM_INSTRUCTION)
+
+        seen_configs = []
+
+        class FakeClient:
+            def converse(self, modelId, messages, system, inferenceConfig, toolConfig):
+                seen_configs.append(inferenceConfig)
+                return {
+                    "stopReason": "end_turn",
+                    "output": {"message": {"role": "assistant", "content": [{"text": "OK."}]}},
+                }
+
+        router = LLMRouter()
+        router._bedrock_client = FakeClient()
+        with patch.object(router, "is_bedrock_configured", return_value=True), \
+             patch("core.llm_router.get_system_instruction_async", new=AsyncMock(return_value="sys")):
+            asyncio.run(router.generate_chat(prompt="Check POs"))
+        self.assertEqual(seen_configs[0]["maxTokens"], 1500)
+
+    def test_get_rfq_quote_summary_assigned_sales_owner_only(self):
+        from bson import ObjectId
+        from services.analytics_tools import get_rfq_quote_summary
+
+        owner_oid = ObjectId()
+
+        class FakeCursor:
+            def __init__(self, rows):
+                self._rows = list(rows)
+
+            def sort(self, *args, **kwargs):
+                return self
+
+            def limit(self, n):
+                return self._rows[:n]
+
+            def __iter__(self):
+                return iter(self._rows)
+
+        class FakeColl:
+            def __init__(self, rows):
+                self._rows = rows
+
+            def count_documents(self, filt):
+                return len(self._rows)
+
+            def find(self, filt, proj=None):
+                return FakeCursor(self._rows)
+
+        fake_db = {
+            "quotes": FakeColl([
+                {
+                    "RefId": "PIPL-Q-101",
+                    "status": "sent",
+                    "price1": 1250.0,
+                    "myorders": False,
+                    "adminOwnerId": str(owner_oid),
+                    "createdAt": "2026-12-16T10:00:00",
+                }
+            ]),
+            "users": FakeColl([
+                {"_id": owner_oid, "firstName": "Ankit", "lastName": "Sharma", "email": "ankit@precilayer.com"}
+            ]),
+        }
+
+        with patch("services.analytics_tools.get_analytics_db", return_value=fake_db), \
+             patch("services.analytics_tools.get_org_currency", return_value={"currency": "INR", "currency_symbol": "₹"}):
+            res = get_rfq_quote_summary(assigned_sales_owner_only=True)
+
+        self.assertEqual(res["assigned_quotes_count"], 1)
+        self.assertEqual(len(res["quotes"]), 1)
+        self.assertEqual(res["quotes"][0]["RefId"], "PIPL-Q-101")
+        self.assertEqual(res["quotes"][0]["sales_owner_name"], "Ankit Sharma")
+        self.assertEqual(res["quotes"][0]["sales_owner_email"], "ankit@precilayer.com")
+
+    def test_tool_output_truncation_and_history_bounding(self):
+        from core.llm_router import _execute_tool, _normalize_bedrock_messages
+        from schemas.chat import ChatMessage
+
+        reg = {"big": lambda: {"data": "x" * 25000}}
+        out = json.loads(_execute_tool(reg, "big", {}))
+        self.assertTrue(out["truncated"])
+        self.assertLessEqual(len(out["preview"]), 15500)
+
+        long_hist = [
+            ChatMessage(role=("user" if i % 2 == 0 else "assistant"), content=f"msg-{i}")
+            for i in range(24)
+        ]
+        msgs, _ = _normalize_bedrock_messages(prompt=None, messages=long_hist)
+        self.assertLessEqual(len(msgs), 16)
+        self.assertEqual(msgs[-1]["content"][0]["text"], "msg-23")
+
 
 if __name__ == "__main__":
     unittest.main()

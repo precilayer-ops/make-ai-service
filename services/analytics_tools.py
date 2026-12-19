@@ -247,24 +247,99 @@ def get_customer_order_rankings(
         return {"error": str(e), "instance": settings.INSTANCE_NAME}
 
 
-def get_rfq_quote_summary(year: Optional[int] = None) -> Dict[str, Any]:
+def get_rfq_quote_summary(
+    year: Optional[int] = None,
+    assigned_sales_owner_only: bool = False,
+    sales_owner: Optional[str] = None,
+    limit: int = 25,
+) -> Dict[str, Any]:
     """
-    Retrieve quotation and RFQ summary statistics from the ERP database.
+    Retrieve quotation and RFQ summary statistics or sales-owner-assigned quotes from the ERP database.
     Use this tool when the user asks about quotation conversion rates, pending RFQs,
-    win/loss rates, or quotation volume trends.
+    win/loss rates, quotation volume trends, or quotes with a sales owner assigned.
 
     Args:
         year: The calendar year to filter by (e.g. 2026). If omitted, returns all available months.
+        assigned_sales_owner_only: If True, return a list of quotes that have a sales owner (`adminOwnerId`) assigned.
+        sales_owner: Optional sales owner name or email to filter assigned quotes.
+        limit: Maximum number of quote records to return when listing assigned quotes (default 25, max 50).
 
     Returns:
-        A dictionary containing:
-        - total_rfqs_received: Total quotations generated in the ERP
-        - confirmed_orders_count: Total orders placed from quotes
-        - conversion_rate_percent: Percentage of quotes converted into confirmed orders
-        - monthly_rfq_counts: Count of RFQs received per month
+        Summary metrics (or assigned quote list with owner name/email when `assigned_sales_owner_only=True` or `sales_owner` is set).
     """
     try:
         db = get_analytics_db()
+        curr = get_org_currency()
+
+        if assigned_sales_owner_only or (sales_owner and sales_owner.strip()):
+            match: Dict[str, Any] = _year_date_match(year)
+            if sales_owner and sales_owner.strip():
+                owner_rx = {"$regex": re.escape(sales_owner.strip()), "$options": "i"}
+                matched_users = list(db["users"].find(
+                    {"$or": [{"firstName": owner_rx}, {"lastName": owner_rx}, {"email": owner_rx}]},
+                    {"_id": 1},
+                ).limit(50))
+                if not matched_users:
+                    return {
+                        "instance": settings.INSTANCE_NAME,
+                        "currency": curr["currency"],
+                        "currency_symbol": curr["currency_symbol"],
+                        "assigned_quotes_count": 0,
+                        "quotes": [],
+                    }
+                id_variants = []
+                for u in matched_users:
+                    id_variants.append(u["_id"])
+                    id_variants.append(str(u["_id"]))
+                match["adminOwnerId"] = {"$in": id_variants}
+            else:
+                match["adminOwnerId"] = {"$exists": True, "$nin": [None, ""]}
+
+            cap = min(max(int(limit or 25), 1), 50)
+            total_assigned = db["quotes"].count_documents(match)
+            docs = list(
+                db["quotes"]
+                .find(match, {"RefId": 1, "status": 1, "price1": 1, "myorders": 1, "adminOwnerId": 1, "createdAt": 1})
+                .sort("createdAt", -1)
+                .limit(cap)
+            )
+            owner_oids = [
+                ObjectId(str(d["adminOwnerId"]))
+                for d in docs
+                if d.get("adminOwnerId") and ObjectId.is_valid(str(d["adminOwnerId"]))
+            ]
+            owner_map: Dict[str, Dict[str, str]] = {}
+            if owner_oids:
+                for u in db["users"].find({"_id": {"$in": owner_oids}}, {"firstName": 1, "lastName": 1, "email": 1}):
+                    full_name = f"{u.get('firstName', '')} {u.get('lastName', '')}".strip()
+                    owner_map[str(u["_id"])] = {
+                        "name": full_name or u.get("email") or str(u["_id"]),
+                        "email": u.get("email") or "",
+                    }
+
+            quotes_list = []
+            for d in docs:
+                oid_str = str(d.get("adminOwnerId") or "")
+                owner_info = owner_map.get(oid_str, {"name": oid_str, "email": ""})
+                created = d.get("createdAt")
+                quotes_list.append({
+                    "RefId": d.get("RefId"),
+                    "status": d.get("status"),
+                    "price1": d.get("price1"),
+                    "is_order": bool(d.get("myorders")),
+                    "sales_owner_name": owner_info["name"],
+                    "sales_owner_email": owner_info["email"],
+                    "createdAt": created.isoformat() if isinstance(created, datetime) else str(created or ""),
+                })
+
+            return {
+                "instance": settings.INSTANCE_NAME,
+                "currency": curr["currency"],
+                "currency_symbol": curr["currency_symbol"],
+                "assigned_quotes_count": total_assigned,
+                "quotes": quotes_list,
+            }
+
         pipeline = [
             {"$match": _year_date_match(year)},
             {
@@ -298,7 +373,6 @@ def get_rfq_quote_summary(year: Optional[int] = None) -> Dict[str, Any]:
 
         conv_rate = round((total_orders / total_quotes * 100), 1) if total_quotes > 0 else 0.0
 
-        curr = get_org_currency()
         return {
             "instance": settings.INSTANCE_NAME,
             "currency": curr["currency"],
@@ -518,7 +592,7 @@ def query_database_records(
 
     Available collections:
     MAKE (ERP):
-    - 'quotes': Customer RFQs and confirmed sales orders (fields: RefId, myorders, price1, status, userId, createdAt)
+    - 'quotes': Customer RFQs and confirmed sales orders (fields: RefId, myorders, price1, status, userId, adminOwnerId, createdAt)
     - 'invoices': Billing invoices (fields: invoiceNumber, invoiceTotalAmount, status, isPaid, userId, createdAt)
     - 'users': Customer and admin users (fields: firstName, lastName, email, companySiteId)
     - 'companies': Customer company accounts (fields: companyName, country, currency, status)
@@ -704,16 +778,17 @@ def get_manufacturing_master_data(
     try:
         db = get_analytics_db()
         cat = category.strip().lower()
+        q_esc = re.escape(search_query.strip()) if search_query and search_query.strip() else ""
         records = []
 
         if "mat" in cat:
             filt = {}
-            if search_query:
+            if q_esc:
                 filt = {
                     "$or": [
-                        {"cnc_material": {"$regex": search_query, "$options": "i"}},
-                        {"cnc_grade": {"$regex": search_query, "$options": "i"}},
-                        {"cnc_material_desc": {"$regex": search_query, "$options": "i"}}
+                        {"cnc_material": {"$regex": q_esc, "$options": "i"}},
+                        {"cnc_grade": {"$regex": q_esc, "$options": "i"}},
+                        {"cnc_material_desc": {"$regex": q_esc, "$options": "i"}}
                     ]
                 }
             docs = list(db["cnc_materials"].find(filt, {
@@ -731,11 +806,11 @@ def get_manufacturing_master_data(
 
         elif "finish" in cat or "surface" in cat:
             filt = {}
-            if search_query:
+            if q_esc:
                 filt = {
                     "$or": [
-                        {"cnc_surface_finish": {"$regex": search_query, "$options": "i"}},
-                        {"cnc_sf_desc": {"$regex": search_query, "$options": "i"}}
+                        {"cnc_surface_finish": {"$regex": q_esc, "$options": "i"}},
+                        {"cnc_sf_desc": {"$regex": q_esc, "$options": "i"}}
                     ]
                 }
             docs = list(db["cnc_surface_finishes"].find(filt, {
@@ -749,7 +824,7 @@ def get_manufacturing_master_data(
                 })
 
         elif "mac" in cat:
-            filt = {"cnc_machine": {"$regex": search_query, "$options": "i"}} if search_query else {}
+            filt = {"cnc_machine": {"$regex": q_esc, "$options": "i"}} if q_esc else {}
             docs = list(db["cnc_machines"].find(filt, {
                 "cnc_machine": 1, "cnc_per_hr_cost2": 1, "cnc_min_set_up_cost2": 1
             }).limit(min(limit, 20)))
@@ -761,7 +836,7 @@ def get_manufacturing_master_data(
                 })
 
         elif "cert" in cat:
-            filt = {"name": {"$regex": search_query, "$options": "i"}} if search_query else {}
+            filt = {"name": {"$regex": q_esc, "$options": "i"}} if q_esc else {}
             docs = list(db["certifications"].find(filt, {"name": 1, "description": 1}).limit(min(limit, 20)))
             for d in docs:
                 records.append({
@@ -770,7 +845,7 @@ def get_manufacturing_master_data(
                 })
 
         elif "tol" in cat:
-            filt = {"cnc_tolerance": {"$regex": search_query, "$options": "i"}} if search_query else {}
+            filt = {"cnc_tolerance": {"$regex": q_esc, "$options": "i"}} if q_esc else {}
             docs = list(db["cnc_tolerances"].find(filt, {
                 "cnc_tolerance": 1, "cnc_tol_2D_dwg_required": 1
             }).limit(min(limit, 20)))
@@ -798,6 +873,7 @@ def get_manufacturing_master_data(
 # Active analytical tools available to AI Function Calling across MAKE (ERP), SC, and MES
 from services.cad_estimator import estimate_cad_part_cost
 from services.cam_advisor import CAM_ADVISOR_TOOLS
+from services.codebase_tools import CODEBASE_TOOLS
 from services.cross_db_tools import CROSS_DB_TOOLS
 from services.mes_tools import MES_TOOLS
 
@@ -813,4 +889,5 @@ ERP_ANALYTICS_TOOLS = [
     *MES_TOOLS,
     *CROSS_DB_TOOLS,
     *CAM_ADVISOR_TOOLS,
+    *CODEBASE_TOOLS,
 ]
