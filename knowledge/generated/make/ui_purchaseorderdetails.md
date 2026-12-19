@@ -7,7 +7,7 @@ Works with data: checkout, purchaseOrderIssue.
 ## PurchaseOrderDetails screen (MAKE (ERP)) - buttons and actions
 
 - **Close** (handler `setShowExpectedDateModal`): changes what is shown on the screen (showExpectedDateModal)
-- **Process** (handler `handleProceedAcceptPOClick`): calls GET /common/get-all-po-issue; calls GET /admin/get-purchase-order-by-id/:param; calls GET /comman/getPurchaseOrderRelatedIssue -> backend `getPurchaseOrderRelatedIssue` (routes/commonRoute.js): reads purchaseOrderIssue; shows: "Please selected expected shipping date."; "Please enter reason to change the Expected Shipping date."; "Something went wrong while accepting PO"
+- **Process** (handler `handleProceedAcceptPOClick`): calls PUT /common/accept-po; calls GET /admin/get-purchase-order-by-id/:param; calls GET /comman/getPurchaseOrderRelatedIssue -> backend `getPurchaseOrderRelatedIssue` (routes/commonRoute.js): reads purchaseOrderIssue; shows: "Please selected expected shipping date."; "Please enter reason to change the Expected Shipping date."; "Something went wrong while accepting PO"
 - **Close** (handler `handleCloseESDAcceptPOModal`)
 - **Send to entered email** (handler `handleAddEmail`): opens a dialog or panel (showCaptchaModal); calls POST /admin/send-email-confirmation
 - **Close** (handler `AntModal.error`)
@@ -28,7 +28,7 @@ Works with data: checkout, purchaseOrderIssue.
 - **Create Bill** (handler `handleCreateBill`): asks first: "Send for Approval"; goes to page /admin/bill-details/:param; calls POST /create-bill-for-po; shows: "Cannot create bill for draft order."; "Order need to be accepted in order to create bill."; "Purchase order number is not updated."
 - **Batch download all technical drawings** (handler `setIsBatchFileDownloading`): calls POST /common/download-batch-rfq-offer; shows: "Failed to download batch file at the moment"
 - **Cancel** (handler `handleCancelCreateBill`)
-- **Update Order** (handler `handleOrderUpdate`): asks first: "Confirm Update"; calls PUT /admin/update-purchase-order-po-number-by-id; calls POST /admin/update/order/consignmentPhoto -> backend `updateOrderConsignmentPictures` (routes/AdminRoute.js): saves changes to checkout; calls POST /admin/update-order-partsdata; shows: "Order is already cancelled"; "Purchase order number is mandatory."; "Delivery date cannot come before shipped date"
+- **Update Order** (handler `handleOrderUpdate`): asks first: "Confirm Update"; calls POST /admin/update-order-charges -> backend `updateOrderCharges` (routes/AdminRoute.js): saves changes to checkout; calls PUT /admin/update-purchase-order-po-number-by-id; calls POST /admin/update/order/qr-information-update; shows: "Order is already cancelled"; "Purchase order number is mandatory."; "Delivery date cannot come before shipped date"
 - **Change ESD** (handler `setEsdChangeModalVisible`): opens Modal
 - **Approve Final PO** (handler `handleApprovePOClick`)
 - **Delete Order** (handler `handleDeleteOrderClick`): asks first: "Delete Draft Order"; goes to page /admin/purchase-orders; calls POST /admin/delete-draft-po
@@ -47,11 +47,11 @@ Select All
 
 ## PurchaseOrderDetails screen (MAKE (ERP)) - data loaded
 
+- GET /api/v2/common/masters/cnc/get-all-machine-with-population
+- GET /api/v2/common/masters/materials-list
+- GET /api/v2/common/masters/get-3dtechnology
+- GET /common/bills/purchase-order/:param
 - GET /common/get-all-po-issue
 - GET /get-organization-address
-- GET /admin/get-purchase-order-by-id/:param
-- GET /comman/getPurchaseOrderRelatedIssue
-- GET /common/bills/purchase-order/:param
-- GET /comman/getQualityRelatedIssue
-- GET /api/v2/common/masters/get-3dtechnology
 - GET /api/v2/s3/get-presigned-url
+- GET /admin/get-purchase-order-by-id/:param

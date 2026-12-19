@@ -19,5 +19,5 @@ Shown inside: App.
 
 ## OrganizationSetup screen (MAKE (ERP)) - data loaded
 
-- GET /api/v2/admin/masters/currencies
 - GET /api/v2/common/masters/organization
+- GET /api/v2/admin/masters/currencies

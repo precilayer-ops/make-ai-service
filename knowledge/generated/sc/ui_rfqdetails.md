@@ -15,7 +15,7 @@ Works with data: rfqOffer, supplierRfqOffer.
 
 ## RFQDetails screen (SC (Supply Chain)) - data loaded
 
-- GET /admin/get-3dtechnology
-- GET /get-rfqs-by-rfq-id/:param
-- GET /s3/get-presigned-url
 - GET /api/v2/common/masters/materials-list
+- GET /admin/get-3dtechnology
+- GET /s3/get-presigned-url
+- GET /get-rfqs-by-rfq-id/:param

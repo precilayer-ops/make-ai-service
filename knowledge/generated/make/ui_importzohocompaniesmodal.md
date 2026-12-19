@@ -11,5 +11,5 @@ Works with data: Company.
 
 ## ImportZohoCompaniesModal screen (MAKE (ERP)) - data loaded
 
-- GET /api/v2/admin/masters/zoho/customers
 - GET /api/v2/admin/masters/zoho/linked-customer-ids
+- GET /api/v2/admin/masters/zoho/customers

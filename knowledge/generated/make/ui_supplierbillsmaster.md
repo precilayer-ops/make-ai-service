@@ -35,7 +35,7 @@ Default select example
 
 ## SupplierBillsMaster screen (MAKE (ERP)) - data loaded
 
-- GET /admin/get-all-suppliers
 - GET /admin/get-bill-for-bill-number-search/:param
 - GET /admin/fetch-filtered-bills
 - GET /admin/getAdminUsers
+- GET /admin/get-all-suppliers

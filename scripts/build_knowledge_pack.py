@@ -12,7 +12,6 @@ import json
 import re
 import shutil
 import sys
-from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Dict, List, Optional, Tuple
@@ -505,15 +504,24 @@ def main() -> None:
     overrides = {_repo_key(a.split("=", 1)[0]): Path(a.split("=", 1)[1]) for a in args.root}
     repos = discover(Path(args.workspace), overrides)
     out_dir = Path(args.out)
+    kept_curated = None
     if out_dir.exists():
+        # Curated docs come from the workspace's knowledge-base folder; in CI that folder is absent, so keep the last copy.
+        if (out_dir / "curated").is_dir() and not Path(args.curated).is_dir():
+            kept_curated = out_dir.parent / f".{out_dir.name}_curated_keep"
+            shutil.rmtree(kept_curated, ignore_errors=True)
+            shutil.copytree(out_dir / "curated", kept_curated)
         shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True)
 
-    manifest = {"generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "apps": {}}
+    # No timestamp: identical sources must give byte-identical output so CI opens a PR only for real changes.
+    manifest = {"apps": {}}
     for app, (label, be_spec, fe_spec) in APPS.items():
         be, fe = collect(repos, be_spec), collect(repos, fe_spec)
         n = build_app(app, label, be, fe, out_dir, Path(args.fields)) if be else 0
-        manifest["apps"][app] = {"entities": n, "backend_files": len(be), "frontend_files": len(fe)}
+        sheets = list((out_dir / app).glob("*.md")) if (out_dir / app).is_dir() else []
+        manifest["apps"][app] = {"entities": n, "ui_sheets": sum(1 for f in sheets if f.name.startswith("ui_")),
+                                 "sheets": len(sheets), "backend_files": len(be), "frontend_files": len(fe)}
         print(f"{app}: {n} entities ({len(be)} backend / {len(fe)} frontend files)")
 
     curated = Path(args.curated)
@@ -521,6 +529,10 @@ def main() -> None:
         (out_dir / "curated").mkdir()
         for md in sorted(curated.glob("*.md")):
             shutil.copy(md, out_dir / "curated" / md.name)
+        manifest["curated_docs"] = len(list((out_dir / "curated").glob("*.md")))
+    if kept_curated is not None:
+        shutil.copytree(kept_curated, out_dir / "curated")
+        shutil.rmtree(kept_curated, ignore_errors=True)
         manifest["curated_docs"] = len(list((out_dir / "curated").glob("*.md")))
     mes_arch = repos.get("precilayer-mes-system")
     if mes_arch and (mes_arch / "docs" / "architecture.md").is_file():

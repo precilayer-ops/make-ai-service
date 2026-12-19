@@ -36,8 +36,8 @@ Works with data: quotes.
 
 ## Quotes screen (MAKE (ERP)) - data loaded
 
-- GET /comman/get-all-users
-- GET /admin/get-quotes-for-ref-id-search/:param
-- GET /api/v2/common/masters/get-all-company
 - GET /admin/fetch-filtered-quotes
+- GET /admin/get-quotes-for-ref-id-search/:param
 - GET /admin/getAdminUsers
+- GET /api/v2/common/masters/get-all-company
+- GET /comman/get-all-users

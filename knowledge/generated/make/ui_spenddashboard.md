@@ -22,10 +22,10 @@ Shown inside: App.
 
 ## SpendDashboard screen (MAKE (ERP)) - data loaded
 
-- GET /admin/ytd-spend
-- GET /admin/get-all-suppliers
 - GET /admin/process-timing
-- GET /api/v2/common/masters/get-all-company
 - GET /api/v2/admin/sales-order/gp-analysis
 - GET /admin/sales-conversion
 - GET /admin/ytd-quotes-mapping
+- GET /admin/ytd-spend
+- GET /api/v2/common/masters/get-all-company
+- GET /admin/get-all-suppliers

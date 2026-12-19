@@ -17,5 +17,5 @@ Works with data: SupplierUser.
 
 ## Login screen (SC (Supply Chain)) - data loaded
 
-- GET /common/get-supplier-data-by-userid/:param
 - GET /api/v2/common/masters/organization
+- GET /common/get-supplier-data-by-userid/:param

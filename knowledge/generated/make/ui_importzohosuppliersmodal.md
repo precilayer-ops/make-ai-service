@@ -10,6 +10,6 @@ Shown inside: SupplierCompanyMaster.
 
 ## ImportZohoSuppliersModal screen (MAKE (ERP)) - data loaded
 
-- GET /api/v2/admin/masters/zoho/vendors
-- GET /api/v2/common/masters/organization
 - GET /admin/linked-vendor-ids
+- GET /api/v2/common/masters/organization
+- GET /api/v2/admin/masters/zoho/vendors

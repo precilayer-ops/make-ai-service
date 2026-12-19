@@ -36,8 +36,8 @@ Shown inside: App.
 
 ## Order screen (MAKE (ERP)) - data loaded
 
-- GET /comman/get-all-users
 - GET /admin/fetch-filtered-orders
 - GET /admin/get-orders-for-ref-id-search/:param
-- GET /api/v2/common/masters/get-all-company
 - GET /admin/getAdminUsers
+- GET /api/v2/common/masters/get-all-company
+- GET /comman/get-all-users

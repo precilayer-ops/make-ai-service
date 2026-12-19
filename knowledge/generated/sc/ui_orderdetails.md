@@ -26,9 +26,9 @@ Works with data: Bill, SupplierCompany, purchaseOrder.
 
 ## OrderDetails screen (SC (Supply Chain)) - data loaded
 
-- GET /common/get-all-po-issue
+- GET /api/v2/common/masters/materials-list
 - GET /admin/get-3dtechnology
+- GET /common/bills/purchase-order/:param
+- GET /common/get-all-po-issue
 - GET /get-order-by-id/:param
 - GET /s3/get-presigned-url
-- GET /common/bills/purchase-order/:param
-- GET /api/v2/common/masters/materials-list

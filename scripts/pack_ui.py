@@ -231,13 +231,13 @@ def _label_of(attrs: str, text: str, tag_end: int, tag: str) -> str:
     return inner[:70] if re.search(r"[A-Za-z]", inner) else ""
 
 
-def _handler_info(expr: str) -> Tuple[str, Set[str]]:
+def _handler_info(expr: str) -> Tuple[str, List[str]]:
     expr = expr.strip()
     if re.fullmatch(r"[\w$.]+", expr):
-        return expr, {expr}
+        return expr, [expr]
     body = expr.split("=>", 1)[1] if "=>" in expr else expr
     calls = [c for c in re.findall(r"([A-Za-z_$][\w$.]*)\s*\(", body) if c not in _SKIP_CALLS]
-    return (calls[0] if calls else ""), set(calls)
+    return (calls[0] if calls else ""), list(dict.fromkeys(calls))
 
 
 def _dialog_text(body: str) -> List[str]:
@@ -340,20 +340,20 @@ def analyse_screen(path: str, text: str, api_index: Dict, routes: List[Dict], fu
                 return next((c for c in cands if Path(c["file"]).stem == stem), cands[0])
         return None
 
-    def resolve(names: Set[str], body: str, depth: int = 0) -> List[Tuple[str, str]]:
+    def resolve(names: List[str], body: str, depth: int = 0) -> List[Tuple[str, str]]:
         found: List[Tuple[str, str]] = list(api_calls_in(body, consts))
         for n in names:
             base = n.split(".")[0]
             if base in mutation_src and n.endswith((".mutate", ".mutateAsync")):
                 src = mutation_src[base]
-                inner = {c for c in re.findall(r"([A-Za-z_$][\w$.]*)\s*\(", src) if c not in _SKIP_CALLS}
+                inner = list(dict.fromkeys(c for c in re.findall(r"([A-Za-z_$][\w$.]*)\s*\(", src) if c not in _SKIP_CALLS))
                 found += resolve(inner, src, depth + 1) if depth < 3 else []
             elif lookup(n):
                 pick = lookup(n)
                 found.append((pick["method"], pick["path"]))
             elif depth < 2 and n in defs:
                 inner_body = defs[n]
-                inner = {c for c in re.findall(r"([A-Za-z_$][\w$.]*)\s*\(", inner_body) if c not in _SKIP_CALLS}
+                inner = list(dict.fromkeys(c for c in re.findall(r"([A-Za-z_$][\w$.]*)\s*\(", inner_body) if c not in _SKIP_CALLS))
                 found += resolve(inner, inner_body, depth + 1)
         return list(dict.fromkeys(found))
 
@@ -409,7 +409,7 @@ def analyse_screen(path: str, text: str, api_index: Dict, routes: List[Dict], fu
     queries = list(dict.fromkeys(
         norm_url(m.group(1)) for m in re.finditer(r"queryKey:\s*\[\s*(`[^`]*`|'[^']*'|\"[^\"]*\")", text)))
     called_here = set(re.findall(r"\b([A-Za-z_$][\w$]*)\(", text))
-    for n in called_here & set(aliases_fe) & set(api_index):
+    for n in sorted(called_here & set(aliases_fe) & set(api_index)):
         entries = api_index[n]
         if entries[0]["method"] == "GET":
             queries.append(entries[0]["path"])

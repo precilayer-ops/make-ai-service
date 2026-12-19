@@ -17,10 +17,10 @@ Works with data: Address, User, billingAddress.
 
 ## profile screen (MAKE (ERP)) - data loaded
 
-- GET /customer/payment-methods
-- GET /customer/create/payment-method
 - GET /getAddress
-- GET /profile
-- GET /api/v2/common/masters/get-billing-address-by-id/:param
-- GET /api/v2/common/masters/get-billing-address-by-userid/:param
 - GET /getAllAddress
+- GET /api/v2/common/masters/get-billing-address-by-id/:param
+- GET /profile
+- GET /customer/create/payment-method
+- GET /api/v2/common/masters/get-billing-address-by-userid/:param
+- GET /customer/payment-methods

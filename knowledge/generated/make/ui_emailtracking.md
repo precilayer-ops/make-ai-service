@@ -14,7 +14,7 @@ Works with data: MakeEmail.
 
 ## EmailTracking screen (MAKE (ERP)) - data loaded
 
-- GET /admin/fetch-supplier-portal-emails
-- GET /admin/fetch-email-content-for-supplier/:param
 - GET /admin/fetch-email-content-for-make/:param
+- GET /admin/fetch-email-content-for-supplier/:param
 - GET /admin/fetch-make-portal-emails
+- GET /admin/fetch-supplier-portal-emails

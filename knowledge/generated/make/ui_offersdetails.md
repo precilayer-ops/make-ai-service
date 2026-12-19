@@ -18,7 +18,7 @@ Shown inside: App.
 - **Delete** (handler `handleDeleteSnapshot`): asks first: "Delete Snapshot?"; calls DELETE /admin/delete-part-snapshot; shows: "Unable to upload snapshot at the moment."
 - **Del** (handler `handleDeleteRow`): shows: "Po already created"; "At least one line item is required"
 - **Clone** (handler `handleClone`)
-- **Update offer data** (handler `handleUpdateRFQPartData`): asks first: "Change Offer Status"; calls PUT /admin/activate-rfq/:param; calls GET /companies; calls PUT /admin/update-offer-parts-data; shows: "Quantity should not be zero."; "Unable to change offer status"; "Part name for all line items is a mandatory field."
+- **Update offer data** (handler `handleUpdateRFQPartData`): asks first: "Change Offer Status"; calls PUT /admin/activate-rfq/:param; calls PUT /admin/update-offer-parts-data; calls GET /companies; shows: "Quantity should not be zero."; "Unable to change offer status"; "Part name for all line items is a mandatory field."
 - **Batch download all technical drawings** (handler `handleBatchClick`): calls POST /common/download-batch-rfq-offer; shows: "Failed to download batch file at the moment"
 - **Batch Click** (handler `handleBatchClick`): calls POST /common/download-batch-rfq-offer; shows: "Failed to download batch file at the moment"
 - **Go to quotation** (handler `navigate`): goes to page /admin/admin-quote/:param
@@ -32,11 +32,11 @@ Shown inside: App.
 
 ## OffersDetails screen (MAKE (ERP)) - data loaded
 
-- GET /get-organization-address
 - GET /api/v2/admin/masters/hsn-sac:param
-- GET /api/v2/admin/masters/zoho/taxes
+- GET /api/v2/common/masters/cnc/get-all-machine-with-population
+- GET /api/v2/common/masters/materials-list
 - GET /admin/get-all-suppliers
-- GET /admin/get-po-by-rfq-id/:param
-- GET /admin/get-supplier-rfq-for-rfq-id/:param
-- GET /admin/get-other-offer-rfq-from-quoteId
 - GET /api/v2/common/masters/get-3dtechnology
+- GET /get-organization-address
+- GET /admin/get-other-offer-rfq-from-quoteId
+- GET /admin/get-po-by-rfq-id/:param

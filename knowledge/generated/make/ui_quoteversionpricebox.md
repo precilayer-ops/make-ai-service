@@ -22,5 +22,5 @@ Works with data: Address, User.
 
 ## QuoteVersionPriceBox screen (MAKE (ERP)) - data loaded
 
-- GET /comman/get-order-for-quotation-id/:param
 - GET /getAllAddress
+- GET /comman/get-order-for-quotation-id/:param

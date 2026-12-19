@@ -25,10 +25,10 @@ Works with data: Address, User.
 
 ## iq-stepthree screen (MAKE (ERP)) - data loaded
 
-- GET /get-company-info/:param
-- GET /profile
 - GET /comman/fetch-quote-byId/:param
-- GET /api/v2/common/masters/get-country
-- GET /api/v2/common/masters/get-billing-address-by-id/:param
-- GET /api/v2/common/masters/get-billing-address-by-userid/:param
 - GET /getAllAddress
+- GET /api/v2/common/masters/get-billing-address-by-id/:param
+- GET /api/v2/common/masters/get-country
+- GET /profile
+- GET /api/v2/common/masters/get-billing-address-by-userid/:param
+- GET /get-company-info/:param

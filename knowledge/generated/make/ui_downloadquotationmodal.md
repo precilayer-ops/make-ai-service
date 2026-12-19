@@ -15,7 +15,7 @@ Works with data: billingAddress.
 
 ## DownloadQuotationModal screen (MAKE (ERP)) - data loaded
 
-- GET /get-company-info/:param
+- GET /getAllAddress
 - GET /api/v2/common/masters/get-billing-address-by-id/:param
 - GET /api/v2/common/masters/get-billing-address-by-userid/:param
-- GET /getAllAddress
+- GET /get-company-info/:param

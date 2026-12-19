@@ -5,7 +5,7 @@ Shown inside: App.
 
 ## AddSupplierUser screen (MAKE (ERP)) - buttons and actions
 
-- **Save Supplier User** (handler `handleSaveSupplierUser`): goes to page /admin/supplier-user-master, /admin/supplier-user-master; calls POST /admin/create-supplier-user; calls PUT /admin/update-supplier-user; shows: "Something went wrong."
+- **Save Supplier User** (handler `handleSaveSupplierUser`): goes to page /admin/supplier-user-master, /admin/supplier-user-master; calls PUT /admin/update-supplier-user; calls POST /admin/create-supplier-user; shows: "Something went wrong."
 
 ## AddSupplierUser screen (MAKE (ERP)) - data loaded
 

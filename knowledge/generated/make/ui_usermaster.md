@@ -20,8 +20,8 @@ Works with data: User, checkout.
 
 ## UserMaster screen (MAKE (ERP)) - data loaded
 
-- GET /admin/getUsers
-- GET /api/v2/common/masters/get-all-company
-- GET /admin/download-user-data
-- GET /admin/getallAddressAdmin
 - GET /get-all-billing-address
+- GET /api/v2/common/masters/get-all-company
+- GET /admin/getUsers
+- GET /admin/getallAddressAdmin
+- GET /admin/download-user-data

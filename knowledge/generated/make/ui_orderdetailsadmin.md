@@ -2,7 +2,7 @@
 
 User interface file `Admin/Orders/orderDetailsAdmin.js` in the MAKE (ERP) application.
 Shown inside: App.
-Works with data: Invoice, User, checkout.
+Works with data: Invoice, User, checkout, quotes.
 
 ## orderDetailsAdmin screen (MAKE (ERP)) - buttons and actions
 
@@ -23,7 +23,7 @@ Works with data: Invoice, User, checkout.
 - **Close Issue** (handler `orderDetailsDispatch`)
 - **Create Draft Invoice** (handler `handleShowDraftInvoiceModal`): shows: "Please invoice at least one item"
 - **Cancel** (handler `handleCancelSendToInvoice`): asks first: "Cancel Invoice Creation"
-- **Update Order** (handler `handleOrderUpdate`): asks first: "Update Shipping Date"; calls POST /admin/update/comment -> backend `addDeliveryComment` (routes/AdminRoute.js): saves changes to checkout; calls POST /admin/update/order/po -> backend `updateOrderPON` (routes/AdminRoute.js): saves changes to checkout; calls POST /admin/update/order/consignmentPhoto -> backend `updateOrderConsignmentPictures` (routes/AdminRoute.js): saves changes to checkout; shows: "Order is already cancelled."; "Delivery date cannot come before shipped date"; "Shipped date and delivered date cannot be before order creation date."
+- **Update Order** (handler `handleOrderUpdate`): asks first: "Update Shipping Date"; calls POST /admin/update/order/po -> backend `updateOrderPON` (routes/AdminRoute.js): saves changes to checkout; calls POST /admin/update/order/currency-rate -> backend `updateOrderCurrencySnapshot` (routes/AdminRoute.js): saves changes to checkout, quotes; can reject with: "Invalid request parameters"; "Conversion rate cannot be updated once a Sales Order has been created"; "Record not found"; calls POST /admin/update/order/partsdata -> backend `updateOrderPartsData` (routes/AdminRoute.js): saves changes to checkout, quotes; shows: "Order is already cancelled."; "Delivery date cannot come before shipped date"; "Shipped date and delivered date cannot be before order creation date."
 - **Send to Invoice** (handler `handleSendToInvoiceClick`): shows: "You do not have permission to create invoices."; "There are some unsaved changes in the order. Please save before sending invoice."; "Purchase order number is not updated."
 - **Send Acknowledgment** (handler `toast.error`): opens OrderEmailRecipientModal; shows: "Some of the information in order is changed, please update the order to send acknowledgment."; "Purchase order number and document need to be updated before sending the acknowledgment."; "There are some unsaved changes, please update order before sending the acknowledgment."
 - **Send Email Confirmation** (handler `toast.error`): opens OrderEmailRecipientModal; shows: "Some of the information in order is changed, please update the order to send email confirmation."; "There are some unsaved changes,please update order before sending the email confirmation."
@@ -38,11 +38,11 @@ Works with data: Invoice, User, checkout.
 
 ## orderDetailsAdmin screen (MAKE (ERP)) - data loaded
 
-- GET /comman/get-all-payments
-- GET /comman/get-invoices-for-sales-order/:param
-- GET /admin/getAdminUsers
-- GET /admin/get-issue-for-sales-order/:param
-- GET /comman/download-individual-invoice/:param
-- GET /api/v2/common/masters/get-3dtechnology
 - GET /comman/get-address-by-user-id/:param
-- GET /api/v2/common/quotation/get-quote-parts-data/:param
+- GET /admin/getAdminUsers
+- GET /api/v2/common/masters/cnc/get-all-machine-with-population
+- GET /comman/get-all-payments
+- GET /api/v2/common/masters/get-3dtechnology
+- GET /comman/get-invoices-for-sales-order/:param
+- GET /admin/get-issue-for-sales-order/:param
+- GET /api/v2/s3/get-presigned-url
