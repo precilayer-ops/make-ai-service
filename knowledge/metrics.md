@@ -12,10 +12,14 @@ Reviewed against the tool code in `services/`. When a user asks "how is X calcul
 - A purchase order is "shipped late" when the shipped date is later than the delivery date. Days late = shipped date minus delivery date, in whole days.
 - Days overdue for open orders = today minus delivery date, in whole days.
 
+## What counts as one quotation
+- One quotation is one reference (`RefId`, e.g. `48GN`). Revisions are stored as extra records with the same reference and a higher version number (`9GN` has versions 0 to 5 but is one quotation). Never count versions as separate quotations.
+- A quotation counts as a confirmed order if any of its versions was ordered. The Quotations page and the quote summary figures both count this way (45 quotations, 24 confirmed on the dev data, with 59 version records in total).
+
 ## Quote-to-order conversion rate
-- Quotes are grouped by the month they were created. For a chosen year:
-  conversion rate % = quotes with "confirmed order" set / all quotes created in that period x 100, rounded to 1 decimal.
-- The tool counts every quote created in the period, including cancelled ones. The business rule sheet describes excluding cancelled quotes. The two can give different numbers; say which basis you used.
+- Quotations are grouped by the month their first version was created. For a chosen year:
+  conversion rate % = quotations that became orders / all quotations created in that period x 100, rounded to 1 decimal.
+- Cancelled quotations are included in the total. The business rule sheet describes excluding cancelled ones. The two can give different numbers; say which basis you used.
 
 ## Quoted price and margin (estimates)
 - Unit price = unit cost x (1 + margin% / 100). The margin percentage is applied as a markup on cost.

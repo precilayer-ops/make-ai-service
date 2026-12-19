@@ -263,6 +263,9 @@ async def get_conversation(
                             content=m.get("content", ""),
                             files=m.get("files", []),
                             created_at=m.get("created_at", ""),
+                            steps=m.get("steps", []),
+                            truncated=bool(m.get("truncated")),
+                            stopped=bool(m.get("stopped")),
                         )
                     )
         except HTTPException:
@@ -288,6 +291,9 @@ async def get_conversation(
                 content=m["content"],
                 files=m.get("files", []),
                 created_at=m["created_at"],
+                steps=m.get("steps", []),
+                truncated=bool(m.get("truncated")),
+                stopped=bool(m.get("stopped")),
             )
             for m in _mem_messages.get(conversation_id, [])
         ]
@@ -513,7 +519,9 @@ async def send_message_stream(
     # 4. Stream generator that saves assistant response at completion
     resolved_system_instruction = req.system_instruction or await get_system_instruction_async()
 
-    async def _persist_assistant_reply(complete_text: str) -> None:
+    run_info: Dict[str, Any] = {}
+
+    async def _persist_assistant_reply(complete_text: str, stopped: bool = False) -> None:
         assistant_now = datetime.utcnow().isoformat()
         assistant_msg_id = str(uuid.uuid4())
         assistant_doc = {
@@ -525,6 +533,9 @@ async def send_message_stream(
             "files": [],
             "created_at": assistant_now,
             "mode": "ai_estimate" if req.ai_estimate else "database",
+            "steps": list(run_info.get("steps", [])),
+            "truncated": bool(run_info.get("truncated")),
+            "stopped": stopped,
         }
 
         if msg_coll is not None:
@@ -570,6 +581,8 @@ async def send_message_stream(
             conversation_id=conversation_id,
             requested_model=req.model,
             on_complete=_persist_assistant_reply,
+            on_cancel=lambda partial: _persist_assistant_reply(partial, stopped=True),
+            run_info=run_info,
         ),
         media_type="text/event-stream",
         headers=headers,

@@ -51,3 +51,27 @@ Rules were tuned on these cases, so absolute scores are optimistic; use them for
 - Reviewed overrides: `knowledge/curated/fields/<app>/<entity>.json` ({"summary", "fields": {name: {label, meaning, unit}}, "rules": [], "status_flow": []}); never overwritten by the generator.
 - `knowledge/metrics.md`: reviewed metric definitions. Finding: quote margin_percent is applied as a markup, so 25% gives a 20% real margin.
 - Known gaps: MES routes mounted through sub-routers sometimes resolve to `inline`; Quaoar has no UI sheets.
+
+## Phase 9 status (knowledge pack rebuilt on every merged PR) - built, not yet switched on
+- Generator output is now deterministic (no timestamp, ordered API calls): identical sources give byte-identical sheets, so CI opens a PR only for real changes. Curated docs are preserved when the workspace knowledge-base folder is absent (CI).
+- `scripts/check_knowledge_pack.py`: sanity gate (fails if an app loses >20% of sheets, a repo is missing, or a sheet is empty).
+- `.github/workflows/knowledge-pack.yml` (service repo): on `repository_dispatch app-merged`, manual run, or weekly; checks out the six app repos, rebuilds, gates, runs generator tests, opens PR `kb/auto-update` -> `dev-pipl-deploy`.
+- `notify-ai-kb.yml` added (uncommitted) to the five app repos' `.github/workflows` (trigger: push to `dev-pipl-deploy`; MES: `main`).
+- Setup steps and secrets (`KB_REPO_TOKEN`, `AI_KB_DISPATCH_TOKEN`): `make-ai-service/docs/KNOWLEDGE_PACK_CI.md`.
+- Not in CI: the live 67-case eval (needs Bedrock); the PR body tells reviewers to run it for large changes. Embedding search is deferred.
+
+## Phase 10 status (answer verification) - built, uncommitted
+- `core/verify.py`: after a draft answer for live-data intents (data, cad_quote) that used at least one tool, record references (SO-/PO-/NCR-style ids, 24-char ids) and money amounts must appear in the evidence (history + this turn's tool calls/results; the model's own drafts never count). Calculated figures (total, average, approx...) and standards (ISO, ASTM...) are exempt.
+- If something is unbacked the model gets one repair message; if a reference is still unbacked, a short note is appended instead of looping. Clean answers cost no extra call. Streaming holds live-data answers until checked (no typewriter effect for them; Phase 11 progress events address the UX).
+- Eval with verification on: 11 answers checked, 2 flagged, the rest passed untouched. 65/67 in the first full run; the two misses were intermittent and not data cases (howto-05 ran out of tool rounds; nc-06 hit the length limit) and passed on rerun, except howto-05 failed once more in 2 reruns.
+- Also: when tool rounds run out, the non-stream path now returns the friendly message instead of "Reached maximum tool execution rounds".
+- Not done: a second model as judge, number checks for derived figures, a "how did you get this" drill-down.
+
+## Phase 11 status (progress, stop, continue, saved steps) - built, uncommitted
+- Service: `core/progress.py` (plain-language phrases per tool, no tool names/paths/URLs); stream now sends `{"status": "...", "done": false}` events ("Understanding your question" first, before any setup; then per tool; "Correcting a figure..." on a verification repair; "Switching to a backup model" on failover). Repeats are skipped. Old front ends ignore the unknown key.
+- Real stop: closing the stream (user pressed Stop / page closed) now also stops the Bedrock reader thread, so the model stops generating and billing (before, the thread drained the whole response). No separate cancel endpoint was added: the front end's existing abort already cancels the request.
+- Done event carries `truncated` when the answer hit the length limit.
+- Saved with each assistant message: `steps`, `truncated`, `stopped`; a stopped reply is saved as a partial answer (before, it was lost). Returned by GET conversation.
+- MAKE front end (`AiChatAssistant.jsx/.css`): status line while waiting, Continue button for cut-off answers, Retry button after a failed request, "Generation stopped" note for saved partials. MES not changed.
+- Live check: first status immediately; data question showed "Checking customer orders" then the answer. Not tested in a browser (no running front end session).
+- Deferred: the web UI for reviewing saved steps (Phase 12 reuses them).

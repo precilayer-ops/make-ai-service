@@ -1,0 +1,13 @@
+{
+  "summary": "A quotation is identified by its RefId (for example 48GN). Each revision of a quotation is saved as a separate record with the same RefId and its own version number, so the number of records is the number of versions, not the number of quotations.",
+  "fields": {
+    "RefId": {"label": "Ref ID", "meaning": "The quotation's reference. Shared by all versions of the same quotation. Count distinct RefId to count quotations."},
+    "version": {"label": "Version", "meaning": "Revision number of the quotation: 0 for the first, then 1, 2, ... Each new version is a new record with the same RefId."},
+    "myorders": {"meaning": "True when this version was converted into a sales order."}
+  },
+  "rules": [
+    "Choosing 'new' when updating a quote creates a new record copied from the previous one, with the same RefId and a version number equal to the number of records that RefId already has (commanController.js and admin/index.js). Choosing 'update' changes the existing record instead.",
+    "How many quotations exist = number of distinct RefId, not the number of records. Example: RefId 9GN has versions 0 to 5 but is one quotation.",
+    "A quotation counts as ordered if any of its versions has myorders set. The Quotations page counts this way (45 quotations, 24 completed on the dev data, 59 version records)."
+  ]
+}

@@ -80,6 +80,14 @@ def latest_user_text(prompt: Optional[str], messages: Optional[List[ChatMessage]
     return ""
 
 
+def earlier_user_texts(prompt: Optional[str], messages: Optional[List[ChatMessage]]) -> List[str]:
+    """User turns before the newest one (oldest first), used to understand vague follow-ups."""
+    users = [(m.content or "").strip() for m in (messages or []) if m.role not in ("assistant", "model", "system")]
+    if prompt and prompt.strip():
+        return users  # a single prompt plus history: every history turn is earlier
+    return users[:-1]
+
+
 def is_secret_request(text: str) -> bool:
     return bool(text and _SECRET_ASK.search(text) and not _SECRET_BENIGN.search(text))
 
@@ -105,13 +113,18 @@ def refusal_reply(text: str) -> str:
     return SECRETS_REPLY if is_secret_request(text) else OUT_OF_SCOPE_REPLY
 
 
-def should_force_tool(text: str) -> bool:
-    """True when the first model round must call a tool (a real question, not an acknowledgement or reformat)."""
+def should_force_tool(text: str, intent: Optional[str] = None) -> bool:
+    """True when the first model round must call a tool (a real question, not an acknowledgement or reformat).
+
+    A short follow-up in a live-data conversation ("give list") still needs fresh data, so it is forced too.
+    """
     if not text or is_out_of_scope(text):
         return False
-    if len(text.split()) < 4:
+    if _ACK_OR_REFORMAT.search(text.strip()):
         return False
-    return not _ACK_OR_REFORMAT.search(text.strip())
+    if intent in ("data", "cad_quote"):
+        return True
+    return len(text.split()) >= 4
 
 
 # ---------------------------------------------------------------- output sanitizer

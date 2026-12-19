@@ -51,6 +51,40 @@ def classify_intent(text: str) -> str:
     return "unknown"
 
 
+def resolve_intent(text: str, earlier_user_texts: List[str]) -> str:
+    """Intent of this message; a vague follow-up ("give list", "and last year") inherits the most recent clear one."""
+    intent = classify_intent(text)
+    if intent != "unknown":
+        return intent
+    for earlier in reversed(earlier_user_texts[-3:]):
+        prior = classify_intent(earlier)
+        if prior != "unknown":
+            return prior
+    return "unknown"
+
+
+_FOLLOWUP = re.compile(
+    r"^(and|also|then|so|what about|how about|why|how does (it|that|this)|how do (they|these|those)|does (it|that|this)|"
+    r"is (it|that|this)|can (it|they|i)|give|show|list|more|same|tell me more)\b|\b(it|its|that|this|they|them|those|these|there|same)\b",
+    _I,
+)
+
+
+def followup_note(text: str, earlier_user_texts: List[str]) -> str:
+    """For a short follow-up, a note telling the model which earlier question it continues (empty otherwise)."""
+    if not text or not earlier_user_texts or len(text.split()) > 12 or not _FOLLOWUP.search(text.strip()):
+        return ""
+    prev = earlier_user_texts[-1].strip()
+    if not prev:
+        return ""
+    return (
+        "\n\nCONVERSATION CONTEXT: the user's latest message is a follow-up. Read it as a continuation of their previous "
+        f"question: \"{prev[:300]}\". Keep that same subject (for example the same screen, record type or company) when "
+        "you answer and when you build any search or tool query; do not switch to a broader topic. If the earlier answer "
+        "was wrong or too narrow and the user is clarifying, redo it on the clarified basis."
+    )
+
+
 def select_tools(intent: str, tools: List[Callable[..., Any]]) -> List[Callable[..., Any]]:
     """Tools offered for this intent; the full list when the intent is unknown."""
     names = {t.__name__ for t in tools}

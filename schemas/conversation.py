@@ -17,6 +17,9 @@ class ConversationMessage(BaseModel):
     content: str = Field(..., description="Message text content")
     files: List[Dict[str, Any]] = Field(default_factory=list, description="Attached files metadata")
     created_at: str = Field(..., description="ISO 8601 creation timestamp")
+    steps: List[str] = Field(default_factory=list, description="Progress phrases shown while this reply was produced")
+    truncated: bool = Field(default=False, description="True when the reply hit the length limit (offer 'Continue')")
+    stopped: bool = Field(default=False, description="True when the user stopped the reply part-way")
 
 
 class ConversationSummary(BaseModel):

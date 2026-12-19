@@ -53,8 +53,32 @@ class TestFindUnsupported(unittest.TestCase):
         self.assertEqual(find_unsupported("SO-2024-0099 again", evidence_from(msgs, 1))[0], ["SO-2024-0099"])
 
     def test_skipped_without_tools_or_for_other_intents(self):
-        self.assertEqual(check_answer("SO-2024-0099", _with_draft("x"), 1, [], "data"), ([], []))
         self.assertEqual(check_answer("SO-2024-0099", _with_draft("x"), 1, ["t"], "general_mfg"), ([], []))
+        self.assertEqual(check_answer("", _with_draft("x"), 1, ["t"], "data"), ([], []))
+
+    def test_answer_with_no_tool_is_checked_against_the_conversation_only(self):
+        history = [{"role": "user", "content": [{"text": "how many quotations?"}]},
+                   {"role": "assistant", "content": [{"text": "There are 45 quotations."}]},
+                   {"role": "user", "content": [{"text": "give list"}]},
+                   {"role": "assistant", "content": [{"text": "draft"}]}]
+        fake = "1. Q_17AC-V-0\n2. Q_17AC-V-1\n3. Q_17AC-V-2\n4. Q_17AC-V-3\n5. Q_17AC-V-4"
+        refs, _ = check_answer(fake, history, 3, [], "unknown")
+        self.assertGreaterEqual(len(refs), 4)
+
+    def test_real_refs_from_tool_data_and_ordinary_words_pass(self):
+        msgs = [{"role": "user", "content": [{"text": "list quotes"}]},
+                {"role": "assistant", "content": [{"toolUse": {"toolUseId": "t", "name": "q", "input": {}}}]},
+                {"role": "user", "content": [{"toolResult": {"toolUseId": "t", "content": [{"text": "48GN 47GN 46GN 45GN 44GN"}]}}]},
+                {"role": "assistant", "content": [{"text": "draft"}]}]
+        refs, _ = check_answer("Quotes: 48GN, 47GN, 46GN, 45GN, 44GN. Material 6061-T6 at 10mm on 16-Dec-2026.", msgs, 1, ["q"], "data")
+        self.assertEqual(refs, [])
+
+    def test_inline_manufacturing_tokens_are_not_a_record_list(self):
+        text = "Use 6061-T6 on a 3-axis mill, 20x20x5 stock, rate 60/hr, program O1000, spindle S8000, feed F500."
+        self.assertEqual(find_unsupported(text, "")[0], [])
+
+    def test_one_odd_token_is_tolerated(self):
+        self.assertEqual(find_unsupported("Use grade 304L stainless.", "")[0], [])
 
 
 def _resp(content, stop="end_turn"):

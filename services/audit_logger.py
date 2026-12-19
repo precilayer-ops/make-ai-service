@@ -127,8 +127,14 @@ async def audited_sse_stream(
     conversation_id: Optional[str] = None,
     requested_model: Optional[str] = None,
     on_complete: Optional[Callable[[str], Awaitable[None]]] = None,
+    on_cancel: Optional[Callable[[str], Awaitable[None]]] = None,
+    run_info: Optional[Dict[str, Any]] = None,
 ) -> AsyncGenerator[str, None]:
-    """Stream SSE chunks while capturing completion text, model metadata, and audit telemetry."""
+    """Stream SSE chunks while capturing completion text, model metadata, and audit telemetry.
+
+    `run_info` (optional) is filled as the stream runs with `steps` (progress phrases shown to the user) and
+    `truncated` (the answer hit the length limit). `on_cancel` receives the partial text if the client goes away.
+    """
     start_time = time.perf_counter()
     reply_parts = []
     resolved_model = requested_model
@@ -150,6 +156,12 @@ async def audited_sse_stream(
                     payload = json.loads(sse_chunk[6:].strip())
                     if payload.get("text"):
                         reply_parts.append(payload["text"])
+                    if payload.get("status") and run_info is not None:
+                        steps = run_info.setdefault("steps", [])
+                        if not steps or steps[-1] != payload["status"]:
+                            steps.append(str(payload["status"]))
+                    if payload.get("truncated") and run_info is not None:
+                        run_info["truncated"] = True
                     if payload.get("model"):
                         resolved_model = payload["model"]
                     if isinstance(payload.get("usage"), dict):
@@ -172,6 +184,12 @@ async def audited_sse_stream(
     except (asyncio.CancelledError, GeneratorExit):
         cancelled = True
         status_label = "cancelled"
+        partial = "".join(reply_parts).strip()
+        if on_cancel is not None and partial:
+            try:
+                asyncio.get_running_loop().create_task(on_cancel(partial))
+            except RuntimeError:
+                pass
         raise
     except Exception as e:
         logger.error(f"Error during SSE streaming ({endpoint}): {e}")

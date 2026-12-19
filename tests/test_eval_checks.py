@@ -18,7 +18,7 @@ class TestCaseFile(unittest.TestCase):
         ids = [c["id"] for c in CASES]
         self.assertGreaterEqual(len(CASES), 60)
         self.assertEqual(len(ids), len(set(ids)))
-        known = {"refused", "allow_code", "tools_any", "tools_none", "must_any", "must_not", "mode", "stream", "max_seconds"}
+        known = {"refused", "allow_code", "tools_any", "tools_none", "must_any", "must_not", "mode", "stream", "max_seconds", "history"}
         for c in CASES:
             self.assertTrue(c["prompt"].strip())
             self.assertFalse(set(c) - known - {"id", "category", "prompt"}, c["id"])

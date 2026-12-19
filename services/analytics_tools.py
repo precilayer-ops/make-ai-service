@@ -340,17 +340,22 @@ def get_rfq_quote_summary(
                 "quotes": quotes_list,
             }
 
+        # A quotation can have several versions (several documents with the same RefId). Count each quotation once,
+        # in the month its first version was created; it counts as a confirmed order if any version was ordered.
         pipeline = [
             {"$match": _year_date_match(year)},
-            {
-                "$group": {
-                    "_id": {"$dateToString": {"format": "%Y-%m", "date": "$createdAt"}},
-                    "total_rfqs": {"$sum": 1},
-                    "confirmed_orders": {
-                        "$sum": {"$cond": [{"$eq": ["$myorders", True]}, 1, 0]}
-                    },
-                }
-            },
+            {"$group": {
+                "_id": {"$ifNull": ["$RefId", {"$toString": "$_id"}]},
+                "created": {"$min": "$createdAt"},
+                "ordered": {"$max": {"$cond": [{"$eq": ["$myorders", True]}, 1, 0]}},
+                "versions": {"$sum": 1},
+            }},
+            {"$group": {
+                "_id": {"$dateToString": {"format": "%Y-%m", "date": "$created"}},
+                "total_rfqs": {"$sum": 1},
+                "confirmed_orders": {"$sum": "$ordered"},
+                "versions": {"$sum": "$versions"},
+            }},
             {"$sort": {"_id": 1}},
         ]
 
@@ -358,6 +363,7 @@ def get_rfq_quote_summary(
         monthly_orders: Dict[str, int] = {}
         total_quotes = 0
         total_orders = 0
+        total_versions = 0
 
         for row in db["quotes"].aggregate(pipeline):
             key = row.get("_id")
@@ -367,6 +373,7 @@ def get_rfq_quote_summary(
             orders = int(row.get("confirmed_orders") or 0)
             monthly_rfqs[key] = rfqs
             total_quotes += rfqs
+            total_versions += int(row.get("versions") or 0)
             if orders > 0:
                 monthly_orders[key] = orders
                 total_orders += orders
@@ -378,6 +385,8 @@ def get_rfq_quote_summary(
             "currency": curr["currency"],
             "currency_symbol": curr["currency_symbol"],
             "total_rfqs_received": total_quotes,
+            "quote_versions_total": total_versions,
+            "counting_note": "Each quotation is counted once even if it has several versions; quote_versions_total counts every version.",
             "confirmed_orders_count": total_orders,
             "conversion_rate_percent": conv_rate,
             "monthly_rfq_counts": monthly_rfqs,

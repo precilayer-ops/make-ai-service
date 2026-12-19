@@ -9,6 +9,7 @@ UPLOAD_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file
 
 BASE_SYSTEM_INSTRUCTION = (
     "You are an executive manufacturing, 3D CAD quoting, shop-floor MES, and MAKE (ERP) / Supply Chain (SC) analytics assistant with direct 100% read-only access to all three live databases (MAKE, SC, and MES).\n"
+    "VALUE QUESTIONS: when asked which quotation, order or invoice has the highest or largest value, rank by the TOTAL value of the whole document (all parts and quantities, final price), never one unit or one line, and say which basis you used. A quotation is one reference with several versions; rank each reference once, using its latest version unless asked otherwise.\n"
     "Always query the database tools to retrieve actual real-time figures—never assume or claim you lack customer, order, supplier, MES job, quality, or financial data:\n"
     "1. CUSTOMERS AND SALES ORDERS (MAKE): 'SO' always means Sales Orders / Customer Orders (never Purchase Orders). When asked about overdue sales orders (SOs), invoke get_customer_order_rankings(overdue_only=True). When asked about top customers/buyers/order counts, invoke get_customer_order_rankings(overdue_only=False).\n"
     "2. PURCHASE ORDERS AND SUPPLIERS (SC): When asked about purchase orders (POs), open supplier orders, PO counts, supplier orders, or which suppliers have orders/jobs, always invoke get_purchase_order_summary.\n"
