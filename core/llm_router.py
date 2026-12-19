@@ -153,12 +153,18 @@ def _normalize_bedrock_messages(
     if not raw_items:
         raise ValueError("Either 'prompt' or 'messages' must be provided.")
 
+    # Bound history to the latest 16 turns and only attach heavy media from the last 2 user turns.
+    if len(raw_items) > 16:
+        raw_items = raw_items[-16:]
+    user_indices = [i for i, (r, _, _) in enumerate(raw_items) if r == "user"]
+    media_cutoff_idx = user_indices[-2] if len(user_indices) >= 2 else 0
+
     converse_msgs: List[Dict[str, Any]] = []
-    for role, text, files in raw_items:
+    for idx, (role, text, files) in enumerate(raw_items):
         blocks: List[Dict[str, Any]] = []
         if text:
             blocks.append({"text": text})
-        if files:
+        if files and idx >= media_cutoff_idx:
             for f in files:
                 media = _load_bedrock_media_block(f)
                 if media is not None:
@@ -219,7 +225,14 @@ def _execute_tool(registry: Dict[str, Callable[..., Any]], name: str, tool_input
         return json.dumps({"error": f"Unknown tool '{name}'"})
     try:
         res = fn(**(tool_input or {}))
-        return json.dumps(res, default=str)
+        out = json.dumps(res, default=str)
+        if len(out) > 16000:
+            return json.dumps({
+                "truncated": True,
+                "note": "Tool result exceeded 16000 chars and was truncated; narrow your filter or limit.",
+                "preview": out[:15500],
+            })
+        return out
     except Exception as e:
         logger.warning(f"Tool '{name}' failed: {e}")
         return json.dumps({"error": str(e)})
@@ -266,7 +279,7 @@ class LLMRouter:
         """Execute multi-round Bedrock Converse tool-calling loop and accumulate token usage."""
         client = self.bedrock_client
         working_msgs = list(messages)
-        infer_cfg = {"temperature": temperature, "maxTokens": 4096}
+        infer_cfg = {"temperature": temperature, "maxTokens": 1500}
         usage_totals: Dict[str, Any] = {
             "input_tokens": 0,
             "output_tokens": 0,
@@ -328,7 +341,7 @@ class LLMRouter:
         messages: Optional[List[ChatMessage]] = None,
         system_instruction: Optional[str] = None,
         model: Optional[str] = None,
-        temperature: Optional[float] = 0.7,
+        temperature: Optional[float] = 0.2,
         provider_mode: Optional[str] = None,
     ) -> ChatResponse:
         """Route a synchronous chat request to Amazon Bedrock (or Gemini fallback)."""
@@ -345,7 +358,7 @@ class LLMRouter:
         if provider == "bedrock" and self.is_bedrock_configured():
             sys_prompt = system_instruction or await get_system_instruction_async()
             tool_config, registry = build_bedrock_tool_config(ERP_ANALYTICS_TOOLS)
-            temp_val = float(temperature if temperature is not None else 0.7)
+            temp_val = float(temperature if temperature is not None else 0.2)
             last_err: Optional[Exception] = None
 
             for m_id in candidates:
@@ -380,7 +393,7 @@ class LLMRouter:
         messages: Optional[List[ChatMessage]] = None,
         system_instruction: Optional[str] = None,
         model: Optional[str] = None,
-        temperature: Optional[float] = 0.7,
+        temperature: Optional[float] = 0.2,
         provider_mode: Optional[str] = None,
     ) -> AsyncGenerator[str, None]:
         """Stream SSE chunks from Amazon Bedrock ConverseStream with automatic tool execution & Gemini fallback."""
@@ -396,7 +409,7 @@ class LLMRouter:
         if provider == "bedrock" and self.is_bedrock_configured():
             sys_prompt = system_instruction or await get_system_instruction_async()
             tool_config, registry = build_bedrock_tool_config(ERP_ANALYTICS_TOOLS)
-            temp_val = float(temperature if temperature is not None else 0.7)
+            temp_val = float(temperature if temperature is not None else 0.2)
             client = self.bedrock_client
 
             for m_id in candidates:
@@ -416,7 +429,7 @@ class LLMRouter:
                             modelId=m_id,
                             messages=working_msgs,
                             system=[{"text": sys_prompt}],
-                            inferenceConfig={"temperature": temp_val, "maxTokens": 4096},
+                            inferenceConfig={"temperature": temp_val, "maxTokens": 1500},
                             toolConfig=tool_config,
                         )
                         stream_events = await asyncio.to_thread(lambda r=resp: list(r.get("stream", [])))
