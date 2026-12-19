@@ -12,10 +12,25 @@ from core.db import db_manager
 logger = logging.getLogger("make_ai_service.audit")
 
 
+# USD per 1M tokens (input, output). Bedrock Mumbai (ap-south-1) list prices from the AWS Pricing API.
+# Where two standard rows were listed (tier not labelled) the higher one is used, so cost is never under-estimated.
+# More specific keys must come first: the first key found inside the model id wins.
 _MODEL_PRICING_PER_1M: Dict[str, tuple] = {
-    "nova-lite": (0.06, 0.24),
-    "nova-micro": (0.035, 0.14),
-    "nova-pro": (0.80, 3.20),
+    "mistral-large-3": (0.59, 1.76),
+    "qwen3-vl": (0.62, 3.13),
+    "qwen3-235b": (0.26, 1.04),
+    "qwen3-next": (0.18, 1.44),
+    "qwen3-32b": (0.18, 0.71),
+    "qwen3-coder-480b": (0.53, 2.12),
+    "qwen3-coder-30b": (0.18, 0.71),
+    "kimi-k3": (3.30, 16.50),
+    "kimi-k2": (0.72, 3.60),
+    "deepseek": (0.74, 2.22),
+    "nova-2-pro": (1.48, 11.80),
+    "nova-2-lite": (0.35, 2.95),
+    "nova-lite": (0.071, 0.284),
+    "nova-micro": (0.041, 0.164),
+    "nova-pro": (0.94, 3.76),
     "haiku": (1.00, 5.00),
     "sonnet": (3.00, 15.00),
     "opus": (15.00, 75.00),
@@ -23,14 +38,33 @@ _MODEL_PRICING_PER_1M: Dict[str, tuple] = {
 }
 
 
+_warned_models: set = set()
+
+
+def _pricing_overrides() -> Dict[str, tuple]:
+    raw = (settings.MODEL_PRICING_JSON or "").strip()
+    if not raw:
+        return {}
+    try:
+        return {str(k).lower(): (float(v[0]), float(v[1])) for k, v in json.loads(raw).items()}
+    except (ValueError, TypeError, IndexError, AttributeError):
+        logger.warning("MODEL_PRICING_JSON is not valid; ignoring it.")
+        return {}
+
+
 def estimate_cost_usd(model: Optional[str], input_tokens: int, output_tokens: int) -> float:
     """Estimate USD inference cost from model family and token counts."""
     m = (model or "").lower()
     in_rate, out_rate = (0.10, 0.40)
-    for key, rates in _MODEL_PRICING_PER_1M.items():
-        if key in m:
-            in_rate, out_rate = rates
+    for table in (_pricing_overrides(), _MODEL_PRICING_PER_1M):
+        match = next((rates for key, rates in table.items() if key in m), None)
+        if match:
+            in_rate, out_rate = match
             break
+    else:
+        if m and m not in _warned_models:
+            _warned_models.add(m)
+            logger.warning(f"No price known for model '{m}'; using default {in_rate}/{out_rate} per 1M tokens. Set MODEL_PRICING_JSON.")
     cost = (max(0, input_tokens) * in_rate + max(0, output_tokens) * out_rate) / 1_000_000.0
     return round(cost, 6)
 

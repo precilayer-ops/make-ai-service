@@ -10,9 +10,11 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
+from config import settings
 from core.llm_router import (  # noqa: E402
     LLMRouter,
     build_bedrock_tool_config,
+    _max_tokens_for,
     select_bedrock_models,
 )
 from schemas.chat import ChatResponse  # noqa: E402
@@ -33,18 +35,18 @@ class TestBedrockLLMRouter(unittest.TestCase):
         ):
             self.assertIn(expected, reg)
 
-    def test_auto_tier_routing_selects_haiku_for_fast_and_sonnet_for_engineering(self):
+    def test_auto_tier_routing_uses_fast_model_for_plain_and_eng_model_for_engineering(self):
         prov, fast_cands = select_bedrock_models("Show open POs", None, None, "auto", has_media=False)
         self.assertEqual(prov, "bedrock")
-        self.assertEqual(fast_cands[0], "in.anthropic.claude-haiku-4-5-20251001-v1:0")
+        self.assertEqual(fast_cands[0], settings.BEDROCK_FAST_MODEL)
 
         prov2, eng_cands = select_bedrock_models("Check GD&T tolerance and CAM setup", None, None, "auto", has_media=False)
         self.assertEqual(prov2, "bedrock")
-        self.assertEqual(eng_cands[0], "global.anthropic.claude-sonnet-4-6")
+        self.assertEqual(eng_cands[0], settings.BEDROCK_ENG_MODEL)
 
         prov3, media_cands = select_bedrock_models("Quote this drawing", None, None, "auto", has_media=True)
         self.assertEqual(prov3, "bedrock")
-        self.assertEqual(media_cands[0], "global.anthropic.claude-sonnet-4-6")
+        self.assertEqual(media_cands[0], settings.BEDROCK_ENG_MODEL)
 
     def test_bedrock_converse_executes_tool_call_and_returns_answer(self):
         calls = []
@@ -81,7 +83,7 @@ class TestBedrockLLMRouter(unittest.TestCase):
              patch("core.llm_router._execute_tool", return_value='{"total_matching_projects": 827}'):
             resp = asyncio.run(router.generate_chat(prompt="Check WIP status on VMC-1"))
 
-        self.assertEqual(resp.model, "in.anthropic.claude-haiku-4-5-20251001-v1:0")
+        self.assertEqual(resp.model, settings.BEDROCK_FAST_MODEL)
         self.assertIn("MES WIP check completed.", resp.text)
         self.assertEqual(len(calls), 2)
 
@@ -123,7 +125,7 @@ class TestBedrockLLMRouter(unittest.TestCase):
 
         events = asyncio.run(_collect())
         self.assertTrue(any(e.get("text") == "Found open POs." for e in events))
-        self.assertTrue(any(e.get("done") is True and e.get("model") == "in.anthropic.claude-haiku-4-5-20251001-v1:0" for e in events))
+        self.assertTrue(any(e.get("done") is True and e.get("model") == settings.BEDROCK_FAST_MODEL for e in events))
 
     def test_raises_when_bedrock_unconfigured(self):
         router = LLMRouter()
@@ -152,7 +154,7 @@ class TestBedrockLLMRouter(unittest.TestCase):
         with patch.object(router, "is_bedrock_configured", return_value=True), \
              patch("core.llm_router.get_system_instruction_async", new=AsyncMock(return_value="sys")):
             asyncio.run(router.generate_chat(prompt="Check POs"))
-        self.assertEqual(seen_configs[0]["maxTokens"], 4096)
+        self.assertEqual(seen_configs[0]["maxTokens"], _max_tokens_for(settings.BEDROCK_FAST_MODEL))
 
     def test_get_rfq_quote_summary_assigned_sales_owner_only(self):
         from bson import ObjectId

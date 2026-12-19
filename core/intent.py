@@ -1,0 +1,70 @@
+"""Rule-based intent routing: pick the few tools that fit a question instead of offering all of them.
+
+Narrowing only happens on a confident match; anything ambiguous keeps the full tool set, so a wrong
+guess can never remove a tool the question needs.
+"""
+
+import re
+from typing import Any, Callable, List
+
+_I = re.IGNORECASE
+
+_CAD = re.compile(r"\b(step file|\.step|\.stp|quote (this|the|my) part|estimate (the )?(cost|price)|machine time|cycle time of)\b", _I)
+_NC = re.compile(r"\b(nc program|nc code|g-?code|gcode|setup sheet|cam setup|post processor|haas|fanuc|mastercam|toolpath)\b", _I)
+_DATA = re.compile(
+    r"\b(how many|total|top \d+|count of|average|overdue|revenue|turnover|sales (by|in|for)|list (of )?(all |the )?|"
+    r"which (customers?|suppliers?|vendors?)|wip|downtime|open (pos?|orders?|ncrs?)|win rate|ranking)\b", _I)
+_APP = re.compile(
+    r"\b(what does [^?.]{0,60}\b(page|module|screen|portal|dashboard)\b|what is (the )?[\w ]{0,40}(module|page|screen|feature|workflow|dashboard)|how (does|do|can) [\w ]{0,60}(work|get|gets|become|happen)|"
+    r"how (does|do|is|are|can) [\w ]{0,60}(decide|decides|generated|created|processed|process|stored|priced|validated|sent|updated|assigned)|"
+    r"how (does|do|is|are|can) [^?.]{0,80}\b(erp|mes|sc portal|portal|quaoar|module)\b|"
+    r"how is [\w ]{0,60}(calculated|computed|implemented|handled|decided|closed|completed|approved)|what happens|"
+    r"(which|what) (statuses|roles|permissions|stages|states)|what statuses|explain (the )?[\w ]{0,40}(module|page|flow|workflow)|"
+    r"where is [\w ]{0,40}(defined|handled)|actual logic|pm2|server logs?)\b", _I)
+_CODE_ASK = re.compile(r"\b(endpoints?|api routes?|source code|which (source )?file|model fields?|what fields)\b", _I)
+_GENERAL = re.compile(r"\b(gd&t|gdt|feeds? and speeds?|tolerance|surface finish|anodiz\w*|heat treat\w*|chatter|workholding|dfm)\b", _I)
+
+_BASE = {"get_knowledge_reference"}
+_CODE = {"find_in_code", "read_code_file", "search_codebase", "read_pm2_logs"}
+_CAD_TOOLS = {"estimate_cad_part_cost", "get_manufacturing_master_data", "get_cam_setup_and_tooling_advice"}
+_NC_TOOLS = {"get_manufacturing_master_data", "get_cam_setup_and_tooling_advice", "get_mes_resources_and_inventory", "generate_haas_nc_program", "lint_nc_program"}
+
+
+def classify_intent(text: str) -> str:
+    """One of: cad_quote, nc_cam, data, app_howto, general_mfg, unknown."""
+    if not text:
+        return "unknown"
+    if re.search(r"\bquaoar\b", text, _I) and _APP.search(text):
+        return "app_howto"
+    if _CODE_ASK.search(text):
+        return "app_howto"
+    if _CAD.search(text):
+        return "cad_quote"
+    if _NC.search(text):
+        return "nc_cam"
+    if _DATA.search(text):
+        return "data"
+    if _GENERAL.search(text):
+        return "general_mfg"
+    if _APP.search(text):
+        return "app_howto"
+    return "unknown"
+
+
+def select_tools(intent: str, tools: List[Callable[..., Any]]) -> List[Callable[..., Any]]:
+    """Tools offered for this intent; the full list when the intent is unknown."""
+    names = {t.__name__ for t in tools}
+    if intent == "app_howto":
+        keep = _BASE | _CODE
+    elif intent == "cad_quote":
+        keep = _BASE | _CAD_TOOLS
+    elif intent == "nc_cam":
+        keep = _BASE | _NC_TOOLS
+    elif intent == "general_mfg":
+        keep = _BASE | {"get_manufacturing_master_data"}
+    elif intent == "data":
+        keep = names - _CODE - (_CAD_TOOLS - {"get_manufacturing_master_data"})
+    else:
+        return list(tools)
+    chosen = [t for t in tools if t.__name__ in keep]
+    return chosen or list(tools)

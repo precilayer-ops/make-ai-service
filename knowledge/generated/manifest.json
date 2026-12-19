@@ -1,0 +1,26 @@
+{
+  "generated_at": "2026-12-19T15:21:04+00:00",
+  "apps": {
+    "make": {
+      "entities": 56,
+      "backend_files": 153,
+      "frontend_files": 305
+    },
+    "sc": {
+      "entities": 11,
+      "backend_files": 48,
+      "frontend_files": 50
+    },
+    "mes": {
+      "entities": 54,
+      "backend_files": 231,
+      "frontend_files": 159
+    },
+    "quaoar": {
+      "entities": 6,
+      "backend_files": 18,
+      "frontend_files": 0
+    }
+  },
+  "curated_docs": 9
+}
