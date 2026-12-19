@@ -99,8 +99,9 @@ def _load_bedrock_media_block(file_info: Dict[str, Any]) -> Optional[Dict[str, A
     mime_type = (file_info.get("type") or "").lower()
 
     is_pdf = "pdf" in mime_type or ext == ".pdf"
+    is_nc = ext in (".nc", ".gcode")
     img_fmt = None
-    if not is_pdf:
+    if not is_pdf and not is_nc:
         if "png" in mime_type or ext == ".png":
             img_fmt = "png"
         elif "jpeg" in mime_type or "jpg" in mime_type or ext in (".jpg", ".jpeg"):
@@ -130,6 +131,11 @@ def _load_bedrock_media_block(file_info: Dict[str, Any]) -> Optional[Dict[str, A
     if data is None or len(data) > _BEDROCK_MAX_DOC_BYTES:
         return None
 
+    if is_nc:
+        nc_text = data.decode("utf-8", errors="replace")
+        if len(nc_text) > 32000:
+            nc_text = nc_text[:32000] + "\n... [truncated at 32000 chars]"
+        return {"text": f"[Attached CNC Program: {filename}]\n```gcode\n{nc_text}\n```"}
     if is_pdf:
         return {"document": {"format": "pdf", "name": _sanitize_doc_name(filename), "source": {"bytes": data}}}
     return {"image": {"format": img_fmt, "source": {"bytes": data}}}
@@ -226,11 +232,11 @@ def _execute_tool(registry: Dict[str, Callable[..., Any]], name: str, tool_input
     try:
         res = fn(**(tool_input or {}))
         out = json.dumps(res, default=str)
-        if len(out) > 16000:
+        if len(out) > 32000:
             return json.dumps({
                 "truncated": True,
-                "note": "Tool result exceeded 16000 chars and was truncated; narrow your filter or limit.",
-                "preview": out[:15500],
+                "note": "Tool result exceeded 32000 chars and was truncated; narrow your filter or limit.",
+                "preview": out[:31500],
             })
         return out
     except Exception as e:
@@ -279,7 +285,7 @@ class LLMRouter:
         """Execute multi-round Bedrock Converse tool-calling loop and accumulate token usage."""
         client = self.bedrock_client
         working_msgs = list(messages)
-        infer_cfg = {"temperature": temperature, "maxTokens": 1500}
+        infer_cfg = {"temperature": temperature, "maxTokens": 4096}
         usage_totals: Dict[str, Any] = {
             "input_tokens": 0,
             "output_tokens": 0,
@@ -289,14 +295,15 @@ class LLMRouter:
         }
 
         for _ in range(_MAX_TOOL_ROUNDS):
-            resp = await asyncio.to_thread(
-                client.converse,
-                modelId=model_id,
-                messages=working_msgs,
-                system=[{"text": system_prompt}],
-                inferenceConfig=infer_cfg,
-                toolConfig=tool_config,
-            )
+            converse_kwargs: Dict[str, Any] = {
+                "modelId": model_id,
+                "messages": working_msgs,
+                "system": [{"text": system_prompt}],
+                "inferenceConfig": infer_cfg,
+            }
+            if tool_config is not None:
+                converse_kwargs["toolConfig"] = tool_config
+            resp = await asyncio.to_thread(client.converse, **converse_kwargs)
             u = resp.get("usage") or {}
             in_t = int(u.get("inputTokens") or 0)
             out_t = int(u.get("outputTokens") or 0)
@@ -343,6 +350,7 @@ class LLMRouter:
         model: Optional[str] = None,
         temperature: Optional[float] = 0.2,
         provider_mode: Optional[str] = None,
+        disable_tools: bool = False,
     ) -> ChatResponse:
         """Route a synchronous chat request to Amazon Bedrock (or Gemini fallback)."""
         start_time = time.perf_counter()
@@ -357,7 +365,10 @@ class LLMRouter:
 
         if provider == "bedrock" and self.is_bedrock_configured():
             sys_prompt = system_instruction or await get_system_instruction_async()
-            tool_config, registry = build_bedrock_tool_config(ERP_ANALYTICS_TOOLS)
+            if disable_tools:
+                tool_config, registry = None, {}
+            else:
+                tool_config, registry = build_bedrock_tool_config(ERP_ANALYTICS_TOOLS)
             temp_val = float(temperature if temperature is not None else 0.2)
             last_err: Optional[Exception] = None
 
@@ -395,6 +406,7 @@ class LLMRouter:
         model: Optional[str] = None,
         temperature: Optional[float] = 0.2,
         provider_mode: Optional[str] = None,
+        disable_tools: bool = False,
     ) -> AsyncGenerator[str, None]:
         """Stream SSE chunks from Amazon Bedrock ConverseStream with automatic tool execution & Gemini fallback."""
         converse_msgs, has_media = await asyncio.to_thread(_normalize_bedrock_messages, prompt, messages)
@@ -408,7 +420,10 @@ class LLMRouter:
 
         if provider == "bedrock" and self.is_bedrock_configured():
             sys_prompt = system_instruction or await get_system_instruction_async()
-            tool_config, registry = build_bedrock_tool_config(ERP_ANALYTICS_TOOLS)
+            if disable_tools:
+                tool_config, registry = None, {}
+            else:
+                tool_config, registry = build_bedrock_tool_config(ERP_ANALYTICS_TOOLS)
             temp_val = float(temperature if temperature is not None else 0.2)
             client = self.bedrock_client
 
@@ -424,14 +439,15 @@ class LLMRouter:
                 }
                 try:
                     for _ in range(_MAX_TOOL_ROUNDS):
-                        resp = await asyncio.to_thread(
-                            client.converse_stream,
-                            modelId=m_id,
-                            messages=working_msgs,
-                            system=[{"text": sys_prompt}],
-                            inferenceConfig={"temperature": temp_val, "maxTokens": 1500},
-                            toolConfig=tool_config,
-                        )
+                        stream_kwargs: Dict[str, Any] = {
+                            "modelId": m_id,
+                            "messages": working_msgs,
+                            "system": [{"text": sys_prompt}],
+                            "inferenceConfig": {"temperature": temp_val, "maxTokens": 4096},
+                        }
+                        if tool_config is not None:
+                            stream_kwargs["toolConfig"] = tool_config
+                        resp = await asyncio.to_thread(client.converse_stream, **stream_kwargs)
                         stream_events = await asyncio.to_thread(lambda r=resp: list(r.get("stream", [])))
                         assistant_blocks: List[Dict[str, Any]] = []
                         active_blocks: Dict[int, Dict[str, Any]] = {}

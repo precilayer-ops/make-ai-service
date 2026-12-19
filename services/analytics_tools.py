@@ -877,6 +877,135 @@ from services.codebase_tools import CODEBASE_TOOLS
 from services.cross_db_tools import CROSS_DB_TOOLS
 from services.mes_tools import MES_TOOLS
 
+def aggregate_database_records(
+    collection_name: str,
+    pipeline_json: str,
+    database: Optional[str] = None,
+    limit: int = 25,
+) -> Dict[str, Any]:
+    """
+    Execute a strictly read-only MongoDB aggregation pipeline on any MAKE (ERP), Supply Chain (SC), or MES collection.
+    Use this for grouped analytics, 'most used X per customer', averages, counts, or cross-collection $lookup joins
+    (e.g., unwinding quotes.partsData and joining cnc_materials / users to find top material per customer).
+
+    Allowed stages ONLY: $match, $unwind, $group, $project, $sort, $limit, $skip, $lookup, $count, $addFields.
+    Write/code stages ($out, $merge, $where, $function, $accumulator) are strictly blocked.
+
+    Args:
+        collection_name: Collection to aggregate (e.g. 'quotes', 'purchaseorders', 'pl_projects').
+        pipeline_json: Valid JSON array string of aggregation stage dicts.
+        database: Optional target DB override: 'make' (or 'erp'), 'sc', or 'mes'. Auto-detected when omitted.
+        limit: Max documents returned (default 25, max 50).
+
+    Returns:
+        Aggregated rows with ObjectIds/dates serialized as strings.
+    """
+    ALLOWED_STAGES = {
+        "$match", "$unwind", "$group", "$project", "$sort",
+        "$limit", "$skip", "$lookup", "$count", "$addFields",
+    }
+    BLOCKED_KEYS = {"$where", "$function", "$accumulator", "$out", "$merge"}
+
+    def _has_blocked_key(obj: Any) -> Optional[str]:
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                if k in BLOCKED_KEYS:
+                    return k
+                found = _has_blocked_key(v)
+                if found:
+                    return found
+        elif isinstance(obj, list):
+            for item in obj:
+                found = _has_blocked_key(item)
+                if found:
+                    return found
+        return None
+
+    try:
+        coll_clean = (collection_name or "").strip().lower()
+        if not coll_clean or coll_clean in {"sessions"}:
+            return {"error": f"Collection '{coll_clean}' is restricted.", "instance": settings.INSTANCE_NAME}
+
+        try:
+            pipeline = json.loads(pipeline_json) if pipeline_json and pipeline_json.strip() else []
+        except Exception as je:
+            return {"error": f"Invalid pipeline_json: {je}", "instance": settings.INSTANCE_NAME}
+
+        if not isinstance(pipeline, list) or not pipeline:
+            return {"error": "pipeline_json must be a non-empty JSON array.", "instance": settings.INSTANCE_NAME}
+        if len(pipeline) > 12:
+            return {"error": "Pipeline exceeds maximum of 12 stages.", "instance": settings.INSTANCE_NAME}
+
+        for idx, stage in enumerate(pipeline):
+            if not isinstance(stage, dict) or len(stage) != 1:
+                return {"error": f"Stage {idx} must be a single-key dict.", "instance": settings.INSTANCE_NAME}
+            stage_key = next(iter(stage.keys()))
+            if stage_key not in ALLOWED_STAGES:
+                return {
+                    "error": f"Stage '{stage_key}' is not allowed. Allowed: {sorted(ALLOWED_STAGES)}",
+                    "instance": settings.INSTANCE_NAME,
+                }
+            if stage_key == "$lookup":
+                from_coll = str((stage["$lookup"] or {}).get("from", "")).strip().lower()
+                if from_coll in {"sessions"}:
+                    return {"error": f"$lookup to restricted collection '{from_coll}' is blocked.", "instance": settings.INSTANCE_NAME}
+            bad = _has_blocked_key(stage)
+            if bad:
+                return {"error": f"Operator '{bad}' is blocked for security.", "instance": settings.INSTANCE_NAME}
+
+        cap = min(max(int(limit or 25), 1), 50)
+        safe_pipeline = list(pipeline) + [{"$limit": cap}]
+
+        sc_collections = {
+            "purchaseorders", "bills", "suppliercompanies", "supplierrfqoffers",
+            "poissues", "suppliers", "supplierusers",
+        }
+        mes_collections = {
+            "timelogs", "downtimelogs", "qualityinspections", "activitylogs",
+            "nonconformances", "capas", "joborders", "parts",
+        }
+        db_override = (database or "").strip().lower()
+
+        if db_override == "mes" or (not db_override and (coll_clean in mes_collections or coll_clean.startswith(("pl_", "recovery_")))):
+            db = get_mes_analytics_db()
+            coll = db[collection_name.strip()]
+            source_db = "MES"
+        elif db_override == "sc" or (not db_override and coll_clean in sc_collections):
+            target_coll = "suppliercompanies" if coll_clean == "suppliers" else collection_name.strip()
+            db = get_sc_analytics_db()
+            coll = db[target_coll]
+            source_db = "Supply Chain"
+        else:
+            db = get_analytics_db()
+            coll = db[collection_name.strip()]
+            source_db = "ERP"
+
+        SENSITIVE_FIELD_BLACKLIST = {
+            "password", "salt", "token", "resetPasswordToken", "resetPasswordExpires",
+            "otp", "secretKey", "accessToken", "refreshToken", "hashedPassword",
+            "bankAccount", "bankDetails", "creditCard", "session",
+        }
+
+        def _scrub(obj: Any) -> Any:
+            if isinstance(obj, dict):
+                return {k: _scrub(v) for k, v in obj.items() if k not in SENSITIVE_FIELD_BLACKLIST}
+            if isinstance(obj, list):
+                return [_scrub(i) for i in obj]
+            return obj
+
+        rows = [_scrub(serialize_mongo(d)) for d in coll.aggregate(safe_pipeline)]
+        return {
+            "instance": settings.INSTANCE_NAME,
+            "database": source_db,
+            "collection": collection_name.strip(),
+            "count": len(rows),
+            "results": rows,
+        }
+    except Exception as e:
+        logger.error(f"Error in aggregate_database_records: {e}")
+        return {"error": str(e), "instance": settings.INSTANCE_NAME}
+
+
 ERP_ANALYTICS_TOOLS = [
     get_customer_order_rankings,
     get_purchase_order_summary,
@@ -885,6 +1014,7 @@ ERP_ANALYTICS_TOOLS = [
     get_manufacturing_master_data,
     get_knowledge_reference,
     query_database_records,
+    aggregate_database_records,
     estimate_cad_part_cost,
     *MES_TOOLS,
     *CROSS_DB_TOOLS,

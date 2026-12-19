@@ -152,7 +152,7 @@ class TestBedrockLLMRouter(unittest.TestCase):
         with patch.object(router, "is_bedrock_configured", return_value=True), \
              patch("core.llm_router.get_system_instruction_async", new=AsyncMock(return_value="sys")):
             asyncio.run(router.generate_chat(prompt="Check POs"))
-        self.assertEqual(seen_configs[0]["maxTokens"], 1500)
+        self.assertEqual(seen_configs[0]["maxTokens"], 4096)
 
     def test_get_rfq_quote_summary_assigned_sales_owner_only(self):
         from bson import ObjectId
@@ -213,10 +213,10 @@ class TestBedrockLLMRouter(unittest.TestCase):
         from core.llm_router import _execute_tool, _normalize_bedrock_messages
         from schemas.chat import ChatMessage
 
-        reg = {"big": lambda: {"data": "x" * 25000}}
+        reg = {"big": lambda: {"data": "x" * 35000}}
         out = json.loads(_execute_tool(reg, "big", {}))
         self.assertTrue(out["truncated"])
-        self.assertLessEqual(len(out["preview"]), 15500)
+        self.assertLessEqual(len(out["preview"]), 31500)
 
         long_hist = [
             ChatMessage(role=("user" if i % 2 == 0 else "assistant"), content=f"msg-{i}")
@@ -225,6 +225,73 @@ class TestBedrockLLMRouter(unittest.TestCase):
         msgs, _ = _normalize_bedrock_messages(prompt=None, messages=long_hist)
         self.assertLessEqual(len(msgs), 16)
         self.assertEqual(msgs[-1]["content"][0]["text"], "msg-23")
+
+    def test_aggregate_database_records_allowlist_and_blocks(self):
+        from services.analytics_tools import aggregate_database_records
+
+        class FakeAggColl:
+            def __init__(self):
+                self.last_pipeline = None
+
+            def aggregate(self, pipeline):
+                self.last_pipeline = pipeline
+                return [{"_id": "Aluminum 6061-T6", "count": 12, "password": "secret"}]
+
+        fake_coll = FakeAggColl()
+        with patch("services.analytics_tools.get_analytics_db", return_value={"quotes": fake_coll}):
+            res = aggregate_database_records(
+                collection_name="quotes",
+                pipeline_json='[{"$unwind": "$partsData"}, {"$group": {"_id": "$partsData.cncMaterial", "count": {"$sum": 1}}}, {"$sort": {"count": -1}}]',
+                limit=10,
+            )
+            self.assertEqual(res["count"], 1)
+            self.assertNotIn("password", res["results"][0])
+            self.assertEqual(fake_coll.last_pipeline[-1], {"$limit": 10})
+
+            blocked_out = aggregate_database_records("quotes", '[{"$out": "hacked"}]')
+            self.assertIn("not allowed", blocked_out["error"])
+
+            blocked_where = aggregate_database_records("quotes", '[{"$match": {"$where": "1==1"}}]')
+            self.assertIn("blocked", blocked_where["error"])
+
+            blocked_lookup = aggregate_database_records("quotes", '[{"$lookup": {"from": "sessions", "localField": "userId", "foreignField": "_id", "as": "s"}}]')
+            self.assertIn("restricted", blocked_lookup["error"])
+
+            blocked_sess = aggregate_database_records("sessions", '[{"$match": {}}]')
+            self.assertIn("restricted", blocked_sess["error"])
+
+    def test_disable_tools_omits_tool_config_in_stream(self):
+        seen_kwargs = []
+
+        class FakeNoToolStreamClient:
+            def converse_stream(self, **kwargs):
+                seen_kwargs.append(kwargs)
+                return {
+                    "stream": [
+                        {"contentBlockStart": {"contentBlockIndex": 0, "start": {}}},
+                        {"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"text": "Independent estimate."}}},
+                        {"contentBlockStop": {"contentBlockIndex": 0}},
+                        {"messageStop": {"stopReason": "end_turn"}},
+                    ]
+                }
+
+        async def _collect():
+            router = LLMRouter()
+            router._bedrock_client = FakeNoToolStreamClient()
+            with patch.object(router, "is_bedrock_configured", return_value=True):
+                out = []
+                async for item in router.generate_chat_stream(
+                    prompt="Estimate 6061 bracket",
+                    system_instruction="strict independent",
+                    disable_tools=True,
+                ):
+                    if item.startswith("data: "):
+                        out.append(json.loads(item[6:].strip()))
+                return out
+
+        events = asyncio.run(_collect())
+        self.assertTrue(any(e.get("text") == "Independent estimate." for e in events))
+        self.assertNotIn("toolConfig", seen_kwargs[0])
 
 
 if __name__ == "__main__":
