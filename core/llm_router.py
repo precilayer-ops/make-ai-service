@@ -24,7 +24,7 @@ from core.guardrails import (
     should_force_tool,
     wants_technical,
 )
-from core.intent import followup_note, resolve_intent, select_tools
+from core.intent import followup_note, nc_context, resolve_intent, select_tools
 from core.progress import BACKUP_MODEL, CORRECTING, READING, START, StatusTracker, tool_status
 from core.verify import VERIFY_INTENTS, check_answer, closing_note, repair_notice
 from core.prompts import UPLOAD_DIR, get_system_instruction_async, today_note
@@ -607,7 +607,7 @@ class LLMRouter:
                 tool_config, registry = None, {}
             else:
                 logger.info(f"Chat intent={intent}")
-                allowed_tools, access_note = filter_tools(select_tools(intent, ERP_ANALYTICS_TOOLS, " ".join(earlier_user_texts(prompt, messages)[-3:] + [user_text])))
+                allowed_tools, access_note = filter_tools(select_tools(intent, ERP_ANALYTICS_TOOLS, nc_context(user_text, earlier_user_texts(prompt, messages))))
                 sys_prompt += access_note
                 tool_config, registry = build_bedrock_tool_config(allowed_tools)
             temp_val = float(temperature if temperature is not None else 0.2)
@@ -677,7 +677,7 @@ class LLMRouter:
                 tool_config, registry = None, {}
             else:
                 logger.info(f"Chat intent={intent}")
-                allowed_tools, access_note = filter_tools(select_tools(intent, ERP_ANALYTICS_TOOLS, " ".join(earlier_user_texts(prompt, messages)[-3:] + [user_text])))
+                allowed_tools, access_note = filter_tools(select_tools(intent, ERP_ANALYTICS_TOOLS, nc_context(user_text, earlier_user_texts(prompt, messages))))
                 sys_prompt += access_note
                 tool_config, registry = build_bedrock_tool_config(allowed_tools)
             require_code = intent == "app_howto"

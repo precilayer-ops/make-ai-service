@@ -36,11 +36,29 @@ class Filtering(unittest.TestCase):
         reply = access.denied_tool_reply("read_code_file")
         self.assertIn("get_knowledge_reference", reply["error"])
 
-    def test_administrator_and_make_sign_ins_are_unrestricted(self):
-        for role, src in (("administrator", "mes"), ("admin", "mes"), ("whatever", "make")):
-            tools, note = run_as(role, {}, src)
-            self.assertEqual(len(tools), len(NAMES))
-            self.assertEqual(note, "")
+    def test_make_sign_ins_are_unrestricted_and_read_both(self):
+        tools, note = run_as("whatever", {}, "make")
+        self.assertEqual(len(tools), len(NAMES))
+        self.assertEqual(note, "")
+
+    def test_mes_administrators_get_every_mes_tool_but_no_make_data(self):
+        for role in ("administrator", "admin"):
+            tools, note = run_as(role, {})
+            self.assertEqual(sorted(tools), sorted(set(NAMES) - {"get_quoted_vs_actual_variance", "get_sales_analytics"}))
+            self.assertIn("MES shop-floor data only", note)
+
+    def test_a_mes_sign_in_reads_mes_only_even_through_the_free_form_query(self):
+        seen = {}
+        def query_database_records(collection_name="x", database=None):
+            seen["database"] = database
+            return {}
+        set_current_user({"id": "mes:x", "username": "x", "role": "administrator", "source": "mes"})
+        tools, _ = access.filter_tools([query_database_records, _tool("get_sales_analytics")])
+        self.assertEqual([t.__name__ for t in tools], ["query_database_records"])
+        tools[0](collection_name="invoices", database="make")  # the model asks for MAKE: it still reads MES
+        self.assertEqual(seen["database"], "mes")
+        set_current_user({"id": "make:a", "username": "a", "role": "admin", "source": "make"})
+        self.assertEqual(len(access.filter_tools([query_database_records, _tool("get_sales_analytics")])[0]), 2)
 
     def test_no_user_means_no_restriction(self):
         set_current_user(None)
@@ -54,8 +72,7 @@ class Filtering(unittest.TestCase):
         self.assertIn("get_my_work", tools)
         for blocked in ("get_quoted_vs_actual_variance", "get_sales_analytics", "query_database_records", "read_code_file"):
             self.assertNotIn(blocked, tools)
-        self.assertIn("costs", note)
-        self.assertIn("sales, quotes and customers", note)
+        self.assertIn("MES shop-floor data only", note)
 
     def test_page_with_none_or_missing_does_not_unlock(self):
         tools, _ = run_as("x", {"production": "none"})
@@ -136,7 +153,7 @@ class DeniedReply(unittest.TestCase):
         set_current_user({"id": "mes:x", "username": "x", "role": "operator", "source": "mes"})
         out = _execute_tool({}, "get_sales_analytics", {})
         self.assertIn("access_denied", out)
-        self.assertIn("operator", out)
+        self.assertIn("MES data only", out)
         self.assertIn("Unknown tool", _execute_tool({}, "no_such_tool", {}))
         set_current_user(None)
         self.assertIn("Unknown tool", _execute_tool({}, "get_sales_analytics", {}))

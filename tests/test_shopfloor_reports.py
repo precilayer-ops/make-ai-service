@@ -264,3 +264,19 @@ class LiveUsersAndNcrs(unittest.TestCase):
         self.assertEqual(self.ncr["ncr_total_matching"], 0)
         self.assertEqual(self.ncr["all_ncrs_by_status"]["total"], self.db["pl_ncrs"].count_documents({}))
         self.assertEqual(self.ncr["all_ncrs_by_status"].get("open", 0), self.db["pl_ncrs"].count_documents({"status": "open"}))
+
+
+class LiveNcrOwners(unittest.TestCase):
+    def test_owner_is_a_name_or_none_never_an_id(self):
+        try:
+            import services.analytics_tools  # noqa: F401
+            from services.mes_tools import get_mes_quality_and_ncr_insights
+            r = get_mes_quality_and_ncr_insights(limit=40)
+        except Exception as exc:  # noqa: BLE001
+            self.skipTest(f"MES not reachable: {exc}")
+        if "error" in r:
+            self.skipTest(r["error"])
+        for n in r["ncrs"]:
+            self.assertNotIn("ownerId", n)
+            self.assertIn("owner", n)
+            self.assertTrue(n["owner"] is None or isinstance(n["owner"], str))

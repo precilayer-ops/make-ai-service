@@ -64,6 +64,8 @@ def resolve_intent(text: str, earlier_user_texts: List[str]) -> str:
     intent = classify_intent(text)
     if intent != "unknown":
         return intent
+    if not _is_followup(text):  # a new topic in the same chat must not inherit the previous question's intent
+        return "unknown"
     for earlier in reversed(earlier_user_texts[-3:]):
         prior = classify_intent(earlier)
         if prior != "unknown":
@@ -80,9 +82,21 @@ _FOLLOWUP = re.compile(
 )
 
 
+def nc_context(text: str, earlier_user_texts: List[str]) -> str:
+    """The text that decides whether the NC program generators are offered: this message, plus the previous one
+    only when this message is a short follow-up to it. A new topic in the same chat does not inherit an NC question."""
+    if followup_note(text, earlier_user_texts):
+        return f"{earlier_user_texts[-1]} {text}"
+    return text
+
+
+def _is_followup(text: str) -> bool:
+    return bool(text) and len(text.split()) <= 12 and bool(_FOLLOWUP.search(text.strip()))
+
+
 def followup_note(text: str, earlier_user_texts: List[str]) -> str:
     """For a short follow-up, a note telling the model which earlier question it continues (empty otherwise)."""
-    if not text or not earlier_user_texts or len(text.split()) > 12 or not _FOLLOWUP.search(text.strip()):
+    if not earlier_user_texts or not _is_followup(text):
         return ""
     prev = earlier_user_texts[-1].strip()
     if not prev:

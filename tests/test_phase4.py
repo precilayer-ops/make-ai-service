@@ -257,3 +257,17 @@ class FollowUpContext(unittest.TestCase):
         from core.intent import followup_note
         self.assertEqual(followup_note("Explain the G83 peck drilling cycle in detail for aluminium parts please", ["x"]), "")
         self.assertEqual(followup_note("How does it work with zoho?", []), "")
+
+
+class TestTopicChanges(unittest.TestCase):
+    def test_a_new_topic_in_the_same_chat_does_not_inherit_the_previous_intent(self):
+        from core.intent import nc_context, resolve_intent
+        earlier = ["how do I set the work offset G54 on a Haas"]
+        self.assertEqual(resolve_intent("Who has the administrator role in MES?", earlier), "unknown")
+        self.assertEqual(nc_context("Who has the administrator role in MES?", earlier), "Who has the administrator role in MES?")
+
+    def test_a_short_follow_up_still_inherits(self):
+        from core.intent import nc_context, resolve_intent
+        self.assertEqual(resolve_intent("give list", ["How many active jobs are there?"]), "data")
+        self.assertIn("G54", nc_context("make it for fanuc", ["Write an NC program with G54 for a bracket"]))
+
