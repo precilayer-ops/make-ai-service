@@ -29,6 +29,7 @@ from core.progress import BACKUP_MODEL, CORRECTING, READING, START, StatusTracke
 from core.verify import VERIFY_INTENTS, check_answer, closing_note, repair_notice
 from core.prompts import UPLOAD_DIR, get_system_instruction_async
 from schemas.chat import ChatMessage, ChatResponse
+from core.access import denied_tool_reply, filter_tools
 from services.analytics_tools import ERP_ANALYTICS_TOOLS
 
 logger = logging.getLogger("make_ai_service.llm_router")
@@ -269,7 +270,7 @@ def _execute_tool(registry: Dict[str, Callable[..., Any]], name: str, tool_input
     """Run a registered read-only Python tool safely and serialize JSON result for Bedrock."""
     fn = registry.get(name)
     if fn is None:
-        return json.dumps({"error": f"Unknown tool '{name}'"})
+        return json.dumps(denied_tool_reply(name) or {"error": f"Unknown tool '{name}'"})
     try:
         res = fn(**(tool_input or {}))
         out = json.dumps(res, default=str)
@@ -596,7 +597,9 @@ class LLMRouter:
                 tool_config, registry = None, {}
             else:
                 logger.info(f"Chat intent={intent}")
-                tool_config, registry = build_bedrock_tool_config(select_tools(intent, ERP_ANALYTICS_TOOLS))
+                allowed_tools, access_note = filter_tools(select_tools(intent, ERP_ANALYTICS_TOOLS))
+                sys_prompt += access_note
+                tool_config, registry = build_bedrock_tool_config(allowed_tools)
             temp_val = float(temperature if temperature is not None else 0.2)
             last_err: Optional[Exception] = None
 
@@ -664,7 +667,9 @@ class LLMRouter:
                 tool_config, registry = None, {}
             else:
                 logger.info(f"Chat intent={intent}")
-                tool_config, registry = build_bedrock_tool_config(select_tools(intent, ERP_ANALYTICS_TOOLS))
+                allowed_tools, access_note = filter_tools(select_tools(intent, ERP_ANALYTICS_TOOLS))
+                sys_prompt += access_note
+                tool_config, registry = build_bedrock_tool_config(allowed_tools)
             require_code = intent == "app_howto"
             verify_on = intent in VERIFY_INTENTS and tool_config is not None
             temp_val = float(temperature if temperature is not None else 0.2)
