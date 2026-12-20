@@ -145,95 +145,199 @@ def get_sales_analytics(year: Optional[int] = None) -> Dict[str, Any]:
         return {"error": str(e), "instance": settings.INSTANCE_NAME}
 
 
+def _open_issue(order: Dict[str, Any]) -> bool:
+    return any(not i.get("isIssueClosed") for i in order.get("iss") or [])
+
+
+def _qty_left_unshipped(order: Dict[str, Any]) -> Dict[str, Any]:
+    """Quantity of each part on the quotation minus what the invoices shipped (the Sales Orders page's rule)."""
+    left: Dict[str, Any] = {}
+    quote = (order.get("quote") or [{}])[0]
+    for part in quote.get("partsData") or []:
+        qty = part.get("Qty") if "Qty" in part else None
+        if "Qty" in part and qty is None:
+            left[str(part.get("_id"))] = 0.0  # the page compares in JavaScript, where null <= 0 is true
+            continue
+        try:
+            left[str(part.get("_id"))] = float(qty)
+        except (TypeError, ValueError):
+            left[str(part.get("_id"))] = None  # a missing quantity is never "<= 0" on the page
+    for inv in order.get("inv") or []:
+        for part in inv.get("partsData") or []:
+            key = str(part.get("partItemId"))
+            left[key] = (left.get(key) or 0) - (part.get("shippedQty") or 0)
+    return left
+
+
+def classify_sales_orders(orders: List[Dict[str, Any]]) -> Dict[str, List[Dict[str, Any]]]:
+    """The cards of the admin Sales Orders page, with the page's own rules. Each order carries its invoices ("inv"),
+    issues ("iss") and quotation ("quote"); orders without a buyer or quotation are not on the page, so not here."""
+    def status(o): return o.get("status")
+    def live(o): return status(o) not in ("refunded", "cancelled", "hold")
+    def inv(o): return o.get("inv") or []
+    def sent(o): return any(i.get("isSent") for i in inv(o))
+
+    cards: Dict[str, List[Dict[str, Any]]] = {k: [] for k in (
+        "all", "in_progress", "hold", "shipped", "delivered", "invoiced", "completed", "issues", "cancelled")}
+    for o in orders:
+        cards["all"].append(o)
+        issue = _open_issue(o)
+        if status(o) == "hold":
+            cards["hold"].append(o)
+        if status(o) != "hold" and issue:
+            cards["issues"].append(o)
+        if live(o) and o.get("isCompleted") and not issue:
+            cards["completed"].append(o)
+        if status(o) == "refunded" or (status(o) == "cancelled" and not issue):
+            cards["cancelled"].append(o)
+        if status(o) != "hold" and inv(o) and sent(o) and status(o) not in ("refunded", "cancelled") and not o.get("isCompleted"):
+            cards["invoiced"].append(o)
+        if not (live(o) and not o.get("isCompleted") and not issue):
+            continue
+        # open, not completed, no open issue
+        if inv(o) and not sent(o):
+            if any(i.get("shippedDate") and i.get("deliveryDate") for i in inv(o)):
+                cards["delivered"].append(o)
+            if any(i.get("shippedDate") for i in inv(o)) and not all(i.get("deliveryDate") for i in inv(o)):
+                cards["shipped"].append(o)
+        if not o.get("shippedDate"):
+            left = _qty_left_unshipped(o)
+            all_invoiced = all(v is not None and v <= 0 for v in left.values())
+            if not all_invoiced or any(not i.get("shippedDate") and not i.get("deliveryDate") for i in inv(o)):
+                cards["in_progress"].append(o)
+    return cards
+
+
+def _latest_per_ref(quotes: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Only the highest version of each quotation reference, as the Quotations page counts."""
+    by_ref: Dict[Any, List[Dict[str, Any]]] = {}
+    for q in quotes:
+        by_ref.setdefault(q.get("RefId"), []).append(q)
+    kept: List[Dict[str, Any]] = []
+    for group in by_ref.values():
+        versions = [g.get("version") for g in group]
+        if any(v is None for v in versions):
+            continue  # the page takes the maximum of the versions; a missing one leaves nothing
+        top = max(versions)
+        kept.extend(g for g in group if g.get("version") == top)
+    return kept
+
+
+def classify_quotations(quotes: List[Dict[str, Any]], now: datetime) -> Dict[str, int]:
+    """The cards of the admin Quotations page, with its rules, including that a quotation with no order and no update
+    for 45 days counts as cancelled. Counts are the latest version of each quotation reference per card."""
+    def age(q):
+        u = q.get("updatedAt")
+        return (now - u).total_seconds() / 86400 if isinstance(u, datetime) else None
+    def fresh(q):
+        a = age(q)
+        return a is not None and a <= 45
+    def stale(q):
+        a = age(q)
+        return a is not None and a > 45
+    def has_price(q): return bool(q.get("price1") or q.get("price2") or q.get("price3"))
+    def sent_flag(q): return bool(q.get("isSent") or q.get("isEmailSent"))
+    def process3(q):
+        try:
+            return float(q.get("selectedProcess")) >= 3
+        except (TypeError, ValueError):
+            return False
+
+    logged = [q for q in quotes if q.get("isLogged")]
+    completed = [q for q in logged if q.get("myorders") and not q.get("isCancelled")]
+    cancelled = [q for q in logged if (stale(q) and not q.get("myorders")) or q.get("isCancelled")]
+    unlogged = [q for q in quotes if not q.get("isLogged")]
+    in_progress = [q for q in logged if not q.get("myorders") and fresh(q) and not q.get("isCancelled")]
+
+    def draft(q):
+        if process3(q):
+            return not sent_flag(q) and not q.get("userTargetCost") and not q.get("isTargetCostActivated")
+        return ((not has_price(q)) or (q.get("isManualReviewRequiredAutomatedProcess") and not sent_flag(q))) \
+            and not q.get("userTargetCost") and not q.get("isTargetCostActivated")
+
+    def ready(q):
+        if process3(q):
+            return sent_flag(q) and not q.get("myorders") and fresh(q) and not q.get("isCancelled") and not q.get("isTargetCostActivated")
+        manual = q.get("isManualReviewRequiredAutomatedProcess")
+        return (has_price(q) or q.get("stManualPrice")) and ((not manual) or sent_flag(q)) and not q.get("myorders") \
+            and fresh(q) and not q.get("isCancelled") and not q.get("isTargetCostActivated")
+
+    def tc_requested(q):
+        return q.get("isTargetCostActivated") and not q.get("userTargetCost") and not q.get("myorders") \
+            and not q.get("isTargetCostUpdatedByAdmin") and not q.get("isCancelled") and has_price(q)
+
+    def tc_received(q):
+        return q.get("isTargetCostActivated") and q.get("userTargetCost") and not q.get("isTargetCostUpdatedByAdmin") \
+            and not q.get("myorders") and has_price(q) and not q.get("isCancelled")
+
+    drafts = [q for q in in_progress if draft(q)]
+    readys = [q for q in in_progress if ready(q)]
+    requested = [q for q in in_progress if tc_requested(q)]
+    received = [q for q in in_progress if tc_received(q)]
+    every = completed + cancelled + drafts + readys + requested + received
+    return {
+        "all": len(_latest_per_ref(every)),
+        "unlogged_draft": len(_latest_per_ref(unlogged)),
+        "draft": len(_latest_per_ref(drafts)),
+        "ready_to_order": len(_latest_per_ref(readys)),
+        "target_cost_requested": len(_latest_per_ref(requested)),
+        "target_cost_received": len(_latest_per_ref(received)),
+        "completed": len(_latest_per_ref(completed)),
+        "cancelled": len(_latest_per_ref(cancelled)),
+    }
+
+
 def get_sales_order_status_summary(year: Optional[int] = None, limit: int = 25) -> Dict[str, Any]:
     """
-    Dashboard figures for customer orders and open quotations, using exactly the MAKE dashboard's rules:
-    open quotations, orders in progress, shipped, completed and orders with an open issue.
-    Use this when asked how many orders are in progress, shipped, completed or have issues, how many quotations
-    are open on the dashboard, or to list shipped orders.
+    The card counts of the admin Sales Orders page and Quotations page, with exactly the rules those pages use.
+    Use this when asked how many orders are in progress, on hold, shipped, delivered, invoiced, completed, cancelled or
+    have open issues, how many quotations are draft, ready to order, completed or cancelled, or to list shipped orders.
+    These are the figures people see on those two screens (all time unless a year is given).
 
     Args:
-        year: Calendar year to count (orders by creation date, quotations by quotation date). Defaults to the current year, like the dashboard.
+        year: Optional calendar year (orders by creation date, quotations by quotation date). Omit for all time, like the pages.
         limit: Maximum number of shipped orders to list (default 25).
 
     Returns:
-        The counts, the rule behind each, and the shipped orders.
+        sales_orders_page and quotations_page card counts, the rule behind each, and the shipped orders.
     """
     try:
         db = get_analytics_db()
-        yr = int(year) if year else datetime.now(timezone.utc).year
-        span = {"$gte": datetime(yr, 1, 1), "$lt": datetime(yr + 1, 1, 1)}
+        order_match: Dict[str, Any] = {}
+        quote_match: Dict[str, Any] = {}
+        if year:
+            yr = int(year)
+            span = {"$gte": datetime(yr, 1, 1), "$lt": datetime(yr + 1, 1, 1)}
+            order_match = {"createdAt": span}
+            quote_match = {"quoteCreatedAt": span}
         orders = list(db["checkouts"].aggregate([
-            {"$match": {"createdAt": span}},
+            {"$match": order_match},
             {"$lookup": {"from": "invoices", "localField": "_id", "foreignField": "salesOrderId", "as": "inv"}},
             {"$lookup": {"from": "issues", "localField": "_id", "foreignField": "orderId", "as": "iss"}},
             {"$lookup": {"from": "quotes", "localField": "quoteId", "foreignField": "_id", "as": "quote"}},
             {"$lookup": {"from": "users", "localField": "userId", "foreignField": "_id", "as": "buyer"}},
         ]))
-        # Like the dashboard, an order only counts when its buyer and its quotation still exist
-        orders = [o for o in orders if o["buyer"] and o["quote"]]
-
-        def live(o: Dict[str, Any]) -> bool:
-            return o.get("status") not in ("refunded", "cancelled")
-
-        def open_issue(o: Dict[str, Any]) -> bool:
-            return any(not i.get("isIssueClosed") for i in o["iss"])
-
-        def fully_invoiced(o: Dict[str, Any]) -> bool:
-            qty: Dict[Any, float] = {}
-            for part in ((o["quote"][0].get("partsData") or []) if o["quote"] else []):
-                qty[str(part.get("_id"))] = part.get("Qty") or 0
-            for inv in o["inv"]:
-                for part in inv.get("partsData") or []:
-                    key = str(part.get("partItemId"))
-                    qty[key] = qty.get(key, 0) - (part.get("shippedQty") or 0)
-            return all(v == 0 for v in qty.values())
-
-        completed = [o for o in orders if live(o) and o.get("isCompleted") and not open_issue(o)]
-        shipped = [
-            o for o in orders
-            if live(o) and not o.get("isCompleted") and (
-                (not o.get("expectedDelivery") and o.get("shippedDate") and not open_issue(o))
-                or (o["inv"] and any(i.get("shippedDate") for i in o["inv"]) and not all(i.get("deliveryDate") for i in o["inv"]))
-            )
-        ]
-        in_progress = [
-            o for o in orders
-            if live(o) and not o.get("isCompleted") and not o.get("expectedDelivery") and not o.get("shippedDate")
-            and not open_issue(o)
-            and (not fully_invoiced(o) or any(not i.get("shippedDate") and not i.get("deliveryDate") for i in o["inv"]))
-        ]
-        with_issue = [o for o in orders if open_issue(o)]
-
-        # Open quotations: latest version of each quotation, logged, not ordered, not cancelled. (The dashboard code also
-        # tries a "last 45 days" check, but it reads a date that is not loaded, so in practice it never filters.)
-        latest: Dict[Any, Dict[str, Any]] = {}
-        for q in db["quotes"].find({"isLogged": True, "quoteCreatedAt": span}, {"RefId": 1, "version": 1, "myorders": 1, "isCancelled": 1, "updatedAt": 1}):
-            ref = q.get("RefId")
-            if ref not in latest or (q.get("version") or 0) > (latest[ref].get("version") or 0):
-                latest[ref] = q
-        open_quotes = 0
-        for q in latest.values():
-            if not q.get("myorders") and not q.get("isCancelled"):
-                open_quotes += 1
-
+        orders = [o for o in orders if o["buyer"] and o["quote"]]  # the page drops orders without a buyer or quotation
+        cards = classify_sales_orders(orders)
+        quotes = list(db["quotes"].find(quote_match, {
+            "RefId": 1, "version": 1, "myorders": 1, "isCancelled": 1, "isLogged": 1, "updatedAt": 1, "selectedProcess": 1,
+            "isSent": 1, "isEmailSent": 1, "userTargetCost": 1, "isTargetCostActivated": 1, "isTargetCostUpdatedByAdmin": 1,
+            "price1": 1, "price2": 1, "price3": 1, "isManualReviewRequiredAutomatedProcess": 1, "stManualPrice": 1,
+        }))
         cap = min(max(int(limit or 25), 1), 50)
-        curr = get_org_currency()
         return {
             "instance": settings.INSTANCE_NAME,
-            "currency": curr["currency"],
-            "year": yr,
-            "total_sales_orders": len(orders),
-            "open_quotations_count": open_quotes,
-            "in_progress_orders_count": len(in_progress),
-            "shipped_orders_count": len(shipped),
-            "completed_orders_count": len(completed),
-            "orders_with_open_issue_count": len(with_issue),
-            "open_quotations_rule": "Latest version of each quotation that is logged, not ordered and not cancelled.",
-            "in_progress_rule": "Not completed, not cancelled or refunded, no shipped date, no open issue, and either part quantities are not fully invoiced or an invoice is neither shipped nor delivered.",
-            "shipped_rule": "An order is shipped when it, or any of its invoices, has a shipped date and not every invoice has been delivered. Completed or cancelled orders are excluded.",
-            "completed_rule": "An order is completed when it is marked complete and has no open issue.",
-            "shipped_orders": [{"order_ref": o.get("RefId"), "customer_po": o.get("purchaseOrderNumber")} for o in shipped[:cap]],
+            "scope": str(int(year)) if year else "all time",
+            "sales_orders_page": {k: len(v) for k, v in cards.items()},
+            "quotations_page": classify_quotations(quotes, datetime.utcnow()),
+            "rules": {
+                "in_progress": "Open, not completed, no open issue, no shipped date, and quantities not all invoiced or an invoice that is neither shipped nor delivered.",
+                "shipped": "Open, not completed, no open issue, has invoices and none is sent, one is shipped and not every invoice is delivered. An order with a sent invoice is Invoiced instead.",
+                "invoiced": "Not on hold, cancelled or completed, and at least one invoice is sent.",
+                "completed": "Marked complete, not cancelled, refunded or on hold, and no open issue.",
+                "quotations": "Latest version of each quotation reference. A quotation with no order and no update for 45 days counts as Cancelled. Completed means the quotation became an order.",
+            },
+            "shipped_orders": [{"order_ref": o.get("RefId"), "customer_po": o.get("purchaseOrderNumber")} for o in cards["shipped"][:cap]],
         }
     except Exception as e:  # noqa: BLE001
         logger.error(f"Error in get_sales_order_status_summary: {e}")
