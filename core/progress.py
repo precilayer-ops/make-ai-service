@@ -1,0 +1,60 @@
+"""Progress events for the chat stream, in business wording (no tool names, file paths or URLs).
+
+The stream already carries {"text": ...} chunks. Progress adds {"status": "<phrase>", "done": false}; front ends that
+do not know the key ignore it. Phrases are also saved with the reply so a user can see how it was produced.
+"""
+
+from __future__ import annotations
+
+import json
+
+TOOL_STATUS = {
+    "get_customer_order_rankings": "Checking customer orders",
+    "get_sales_order_status_summary": "Checking shipped and completed orders",
+    "get_purchase_order_summary": "Checking purchase orders",
+    "get_sales_analytics": "Checking sales figures",
+    "get_rfq_quote_summary": "Checking quotes and RFQs",
+    "get_manufacturing_master_data": "Looking up manufacturing master data",
+    "get_knowledge_reference": "Looking up how the system works",
+    "query_database_records": "Searching the live records",
+    "aggregate_database_records": "Calculating figures from the live records",
+    "estimate_cad_part_cost": "Estimating cost from the part geometry",
+    "get_mes_production_and_wip_summary": "Checking shop-floor production",
+    "get_mes_quality_and_ncr_insights": "Checking quality and NCR records",
+    "get_mes_resources_and_inventory": "Checking machines and inventory",
+    "get_quoted_vs_actual_variance": "Comparing quoted and actual figures",
+    "get_supplier_scorecard_and_delay_radar": "Checking supplier performance",
+    "get_cam_setup_and_tooling_advice": "Working out setup and tooling",
+    "search_codebase": "Reading the application screens and logic",
+    "find_in_code": "Reading the application screens and logic",
+    "read_code_file": "Reading the application screens and logic",
+    "read_pm2_logs": "Checking the service activity",
+    "generate_haas_nc_program": "Writing the NC program",
+    "lint_nc_program": "Checking the NC program",
+}
+GENERIC_TOOL = "Looking up data"
+START = "Understanding your question"
+READING = "Reading the application screens and logic"
+CORRECTING = "Correcting a figure that did not match the data"
+BACKUP_MODEL = "Switching to a backup model"
+
+
+def tool_status(tool_name: str) -> str:
+    return TOOL_STATUS.get(tool_name, GENERIC_TOOL)
+
+
+def status_sse(text: str) -> str:
+    return f"data: {json.dumps({'status': text, 'done': False})}\n\n"
+
+
+class StatusTracker:
+    """Returns the SSE line for a status, or None when it repeats the one just shown."""
+
+    def __init__(self) -> None:
+        self._last = None
+
+    def next(self, text: str):
+        if text == self._last:
+            return None
+        self._last = text
+        return status_sse(text)

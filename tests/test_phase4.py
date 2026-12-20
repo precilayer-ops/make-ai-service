@@ -231,3 +231,15 @@ class TestFallbackOrder(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FollowUpContext(unittest.TestCase):
+    def test_short_followup_carries_previous_question(self):
+        from core.intent import followup_note
+        note = followup_note("How does it work with zoho?", ["what is the use of company option in the sidebar"])
+        self.assertIn("company option", note)
+
+    def test_new_standalone_question_gets_no_note(self):
+        from core.intent import followup_note
+        self.assertEqual(followup_note("Explain the G83 peck drilling cycle in detail for aluminium parts please", ["x"]), "")
+        self.assertEqual(followup_note("How does it work with zoho?", []), "")

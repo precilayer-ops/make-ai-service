@@ -14,6 +14,8 @@ Shown inside: App.
 - **Rename** (handler `setEditingConvId`): changes what is shown on the screen (editingConvId)
 - **Delete** (handler `handleDeleteConv`): calls DELETE /api/v1/ai/conversations/:param; shows: "Failed deleting conversation"
 - **Send Message** (handler `handleSendMessage`): calls POST /api/v1/ai/conversations; shows: "Failed to start chat session: "
+- **Continue** (handler `handleSendMessage`): calls POST /api/v1/ai/conversations; shows: "Failed to start chat session: "
+- **Retry** (handler `handleSendMessage`): calls POST /api/v1/ai/conversations; shows: "Failed to start chat session: "
 - **Attach 2D Blueprint (.pdf), 3D CAD (.step), or CNC (.nc/.gcode)** (handler `click`)
 - **Stop Generating** (handler `handleStopGenerating`)
 - **Force Bedrock AI engineering costing instead of rigid CAD/ERP formulas** (handler `setAiEstimateMode`): changes what is shown on the screen (aiEstimateMode)

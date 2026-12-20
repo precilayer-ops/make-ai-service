@@ -1,4 +1,5 @@
 import asyncio
+import threading
 import inspect
 import json
 import logging
@@ -19,10 +20,12 @@ from core.guardrails import (
     is_out_of_scope,
     latest_user_text,
     sanitize_text,
+    earlier_user_texts,
     should_force_tool,
     wants_technical,
 )
-from core.intent import classify_intent, select_tools
+from core.intent import followup_note, resolve_intent, select_tools
+from core.progress import BACKUP_MODEL, CORRECTING, READING, START, StatusTracker, tool_status
 from core.verify import VERIFY_INTENTS, check_answer, closing_note, repair_notice
 from core.prompts import UPLOAD_DIR, get_system_instruction_async
 from schemas.chat import ChatMessage, ChatResponse
@@ -388,29 +391,46 @@ async def _execute_tool_uses(
 
 
 async def _iter_bedrock_stream(client: Any, stream_kwargs: Dict[str, Any]) -> AsyncGenerator[Dict[str, Any], None]:
-    """Yield ConverseStream events as they arrive instead of waiting for the whole response."""
+    """Yield ConverseStream events as they arrive instead of waiting for the whole response.
+
+    If the consumer stops (user pressed Stop, page closed) the reader thread is told to quit, so the model stops
+    generating and no more tokens are billed.
+    """
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue = asyncio.Queue()
     end = object()
+    stop = threading.Event()
 
     def pump() -> None:
+        resp = None
         try:
             resp = client.converse_stream(**stream_kwargs)
             for ev in resp.get("stream", []):
+                if stop.is_set():
+                    break
                 loop.call_soon_threadsafe(queue.put_nowait, ev)
         except Exception as e:  # surfaced to the consumer below
             loop.call_soon_threadsafe(queue.put_nowait, e)
         finally:
+            closer = getattr(resp.get("stream"), "close", None) if isinstance(resp, dict) else None
+            if stop.is_set() and callable(closer):
+                try:
+                    closer()
+                except Exception:  # noqa: BLE001
+                    pass
             loop.call_soon_threadsafe(queue.put_nowait, end)
 
     loop.run_in_executor(None, pump)
-    while True:
-        item = await queue.get()
-        if item is end:
-            return
-        if isinstance(item, Exception):
-            raise item
-        yield item
+    try:
+        while True:
+            item = await queue.get()
+            if item is end:
+                return
+            if isinstance(item, Exception):
+                raise item
+            yield item
+    finally:
+        stop.set()
 
 
 class LLMRouter:
@@ -514,12 +534,13 @@ class LLMRouter:
                 texts = [b["text"] for b in out_msg.get("content", []) if "text" in b]
                 raw_text = "\n".join(texts).strip()
                 clean_text = re.sub(r"<thinking>.*?</thinking>\s*", "", raw_text, flags=re.DOTALL).strip()
-                refs, amounts = check_answer(clean_text, working_msgs, len(messages), usage_totals["tool_names"], intent)
+                refs, amounts = check_answer(clean_text, working_msgs, len(messages), usage_totals["tool_names"], intent) if tool_config is not None else ([], [])
                 if (refs or amounts) and not repaired and round_idx < _MAX_TOOL_ROUNDS - 1:
                     repaired = True
                     usage_totals["verify_flags"] = refs + amounts
                     logger.info(f"Answer verification flagged {refs + amounts}; asking the model to correct it")
                     _add_user_text(working_msgs, repair_notice(refs, amounts))
+                    force_next = not usage_totals["tool_names"]  # nothing was looked up: make the model look it up
                     continue
                 if refs:
                     clean_text += closing_note(refs)
@@ -556,7 +577,8 @@ class LLMRouter:
                 latency_ms=round((time.perf_counter() - start_time) * 1000, 2),
                 instance=settings.INSTANCE_NAME,
             )
-        force_tool = should_force_tool(user_text)
+        intent = "unknown" if disable_tools else resolve_intent(user_text, earlier_user_texts(prompt, messages))
+        force_tool = should_force_tool(user_text, intent)
         converse_msgs, has_media = await asyncio.to_thread(_normalize_bedrock_messages, prompt, messages)
         provider, candidates = select_bedrock_models(
             prompt=prompt,
@@ -568,7 +590,8 @@ class LLMRouter:
 
         if provider == "bedrock" and self.is_bedrock_configured():
             sys_prompt = system_instruction or await get_system_instruction_async()
-            intent = "unknown" if disable_tools else classify_intent(user_text)
+            if not disable_tools:
+                sys_prompt += followup_note(user_text, earlier_user_texts(prompt, messages))
             if disable_tools:
                 tool_config, registry = None, {}
             else:
@@ -620,7 +643,10 @@ class LLMRouter:
             yield f"data: {json.dumps({'text': refusal_reply(user_text), 'done': False})}\n\n"
             yield f"data: {json.dumps({'text': '', 'done': True, 'model': 'guardrail'})}\n\n"
             return
-        force_tool = should_force_tool(user_text)
+        tracker = StatusTracker()
+        yield tracker.next(START)  # first sign of life, before any setup work
+        intent = "unknown" if disable_tools else resolve_intent(user_text, earlier_user_texts(prompt, messages))
+        force_tool = should_force_tool(user_text, intent)
         converse_msgs, has_media = await asyncio.to_thread(_normalize_bedrock_messages, prompt, messages)
         provider, candidates = select_bedrock_models(
             prompt=prompt,
@@ -632,7 +658,8 @@ class LLMRouter:
 
         if provider == "bedrock" and self.is_bedrock_configured():
             sys_prompt = system_instruction or await get_system_instruction_async()
-            intent = "unknown" if disable_tools else classify_intent(user_text)
+            if not disable_tools:
+                sys_prompt += followup_note(user_text, earlier_user_texts(prompt, messages))
             if disable_tools:
                 tool_config, registry = None, {}
             else:
@@ -744,6 +771,8 @@ class LLMRouter:
                         if stop_reason != "tool_use" and hold_code and _needs_code_read(require_code, nudged, usage_totals["tool_names"], round_idx):
                             nudged, force_next = True, True
                             _add_user_text(working_msgs, _CODE_NUDGE)
+                            if line := tracker.next(READING):
+                                yield line
                             continue
 
                         refs: List[str] = []
@@ -754,6 +783,9 @@ class LLMRouter:
                                 usage_totals["verify_flags"] = refs + amounts
                                 logger.info(f"Answer verification flagged {refs + amounts}; asking the model to correct it")
                                 _add_user_text(working_msgs, repair_notice(refs, amounts))
+                                force_next = not usage_totals["tool_names"]
+                                if line := tracker.next(CORRECTING):
+                                    yield line
                                 continue
 
                         if stop_reason != "tool_use":
@@ -769,10 +801,13 @@ class LLMRouter:
                                 yield f"data: {json.dumps({'text': closing_note(refs), 'done': False})}\n\n"
                             if stop_reason == "max_tokens":
                                 yield f"data: {json.dumps({'text': _TRUNCATION_NOTICE, 'done': False})}\n\n"
-                            yield f"data: {json.dumps({'text': '', 'done': True, 'model': m_id, 'usage': usage_totals})}\n\n"
+                            yield f"data: {json.dumps({'text': '', 'done': True, 'model': m_id, 'usage': usage_totals, 'truncated': stop_reason == 'max_tokens'})}\n\n"
                             return
 
                         tool_uses = [blk["toolUse"] for blk in assistant_blocks if "toolUse" in blk]
+                        for label in dict.fromkeys(tool_status(tu["name"]) for tu in tool_uses):
+                            if line := tracker.next(label):
+                                yield line
                         tool_results = await _execute_tool_uses(registry, tool_uses, usage_totals, seen_calls)
                         working_msgs.append({"role": "user", "content": _with_budget_notice(tool_results, round_idx)})
 
@@ -786,6 +821,8 @@ class LLMRouter:
                         yield f"data: {json.dumps({'error': str(e), 'done': True, 'model': m_id})}\n\n"
                         return
                     logger.warning(f"Bedrock stream profile '{m_id}' failed ({type(e).__name__}: {e}); failing over...")
+                    if line := tracker.next(BACKUP_MODEL):
+                        yield line
 
         yield f"data: {json.dumps({'error': 'AWS Bedrock is not configured or all model profiles failed.', 'done': True})}\n\n"
 

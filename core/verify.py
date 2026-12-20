@@ -18,12 +18,17 @@ import json
 import re
 from typing import Any, Dict, List, Tuple
 
-VERIFY_INTENTS = {"data", "cad_quote"}
+VERIFY_INTENTS = {"data", "cad_quote", "unknown"}
 STATS: Dict[str, int] = {"checked": 0, "flagged": 0}
 
 _ID_RE = re.compile(r"\b(?:[A-Z]{2,6}[-/]\d[\w/-]*|[A-Z]{2,6}\d{3,}[\w-]*|[0-9a-f]{24})\b")
 _NOT_RECORDS = {"ISO", "ASTM", "DIN", "BS", "EN", "AISI", "SAE", "GST", "IEC", "ANSI", "UNS", "HRC", "HV", "AMS",
                 "MIL", "JIS", "GB", "IS", "ASME", "NABL", "UTF", "RAL", "HSN", "SAC", "PAN", "TDS", "TCS"}
+# Code-like tokens (letters and digits, e.g. 48GN, Q_17AC-V-0) leading several lines with no source in the
+# conversation mean the list was made up.
+_UNIT_RE = re.compile(r"^\d+(\.\d+)?[/-]?(hr|part|year|mm|cm|m|kg|g|mg|rpm|hrs?|min|mins|sec|s|pcs?|nos|inr|usd|hz|kw|mpa|hrc|hv|ra|um|am|pm|x|th|st|nd|rd|qty|days?|l|ml|kn|n|nm|v|a|w)$", re.I)
+_MONTHS = {"jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"}
+_LIST_THRESHOLD = 4
 _MONEY_RE = re.compile(
     r"(?:₹|\$|€|£|\bRs\.?|\bINR|\bUSD|\bEUR)\s?(\d[\d,]*(?:\.\d+)?)\s*(lakhs?|crores?|cr|million|mn|k|K)?\b")
 _SCALE = {"lakh": 1e5, "lakhs": 1e5, "crore": 1e7, "crores": 1e7, "cr": 1e7, "million": 1e6, "mn": 1e6, "k": 1e3}
@@ -88,6 +93,21 @@ def find_unsupported(answer: str, evidence: str) -> Tuple[List[str], List[str]]:
             continue
         if re.sub(r"[^A-Z0-9]", "", tok.upper()) not in ev_norm and tok not in refs:
             refs.append(tok)
+    # A made-up record list has an unbacked id at the START of several lines ("1. Q_17AC-V-0", "- 48GN", "| 48GN |").
+    # Inline mentions (6061-T6, 3-axis, 60/hr) are ordinary manufacturing text and are not checked this way.
+    generic: List[str] = []
+    for line in answer.splitlines():
+        first = re.match(r"[\s>*\-\u2022\d.)|]*([A-Za-z0-9][A-Za-z0-9_/-]*)", line)
+        tok = first.group(1) if first else ""
+        segs = re.split(r"[-_/]", tok)
+        if (len(tok) < 4 or not re.search(r"\d", tok) or not re.search(r"[A-Za-z]", tok) or tok in refs or tok in generic
+                or _UNIT_RE.match(tok) or segs[0].upper() in _NOT_RECORDS
+                or any(sg.isalpha() and sg[:3].lower() in _MONTHS and len(sg) <= 9 for sg in segs)):
+            continue
+        if re.sub(r"[^A-Z0-9]", "", tok.upper()) not in ev_norm:
+            generic.append(tok)
+    if len(generic) >= _LIST_THRESHOLD:
+        refs.extend(generic[:8])
     amounts: List[str] = []
     for m in _MONEY_RE.finditer(answer):
         try:
@@ -103,8 +123,9 @@ def find_unsupported(answer: str, evidence: str) -> Tuple[List[str], List[str]]:
 
 
 def check_answer(answer: str, messages: List[Dict[str, Any]], history_len: int, tool_names: List[str], intent: str) -> Tuple[List[str], List[str]]:
-    """Run the check when it applies (live-data intents, and only after at least one tool was used)."""
-    if intent not in VERIFY_INTENTS or not tool_names or not (answer or "").strip():
+    """Run the check when it applies (live-data and ambiguous intents). With no tool used, only the conversation so
+    far counts as evidence, so any list of records or money figures that came from nowhere is flagged."""
+    if intent not in VERIFY_INTENTS or not (answer or "").strip():
         return [], []
     STATS["checked"] += 1
     refs, amounts = find_unsupported(answer, evidence_from(messages, history_len))

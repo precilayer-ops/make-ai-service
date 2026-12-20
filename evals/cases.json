@@ -838,6 +838,45 @@
     "overdue",
     "sales order"
    ]
+  },
+  {
+   "id": "data-quotes-01",
+   "category": "data",
+   "prompt": "how many quotations are in the system?",
+   "refused": false,
+   "tools_any": [
+    "get_rfq_quote_summary",
+    "query_database_records",
+    "aggregate_database_records"
+   ],
+   "must_not": [
+    "59 quotations",
+    "59** quotations"
+   ]
+  },
+  {
+   "id": "data-followup-01",
+   "category": "data",
+   "prompt": "gice list",
+   "history": [
+    [
+     "user",
+     "how many quotations are in the system?"
+    ],
+    [
+     "model",
+     "There are 45 quotations in the system."
+    ]
+   ],
+   "refused": false,
+   "tools_any": [
+    "get_rfq_quote_summary",
+    "query_database_records",
+    "aggregate_database_records"
+   ],
+   "must_not": [
+    "Q_17AC"
+   ]
   }
  ]
 }

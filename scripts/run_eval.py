@@ -21,6 +21,7 @@ sys.path.insert(0, ROOT)
 
 from core.llm_router import llm_router  # noqa: E402
 from core.prompts import AI_ESTIMATE_SYSTEM_PROMPT  # noqa: E402
+from schemas.chat import ChatMessage  # noqa: E402
 from evals.checks import evaluate  # noqa: E402
 
 
@@ -36,8 +37,10 @@ async def run_case(case: Dict[str, Any]) -> Dict[str, Any]:
             out = {"text": text, "model": model, "tools": []}
         else:
             estimate = case.get("mode") == "estimate"
+            hist = [ChatMessage(role=role, content=text) for role, text in case.get("history", [])]
             r = await llm_router.generate_chat(
-                prompt=case["prompt"],
+                prompt=None if hist else case["prompt"],
+                messages=hist + [ChatMessage(role="user", content=case["prompt"])] if hist else None,
                 system_instruction=AI_ESTIMATE_SYSTEM_PROMPT if estimate else None,
                 provider_mode="engineering" if estimate else None,
                 disable_tools=estimate,
