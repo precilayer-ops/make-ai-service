@@ -128,3 +128,71 @@ class NextPeriods(unittest.TestCase):
     def test_next_week_and_next_month(self):
         self.assertEqual(parse_period("next week", TODAY)[:2], (datetime(2026, 12, 21), datetime(2026, 12, 28)))
         self.assertEqual(parse_period("next month", TODAY)[:2], (datetime(2027, 1, 1), datetime(2027, 2, 1)))
+
+
+class DashboardSummary(unittest.TestCase):
+    def setUp(self):
+        try:
+            import services.analytics_tools  # noqa: F401
+            from services.shopfloor_reports import get_mes_dashboard_summary
+            self.r = get_mes_dashboard_summary()
+        except Exception as exc:  # noqa: BLE001
+            self.skipTest(f"MES not reachable: {exc}")
+        if "error" in self.r:
+            self.skipTest(self.r["error"])
+
+    def test_active_is_every_stage_except_dispatched_cancelled_unplanned(self):
+        stages = self.r["jobs_per_stage"]
+        self.assertEqual(self.r["active_jobs"], sum(c for s, c in stages.items() if s not in ("Dispatched", "Cancelled", "Unplanned")))
+
+    def test_attention_is_the_three_disjoint_groups(self):
+        r = self.r
+        self.assertEqual(r["needs_attention_jobs"], r["overdue_jobs"] + r["unplanned_past_due_jobs"] + r["on_hold_jobs"])
+
+    def test_on_hold_equals_its_stage_count(self):
+        self.assertEqual(self.r["on_hold_jobs"], self.r["jobs_per_stage"].get("On Hold", 0))
+
+
+class FollowUps(unittest.TestCase):
+    def test_retry_messages_carry_the_previous_question(self):
+        from core.intent import followup_note
+        prev = ["who is working on current parts?"]
+        for t in ("check again", "are you sure?", "try again", "that is wrong", "recheck"):
+            self.assertIn("who is working on current parts", followup_note(t, prev), t)
+
+    def test_new_questions_get_no_note(self):
+        from core.intent import followup_note
+        for t in ("Which jobs are in programming?", "what is the stock of 6061 bar"):
+            self.assertEqual(followup_note(t, ["who is working on current parts?"]), "", t)
+
+    def test_who_is_working_routes_to_data(self):
+        for q in ("who is working on current parts?", "is anyone working on 1031BA-1492", "who is running jobs right now"):
+            self.assertEqual(classify_intent(q), "data", q)
+
+
+class LiveClockedIn(unittest.TestCase):
+    def setUp(self):
+        try:
+            import services.analytics_tools  # noqa: F401
+            from services.mes_tools import get_mes_db
+            from services.shopfloor_reports import get_clocked_in_now
+            self.db, self.tool = get_mes_db(), get_clocked_in_now
+            self.r = get_clocked_in_now()
+        except Exception as exc:  # noqa: BLE001
+            self.skipTest(f"MES not reachable: {exc}")
+        if "error" in self.r:
+            self.skipTest(self.r["error"])
+
+    def test_every_open_entry_is_either_working_or_forgotten(self):
+        open_n = self.db["timelogs"].count_documents({"clockOutTime": None})
+        self.assertEqual(self.r["working_now_count"] + self.r["likely_forgotten_clock_outs_count"], open_n)
+
+    def test_window_splits_by_age(self):
+        for e in self.r["working_now"]:
+            self.assertLessEqual(e["open_for_hours"], 24)
+        for e in self.r["likely_forgotten_clock_outs"]:
+            self.assertGreater(e["open_for_hours"], 24)
+
+    def test_me_in_machine_argument_is_treated_as_operator(self):
+        r = self.tool(machine="me")
+        self.assertIsNone(r.get("machine_filter"))
