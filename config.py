@@ -49,6 +49,8 @@ class Settings(BaseSettings):
     ENVIRONMENT: str = "development"
     LOG_LEVEL: str = "info"
     JWT_KEY: str = ""
+    # Optional. Secret the MES server signs its short-lived assistant tokens with; empty = MES logins are not accepted.
+    MES_AI_JWT_KEY: str = ""
     ALLOWED_ORIGINS: Optional[str] = None
 
     # Amazon Bedrock (AWS-native AI inference in ap-south-1)
@@ -57,9 +59,20 @@ class Settings(BaseSettings):
     BEDROCK_AWS_ACCESS_KEY_ID: Optional[str] = None
     BEDROCK_AWS_SECRET_ACCESS_KEY: Optional[str] = None
     BEDROCK_USE_IAM_ROLE: bool = False  # Set True on EC2 Prod with IAM Instance Role
-    BEDROCK_FAST_MODEL: str = "in.anthropic.claude-haiku-4-5-20251001-v1:0"
-    BEDROCK_ENG_MODEL: str = "global.anthropic.claude-sonnet-4-6"
-    BEDROCK_FALLBACK_MODEL: str = "apac.amazon.nova-lite-v1:0"
+    BEDROCK_FAST_MODEL: str = "qwen.qwen3-235b-a22b-2507-v1:0"
+    BEDROCK_ENG_MODEL: str = "qwen.qwen3-vl-235b-a22b"
+    BEDROCK_FALLBACK_MODEL: str = "mistral.mistral-large-3-675b-instruct"
+
+    # Per-1M-token USD prices by model-id substring, e.g. '{"mistral":[0.5,1.5],"qwen":[0.2,0.9]}'. Checked before the built-in table.
+    MODEL_PRICING_JSON: str = ""
+    BEDROCK_READ_TIMEOUT_S: int = 120   # long answers from large models can exceed boto3's 60 s default
+    BEDROCK_CONNECT_TIMEOUT_S: int = 5
+    BEDROCK_MAX_ATTEMPTS: int = 3       # adaptive retry backs off on throttling before we fail over
+
+    # CAD estimator ancillary time model. PLACEHOLDERS until the shop supplies real figures (override via env).
+    EST_HOLE_MIN: float = 0.25          # minutes per drilled/tapped hole (drill + retract average)
+    EST_TOOL_CHANGE_SEC: float = 8.0    # seconds per tool change
+    EST_SETUP_FLIP_MIN: float = 3.0     # minutes per part for each extra setup (flip / re-clamp)
 
     # AWS Credentials (S3 / Quaoar buckets)
     AWS_REGION: str = "ap-south-1"

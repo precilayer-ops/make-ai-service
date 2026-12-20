@@ -27,6 +27,76 @@ def _mes_error_response(tool_name: str, exc: Exception, db_name: Optional[str] =
     return err
 
 
+# Real MES project statuses (pl_projects.status). Models and people use looser words; map them before filtering.
+MES_STATUSES = [
+    "Unplanned", "Planned", "In Programming", "Ready for Production", "In Production", "In External Processing",
+    "In QC", "QC", "Ready to Dispatch", "Dispatched", "On Hold", "Cancelled",
+]
+# Same set the MES project tracker counts as active (project-tracker-page.tsx)
+ACTIVE_STATUSES = [x for x in MES_STATUSES if x not in ("Dispatched", "Cancelled", "QC")]
+_STATUS_WORDS = [  # (pattern on the lowercased request, statuses)
+    (r"^(open|active|wip|running|in progress|current|live)$", ACTIVE_STATUSES),
+    (r"program", ["In Programming"]),
+    (r"ready.*(production|prod)", ["Ready for Production"]),
+    (r"external|outside|outsourc", ["In External Processing"]),
+    (r"ready.*(dispatch|ship)", ["Ready to Dispatch"]),
+    (r"dispatch|shipped|delivered|complete|done|finished", ["Dispatched"]),
+    (r"(^|[^a-z])(in ?)?qc|quality|inspect", ["In QC", "QC"]),
+    (r"production|machining|manufactur", ["In Production"]),
+    (r"hold|paused", ["On Hold"]),
+    (r"cancel", ["Cancelled"]),
+    (r"unplanned|new|not started|waiting", ["Unplanned"]),
+    (r"plan", ["Planned"]),
+]
+
+
+def normalize_status(text: Optional[str]) -> List[str]:
+    """Real MES status values for a loose request ("Open", "Production", "InQC", "programming"). Empty = no filter."""
+    t = (text or "").strip().lower()
+    if not t:
+        return []
+    exact = [x for x in MES_STATUSES if x.lower() == t]
+    if exact:
+        return exact
+    for pattern, statuses in _STATUS_WORDS:
+        if re.search(pattern, t):
+            return list(statuses)
+    return []
+
+
+def resolve_machine_codes(db, text: str) -> List[str]:
+    """Machine codes for a code ("VMC-1") or a name ("HAAS UMC500", "umc500", "VF2-SS"); spaces and dashes are interchangeable."""
+    tokens = re.findall(r"[A-Za-z0-9]+", text or "")
+    if not tokens:
+        return []
+    rx = {"$regex": r"[\s-]*".join(re.escape(t) for t in tokens), "$options": "i"}
+    return [m["code"] for m in db["pl_machines"].find({"$or": [{"code": rx}, {"name": rx}]}, {"code": 1}) if m.get("code")]
+
+
+_ORDER_REF = re.compile(r"^S?(\d+[A-Za-z]+)(?:[\s_]*V-?\d+)?$", re.I)
+
+
+def project_query_clauses(query: str) -> List[Dict[str, Any]]:
+    """Match clauses for an MES project id, part, or a MAKE order/project reference ("S1003BA V-0", "1003BA")."""
+    q_esc = re.escape(query.strip())
+    clauses: List[Dict[str, Any]] = [
+        {"projectId": {"$regex": q_esc, "$options": "i"}},
+        {"baseProjectId": {"$regex": q_esc, "$options": "i"}},
+        {"partNumber": {"$regex": q_esc, "$options": "i"}},
+        {"partName": {"$regex": q_esc, "$options": "i"}},
+        {"drawingNumber": {"$regex": q_esc, "$options": "i"}},
+        {"erpSalesOrderId": {"$regex": q_esc, "$options": "i"}},
+        {"erpProjectId": {"$regex": q_esc, "$options": "i"}},
+    ]
+    m = _ORDER_REF.match(query.strip())
+    if m:
+        code = re.escape(m.group(1))
+        clauses.append({"projectId": {"$regex": "^" + code + "-", "$options": "i"}})
+        clauses.append({"erpSalesOrderId": {"$regex": "^S?" + code + "( |$)", "$options": "i"}})
+    return clauses
+
+
+
 def get_mes_production_and_wip_summary(
     status: Optional[str] = None,
     machine_code: Optional[str] = None,
@@ -37,12 +107,15 @@ def get_mes_production_and_wip_summary(
     Retrieve shop-floor production, active WIP jobs/projects, operator timelogs,
     and machine downtime logs from the read-only MES database.
     Use this tool whenever the user asks about shop-floor jobs, WIP status,
-    production delays, machining downtime reasons, or operator logged hours.
+    production delays, or operator logged hours. For downtime by period, machine or reason use get_downtime_report.
 
     Args:
-        status: Optional job/project status filter (e.g. 'Dispatched', 'Production', 'InQC', 'Open').
-        machine_code: Optional machine code filter (e.g. 'VMC-1', 'VMC-6', 'HAAS').
-        project_query: Optional project ID, part number, or part name keyword to filter.
+        status: Optional status filter. Real statuses: Unplanned, Planned, In Programming, Ready for Production,
+            In Production, In External Processing, In QC, QC, Ready to Dispatch, Dispatched, On Hold, Cancelled.
+            Loose words work too: 'open'/'active' (everything not dispatched or cancelled), 'programming', 'production', 'QC'.
+        machine_code: Optional machine code or name (e.g. 'VMC-1', 'HAAS UMC500', 'UMC500').
+        project_query: Optional MES project id, part number or part name, or a MAKE order/project reference
+            (e.g. 'S1003BA V-0' or '1003BA'): MES projects carry the MAKE order reference.
         limit: Max matching projects to return (default 15, max 40).
 
     Returns:
@@ -56,18 +129,16 @@ def get_mes_production_and_wip_summary(
         proj_coll = "pl_projects"
         match_stage: Dict[str, Any] = {}
         if status and status.strip():
-            match_stage["status"] = {"$regex": re.escape(status.strip()), "$options": "i"}
+            wanted = normalize_status(status)
+            match_stage["status"] = {"$in": wanted} if wanted else {"$regex": re.escape(status.strip()), "$options": "i"}
         if machine_code and machine_code.strip():
-            match_stage["operations.machineCode"] = {"$regex": re.escape(machine_code.strip()), "$options": "i"}
+            codes = resolve_machine_codes(db, machine_code)
+            if codes:
+                match_stage["operations.machineCode"] = {"$in": codes}
+            else:
+                match_stage["operations.machineCode"] = {"$regex": re.escape(machine_code.strip()), "$options": "i"}
         if project_query and project_query.strip():
-            q_esc = re.escape(project_query.strip())
-            match_stage["$or"] = [
-                {"projectId": {"$regex": q_esc, "$options": "i"}},
-                {"baseProjectId": {"$regex": q_esc, "$options": "i"}},
-                {"partNumber": {"$regex": q_esc, "$options": "i"}},
-                {"partName": {"$regex": q_esc, "$options": "i"}},
-                {"drawingNumber": {"$regex": q_esc, "$options": "i"}},
-            ]
+            match_stage["$or"] = project_query_clauses(project_query)
 
         total_projects = db[proj_coll].count_documents(match_stage)
         status_breakdown = list(
@@ -178,9 +249,11 @@ def get_mes_quality_and_ncr_insights(
             capa_filter["severity"] = sev_reg
         if search_query and search_query.strip():
             q_reg = {"$regex": re.escape(search_query.strip()), "$options": "i"}
+            ref = _ORDER_REF.match(search_query.strip())
+            code_reg = {"$regex": "^S?" + re.escape(ref.group(1)) + "([ -]|$)", "$options": "i"} if ref else q_reg
             ncr_filter["$or"] = [
                 {"ncrNumber": q_reg},
-                {"externalJobRef": q_reg},
+                {"externalJobRef": code_reg},
                 {"extPartNumber": q_reg},
                 {"extPartName": q_reg},
                 {"defect": q_reg},
@@ -204,9 +277,18 @@ def get_mes_quality_and_ncr_insights(
                     "extPartNumber": 1, "extPartName": 1, "eventType": 1,
                     "defect": 1, "severity": 1, "status": 1, "disposition": 1,
                     "quantityAffected": 1, "rootCause": 1, "reportedDate": 1, "dueDate": 1,
+                    "ownerId": 1, "createdById": 1,
                 },
             ).sort("_id", -1).limit(capped)
         )
+        person_ids = {i for d in ncr_docs for i in (d.get("ownerId"), d.get("createdById")) if i}
+        people = {
+            u["_id"]: (f"{u.get('firstName') or ''} {u.get('lastName') or ''}".strip() or u.get("username"))
+            for u in db["users"].find({"_id": {"$in": list(person_ids)}}, {"username": 1, "firstName": 1, "lastName": 1})
+        } if person_ids else {}
+        for d in ncr_docs:  # names instead of ids; None when the record has no owner, so the model cannot guess one
+            d["owner"] = people.get(d.pop("ownerId", None))
+            d["raised_by"] = people.get(d.pop("createdById", None))
         capa_docs = list(
             db["pl_capas"].find(
                 capa_filter,
@@ -225,10 +307,24 @@ def get_mes_quality_and_ncr_insights(
             ])
         )
 
+        status_counts = {
+            str(r["_id"]): r["n"] for r in db["pl_ncrs"].aggregate([{"$group": {"_id": {"$toLower": {"$ifNull": ["$status", "unknown"]}}, "n": {"$sum": 1}}}])
+        }
+        closed_days = [
+            (d["closedDate"] - d["reportedDate"]).total_seconds() / 86400
+            for d in db["pl_ncrs"].find({"closedDate": {"$type": "date"}, "reportedDate": {"$type": "date"}}, {"closedDate": 1, "reportedDate": 1})
+            if d["closedDate"] >= d["reportedDate"]
+        ]
         return serialize_mongo({
             "instance": settings.INSTANCE_NAME,
             "source_database": "MES",
             "database": db_name,
+            "all_ncrs_by_status": {**status_counts, "total": sum(status_counts.values())},
+            "average_days_to_close_ncr": round(sum(closed_days) / len(closed_days), 1) if closed_days else None,
+            "closed_ncrs_measured": len(closed_days),
+            "note": "all_ncrs_by_status counts the whole register and ignores the filters above; ncr_total_matching applies them. "
+                    "Never say there are no open NCRs because a filtered search matched nothing: use all_ncrs_by_status. "
+                    "An NCR's owner and raised_by are given by name; when owner is null the NCR has no owner recorded: say so, never guess one.",
             "ncr_total_matching": db["pl_ncrs"].count_documents(ncr_filter),
             "ncrs": ncr_docs,
             "capa_total_matching": db["pl_capas"].count_documents(capa_filter),
@@ -254,8 +350,9 @@ def get_mes_resources_and_inventory(
     """
     Query shop-floor machines, preventive maintenance work orders, raw material inventory,
     and cutting tool assemblies from the read-only MES database.
-    Use this tool whenever the user asks about machine capacity/availability, maintenance schedules,
-    raw metal bar/plate stock in MES, or CNC endmill/holder tool crib inventory.
+    Use this tool whenever the user asks about machine capacity/availability, raw metal bar/plate stock in MES,
+    or CNC endmill/holder tool crib inventory. It does NOT report downtime or breakdowns (use get_downtime_report)
+    and is not the place for maintenance due dates (use get_maintenance_report).
 
     Args:
         resource_type: 'machines', 'maintenance', 'materials', 'tooling', or 'all' (default).

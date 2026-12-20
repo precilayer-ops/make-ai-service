@@ -1,0 +1,33 @@
+{
+  "apps": {
+    "make": {
+      "entities": 56,
+      "ui_sheets": 95,
+      "sheets": 152,
+      "backend_files": 153,
+      "frontend_files": 305
+    },
+    "sc": {
+      "entities": 11,
+      "ui_sheets": 9,
+      "sheets": 21,
+      "backend_files": 48,
+      "frontend_files": 50
+    },
+    "mes": {
+      "entities": 54,
+      "ui_sheets": 36,
+      "sheets": 91,
+      "backend_files": 231,
+      "frontend_files": 159
+    },
+    "quaoar": {
+      "entities": 6,
+      "ui_sheets": 0,
+      "sheets": 7,
+      "backend_files": 18,
+      "frontend_files": 0
+    }
+  },
+  "curated_docs": 9
+}

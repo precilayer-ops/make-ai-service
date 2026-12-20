@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 import json
 import logging
 import re
@@ -49,6 +49,14 @@ def get_org_currency() -> Dict[str, str]:
     default_code = "INR" if "pipl" in settings.INSTANCE_NAME.lower() else "USD"
     default_symbol = "₹" if default_code == "INR" else "$"
     return {"currency": default_code, "currency_symbol": default_symbol}
+
+
+# Collections whose free-form answers were wrong (owners are stored as ids the generic tools cannot name), so the
+# model is sent to the dedicated tool, which resolves names and counts the whole register.
+_DEDICATED_TOOL_COLLECTIONS = {
+    "pl_ncrs": "NCRs are not read with this tool: call get_mes_quality_and_ncr_insights (counts by status, owner and raised_by names, "
+               "average days to close). Owners cannot be named from here.",
+}
 
 
 def _year_date_match(year: Optional[int]) -> Dict[str, Any]:
@@ -137,10 +145,106 @@ def get_sales_analytics(year: Optional[int] = None) -> Dict[str, Any]:
         return {"error": str(e), "instance": settings.INSTANCE_NAME}
 
 
+def get_sales_order_status_summary(year: Optional[int] = None, limit: int = 25) -> Dict[str, Any]:
+    """
+    Dashboard figures for customer orders and open quotations, using exactly the MAKE dashboard's rules:
+    open quotations, orders in progress, shipped, completed and orders with an open issue.
+    Use this when asked how many orders are in progress, shipped, completed or have issues, how many quotations
+    are open on the dashboard, or to list shipped orders.
+
+    Args:
+        year: Calendar year to count (orders by creation date, quotations by quotation date). Defaults to the current year, like the dashboard.
+        limit: Maximum number of shipped orders to list (default 25).
+
+    Returns:
+        The counts, the rule behind each, and the shipped orders.
+    """
+    try:
+        db = get_analytics_db()
+        yr = int(year) if year else datetime.now(timezone.utc).year
+        span = {"$gte": datetime(yr, 1, 1), "$lt": datetime(yr + 1, 1, 1)}
+        orders = list(db["checkouts"].aggregate([
+            {"$match": {"createdAt": span}},
+            {"$lookup": {"from": "invoices", "localField": "_id", "foreignField": "salesOrderId", "as": "inv"}},
+            {"$lookup": {"from": "issues", "localField": "_id", "foreignField": "orderId", "as": "iss"}},
+            {"$lookup": {"from": "quotes", "localField": "quoteId", "foreignField": "_id", "as": "quote"}},
+            {"$lookup": {"from": "users", "localField": "userId", "foreignField": "_id", "as": "buyer"}},
+        ]))
+        # Like the dashboard, an order only counts when its buyer and its quotation still exist
+        orders = [o for o in orders if o["buyer"] and o["quote"]]
+
+        def live(o: Dict[str, Any]) -> bool:
+            return o.get("status") not in ("refunded", "cancelled")
+
+        def open_issue(o: Dict[str, Any]) -> bool:
+            return any(not i.get("isIssueClosed") for i in o["iss"])
+
+        def fully_invoiced(o: Dict[str, Any]) -> bool:
+            qty: Dict[Any, float] = {}
+            for part in ((o["quote"][0].get("partsData") or []) if o["quote"] else []):
+                qty[str(part.get("_id"))] = part.get("Qty") or 0
+            for inv in o["inv"]:
+                for part in inv.get("partsData") or []:
+                    key = str(part.get("partItemId"))
+                    qty[key] = qty.get(key, 0) - (part.get("shippedQty") or 0)
+            return all(v == 0 for v in qty.values())
+
+        completed = [o for o in orders if live(o) and o.get("isCompleted") and not open_issue(o)]
+        shipped = [
+            o for o in orders
+            if live(o) and not o.get("isCompleted") and (
+                (not o.get("expectedDelivery") and o.get("shippedDate") and not open_issue(o))
+                or (o["inv"] and any(i.get("shippedDate") for i in o["inv"]) and not all(i.get("deliveryDate") for i in o["inv"]))
+            )
+        ]
+        in_progress = [
+            o for o in orders
+            if live(o) and not o.get("isCompleted") and not o.get("expectedDelivery") and not o.get("shippedDate")
+            and not open_issue(o)
+            and (not fully_invoiced(o) or any(not i.get("shippedDate") and not i.get("deliveryDate") for i in o["inv"]))
+        ]
+        with_issue = [o for o in orders if open_issue(o)]
+
+        # Open quotations: latest version of each quotation, logged, not ordered, not cancelled. (The dashboard code also
+        # tries a "last 45 days" check, but it reads a date that is not loaded, so in practice it never filters.)
+        latest: Dict[Any, Dict[str, Any]] = {}
+        for q in db["quotes"].find({"isLogged": True, "quoteCreatedAt": span}, {"RefId": 1, "version": 1, "myorders": 1, "isCancelled": 1, "updatedAt": 1}):
+            ref = q.get("RefId")
+            if ref not in latest or (q.get("version") or 0) > (latest[ref].get("version") or 0):
+                latest[ref] = q
+        open_quotes = 0
+        for q in latest.values():
+            if not q.get("myorders") and not q.get("isCancelled"):
+                open_quotes += 1
+
+        cap = min(max(int(limit or 25), 1), 50)
+        curr = get_org_currency()
+        return {
+            "instance": settings.INSTANCE_NAME,
+            "currency": curr["currency"],
+            "year": yr,
+            "total_sales_orders": len(orders),
+            "open_quotations_count": open_quotes,
+            "in_progress_orders_count": len(in_progress),
+            "shipped_orders_count": len(shipped),
+            "completed_orders_count": len(completed),
+            "orders_with_open_issue_count": len(with_issue),
+            "open_quotations_rule": "Latest version of each quotation that is logged, not ordered and not cancelled.",
+            "in_progress_rule": "Not completed, not cancelled or refunded, no shipped date, no open issue, and either part quantities are not fully invoiced or an invoice is neither shipped nor delivered.",
+            "shipped_rule": "An order is shipped when it, or any of its invoices, has a shipped date and not every invoice has been delivered. Completed or cancelled orders are excluded.",
+            "completed_rule": "An order is completed when it is marked complete and has no open issue.",
+            "shipped_orders": [{"order_ref": o.get("RefId"), "customer_po": o.get("purchaseOrderNumber")} for o in shipped[:cap]],
+        }
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"Error in get_sales_order_status_summary: {e}")
+        return {"error": str(e)}
+
+
 def get_customer_order_rankings(
     year: Optional[int] = None,
     top_n: int = 10,
     overdue_only: bool = False,
+    sort_by: str = "count",
 ) -> Dict[str, Any]:
     """
     Retrieve customer order rankings (top clients by order count/spend) OR overdue sales orders (`overdue_only=True`).
@@ -148,6 +252,8 @@ def get_customer_order_rankings(
         year: Optional calendar year filter (e.g. 2026).
         top_n: Max records to return (default 10).
         overdue_only: Set True when asked specifically about overdue sales orders (SOs) / past-due invoices.
+        sort_by: "count" ranks by number of orders (default); "value" ranks by total order value. Use "value" when the
+            question says order value, spend, revenue or biggest customers by money.
     """
     try:
         db = get_analytics_db()
@@ -178,25 +284,30 @@ def get_customer_order_rankings(
                 "overdue_sales_orders": overdue_so_sample,
             })
 
-        match_filter: Dict[str, Any] = {"myorders": True}
+        # Sales orders as the dashboard counts them: refunded and cancelled orders are left out, and the amount is the
+        # quotation value in the organization currency (price1).
+        match_filter: Dict[str, Any] = {"status": {"$nin": ["refunded", "cancelled"]}}
         if year:
             start_date = datetime(year, 1, 1)
             end_date = datetime(year + 1, 1, 1)
             match_filter["createdAt"] = {"$gte": start_date, "$lt": end_date}
 
+        order_key = ("total_spent", "order_count") if (sort_by or "").strip().lower() == "value" else ("order_count", "total_spent")
         pipeline = [
             {"$match": match_filter},
+            {"$lookup": {"from": "quotes", "localField": "quoteId", "foreignField": "_id", "as": "quote"}},
+            {"$match": {"quote": {"$ne": []}}},
             {"$group": {
                 "_id": "$userId",
                 "order_count": {"$sum": 1},
-                "total_spent": {"$sum": "$price1"},
-                "avg_order_value": {"$avg": "$price1"}
+                "total_spent": {"$sum": {"$toDouble": {"$ifNull": [{"$arrayElemAt": ["$quote.price1", 0]}, 0]}}},
             }},
-            {"$sort": {"order_count": -1, "total_spent": -1}},
+            {"$addFields": {"avg_order_value": {"$divide": ["$total_spent", "$order_count"]}}},
+            {"$sort": {order_key[0]: -1, order_key[1]: -1}},
             {"$limit": min(top_n, 50)}
         ]
 
-        raw_ranks = list(db["quotes"].aggregate(pipeline))
+        raw_ranks = list(db["checkouts"].aggregate(pipeline))
         rankings = []
 
         for r in raw_ranks:
@@ -237,6 +348,8 @@ def get_customer_order_rankings(
             "currency": curr["currency"],
             "currency_symbol": curr["currency_symbol"],
             "year": year or "All Time / Current",
+            "ranked_by": "total order value" if order_key[0] == "total_spent" else "number of orders",
+            "counted_orders": "sales orders that are not refunded or cancelled; amounts in the organization currency",
             "top_customers": rankings,
             "total_active_ordering_customers": len(rankings),
             "overdue_sales_orders_count": overdue_so_count,
@@ -340,17 +453,22 @@ def get_rfq_quote_summary(
                 "quotes": quotes_list,
             }
 
+        # A quotation can have several versions (several documents with the same RefId). Count each quotation once,
+        # in the month its first version was created; it counts as a confirmed order if any version was ordered.
         pipeline = [
             {"$match": _year_date_match(year)},
-            {
-                "$group": {
-                    "_id": {"$dateToString": {"format": "%Y-%m", "date": "$createdAt"}},
-                    "total_rfqs": {"$sum": 1},
-                    "confirmed_orders": {
-                        "$sum": {"$cond": [{"$eq": ["$myorders", True]}, 1, 0]}
-                    },
-                }
-            },
+            {"$group": {
+                "_id": {"$ifNull": ["$RefId", {"$toString": "$_id"}]},
+                "created": {"$min": "$createdAt"},
+                "ordered": {"$max": {"$cond": [{"$eq": ["$myorders", True]}, 1, 0]}},
+                "versions": {"$sum": 1},
+            }},
+            {"$group": {
+                "_id": {"$dateToString": {"format": "%Y-%m", "date": "$created"}},
+                "total_rfqs": {"$sum": 1},
+                "confirmed_orders": {"$sum": "$ordered"},
+                "versions": {"$sum": "$versions"},
+            }},
             {"$sort": {"_id": 1}},
         ]
 
@@ -358,6 +476,7 @@ def get_rfq_quote_summary(
         monthly_orders: Dict[str, int] = {}
         total_quotes = 0
         total_orders = 0
+        total_versions = 0
 
         for row in db["quotes"].aggregate(pipeline):
             key = row.get("_id")
@@ -367,6 +486,7 @@ def get_rfq_quote_summary(
             orders = int(row.get("confirmed_orders") or 0)
             monthly_rfqs[key] = rfqs
             total_quotes += rfqs
+            total_versions += int(row.get("versions") or 0)
             if orders > 0:
                 monthly_orders[key] = orders
                 total_orders += orders
@@ -378,6 +498,8 @@ def get_rfq_quote_summary(
             "currency": curr["currency"],
             "currency_symbol": curr["currency_symbol"],
             "total_rfqs_received": total_quotes,
+            "quote_versions_total": total_versions,
+            "counting_note": "Each quotation is counted once even if it has several versions; quote_versions_total counts every version.",
             "confirmed_orders_count": total_orders,
             "conversion_rate_percent": conv_rate,
             "monthly_rfq_counts": monthly_rfqs,
@@ -587,6 +709,8 @@ def query_database_records(
 ) -> Dict[str, Any]:
     """
     Execute a flexible, strictly read-only query on any MAKE (ERP), Supply Chain (SC), or MES collection.
+    NOT for NCRs or MES user accounts: use get_mes_quality_and_ncr_insights (NCR counts, owners, who raised them) and
+    get_mes_users_summary. This tool cannot see owner names and gives wrong NCR ownership answers.
     Use this tool when the user asks about specific records across the 3 connected read-only databases
     not covered by aggregate summary tools.
 
@@ -636,6 +760,8 @@ def query_database_records(
             "nonconformances", "capas", "joborders", "parts",
         }
         db_override = (database or "").strip().lower()
+        if coll_clean in _DEDICATED_TOOL_COLLECTIONS:
+            return {"error": _DEDICATED_TOOL_COLLECTIONS[coll_clean]}
 
         if db_override == "mes" or (not db_override and (coll_clean in mes_collections or coll_clean.startswith(("pl_", "recovery_")))):
             db = get_mes_analytics_db()
@@ -873,9 +999,12 @@ def get_manufacturing_master_data(
 # Active analytical tools available to AI Function Calling across MAKE (ERP), SC, and MES
 from services.cad_estimator import estimate_cad_part_cost
 from services.cam_advisor import CAM_ADVISOR_TOOLS
+from services.code_intel import CODE_INTEL_TOOLS
+from services.nc_tools import NC_TOOLS
 from services.codebase_tools import CODEBASE_TOOLS
 from services.cross_db_tools import CROSS_DB_TOOLS
 from services.mes_tools import MES_TOOLS
+from services.shopfloor_reports import SHOPFLOOR_TOOLS
 
 def aggregate_database_records(
     collection_name: str,
@@ -885,6 +1014,8 @@ def aggregate_database_records(
 ) -> Dict[str, Any]:
     """
     Execute a strictly read-only MongoDB aggregation pipeline on any MAKE (ERP), Supply Chain (SC), or MES collection.
+    NOT for NCRs or MES user accounts: use get_mes_quality_and_ncr_insights (NCR counts, owners, who raised them) and
+    get_mes_users_summary. This tool cannot see owner names and gives wrong NCR ownership answers.
     Use this for grouped analytics, 'most used X per customer', averages, counts, or cross-collection $lookup joins
     (e.g., unwinding quotes.partsData and joining cnc_materials / users to find top material per customer).
 
@@ -965,6 +1096,8 @@ def aggregate_database_records(
             "nonconformances", "capas", "joborders", "parts",
         }
         db_override = (database or "").strip().lower()
+        if coll_clean in _DEDICATED_TOOL_COLLECTIONS:
+            return {"error": _DEDICATED_TOOL_COLLECTIONS[coll_clean]}
 
         if db_override == "mes" or (not db_override and (coll_clean in mes_collections or coll_clean.startswith(("pl_", "recovery_")))):
             db = get_mes_analytics_db()
@@ -1008,6 +1141,7 @@ def aggregate_database_records(
 
 ERP_ANALYTICS_TOOLS = [
     get_customer_order_rankings,
+    get_sales_order_status_summary,
     get_purchase_order_summary,
     get_sales_analytics,
     get_rfq_quote_summary,
@@ -1017,7 +1151,10 @@ ERP_ANALYTICS_TOOLS = [
     aggregate_database_records,
     estimate_cad_part_cost,
     *MES_TOOLS,
+    *SHOPFLOOR_TOOLS,
     *CROSS_DB_TOOLS,
     *CAM_ADVISOR_TOOLS,
     *CODEBASE_TOOLS,
+    *CODE_INTEL_TOOLS,
+    *NC_TOOLS,
 ]

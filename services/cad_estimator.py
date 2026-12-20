@@ -146,6 +146,24 @@ def parse_step_file(file_path: str) -> Dict[str, Any]:
     return _parse_step_content(content, fallback_name=file_path)
 
 
+_ESTIMATE_CACHE: Dict[Tuple[Any, ...], Tuple[float, Dict[str, Any]]] = {}
+_ESTIMATE_CACHE_TTL_S = 300.0
+_ESTIMATE_CACHE_MAX = 64
+
+
+def _estimate_cache_get(key: Tuple[Any, ...]) -> Optional[Dict[str, Any]]:
+    hit = _ESTIMATE_CACHE.get(key)
+    if hit and time.monotonic() - hit[0] < _ESTIMATE_CACHE_TTL_S:
+        return hit[1]
+    return None
+
+
+def _estimate_cache_put(key: Tuple[Any, ...], value: Dict[str, Any]) -> None:
+    if len(_ESTIMATE_CACHE) >= _ESTIMATE_CACHE_MAX:
+        _ESTIMATE_CACHE.pop(min(_ESTIMATE_CACHE, key=lambda k: _ESTIMATE_CACHE[k][0]), None)
+    _ESTIMATE_CACHE[key] = (time.monotonic(), value)
+
+
 def analyze_step_via_quaoar(
     step_bytes: bytes,
     filename: str,
@@ -161,11 +179,13 @@ def analyze_step_via_quaoar(
     except ImportError:
         return None
 
+    t_start = time.perf_counter()
     try:
         with httpx.Client(timeout=timeout_seconds) as client:
             health = client.get(f"{base_url}/hello", timeout=2.5)
             if health.status_code != 200:
                 return None
+            t_health = time.perf_counter()
 
             submit = client.post(
                 f"{base_url}/api/v1/process",
@@ -174,13 +194,16 @@ def analyze_step_via_quaoar(
             )
             if submit.status_code != 200:
                 return None
+            t_submit = time.perf_counter()
 
             payload = submit.json()
             stg = payload.get("stagingPartResponse")
+            polls = 0
             if not stg and payload.get("jobId"):
                 job_id = payload["jobId"]
                 deadline = time.monotonic() + timeout_seconds
                 while time.monotonic() < deadline:
+                    polls += 1
                     poll = client.get(f"{base_url}/api/v1/check-status/{job_id}", timeout=5.0)
                     if poll.status_code != 200:
                         break
@@ -192,10 +215,16 @@ def analyze_step_via_quaoar(
                         break
                     time.sleep(1.0)
 
-            if isinstance(stg, dict) and float(stg.get("bboxDx_mm") or 0) > 0:
+            ok = isinstance(stg, dict) and float(stg.get("bboxDx_mm") or 0) > 0
+            logger.info(
+                f"Quaoar timing for {filename}: health={t_health - t_start:.2f}s "
+                f"submit={t_submit - t_health:.2f}s poll={time.perf_counter() - t_submit:.2f}s "
+                f"polls={polls} bytes={len(step_bytes)} ok={ok}"
+            )
+            if ok:
                 return stg
     except Exception as e:
-        logger.info(f"Quaoar live service skipped/unavailable for {filename}: {e}")
+        logger.info(f"Quaoar live service skipped/unavailable for {filename} after {time.perf_counter() - t_start:.2f}s: {e}")
     return None
 
 
@@ -605,6 +634,7 @@ def estimate_cad_part_cost(
     tolerance: str = "Medium - ISO2768",
     thread_count: int = 0,
     pricing_tier: str = "standard",
+    hole_count: int = 0,
 ) -> Dict[str, Any]:
     """
     Analyze a 3D CAD STEP file and generate an exact workshop-aligned manufacturing cost estimate,
@@ -619,6 +649,7 @@ def estimate_cad_part_cost(
         tolerance: Tolerance class (e.g. 'Medium - ISO2768', 'Fine - ISO2768', 'ASME Y14.5M').
         thread_count: Number of tapped/threaded holes specified on the 2D drawing.
         pricing_tier: 'standard' (default), 'express' (rush), or 'economy'.
+        hole_count: Number of drilled holes (including tapped ones) from the drawing; adds hole machining time.
 
     Returns:
         Full engineering breakdown with B-Rep provenance, live MRR times, unit/batch pricing,
@@ -628,6 +659,16 @@ def estimate_cad_part_cost(
         raw_name = os.path.basename(step_filename_or_path.split("?")[0])
         clean_name = re.sub(r"^[a-f0-9]{8,}_", "", raw_name)
         base_no_ext = os.path.splitext(clean_name)[0]
+
+        _t0 = time.perf_counter()
+        cache_key = (
+            settings.INSTANCE_NAME, (step_filename_or_path or "").strip(), material, quantity, surface_finish,
+            margin_percent, tolerance, thread_count, pricing_tier, hole_count,
+        )
+        cached = _estimate_cache_get(cache_key)
+        if cached is not None:
+            logger.info(f"CAD estimate cache hit for {clean_name}")
+            return cached
 
         db = get_cad_db()
         data_source = "Parsed"
@@ -735,6 +776,7 @@ def estimate_cad_part_cost(
         # Fetch raw STEP bytes from S3 or local disk for Priorities 3 & 4
         step_bytes: Optional[bytes] = None
         step_origin = "s3"
+        _t_geo = time.perf_counter()
         if not found_data:
             try:
                 from services.s3_storage import download_bytes, find_latest_ai_upload_key, is_s3_configured
@@ -768,6 +810,7 @@ def estimate_cad_part_cost(
                     step_bytes = f.read()
                 step_origin = "local"
 
+        _t_fetch = time.perf_counter()
         # PRIORITY 3: Call live Quaoar microservice if online for exact B-Rep analysis
         if not found_data and step_bytes is not None:
             quaoar_stg = analyze_step_via_quaoar(step_bytes, clean_name)
@@ -787,6 +830,7 @@ def estimate_cad_part_cost(
                 thickness_method = "quaoar_dfm_analysis"
                 found_data = True
 
+        _t_quaoar = time.perf_counter()
         # PRIORITY 4: Fallback to local Cartesian B-Rep heuristic parser
         if not found_data and step_bytes is not None:
             try:
@@ -853,6 +897,14 @@ def estimate_cad_part_cost(
         else:
             finishing_time_mins = round(face_count * 0.35, 2)
         fixture_handling_time_mins = 1.5
+        # Ancillary time (PLACEHOLDER constants in config.py): holes, tool changes, extra setups.
+        total_holes = max(int(hole_count or 0), int(thread_count or 0))
+        tool_changes = 3 + (1 if total_holes else 0) + (1 if thread_count else 0)  # face/rough/finish (+drill, +tap)
+        hole_time_mins = round(total_holes * settings.EST_HOLE_MIN, 2)
+        tool_change_time_mins = round(tool_changes * settings.EST_TOOL_CHANGE_SEC / 60.0, 2)
+        extra_setups = 1 if inaccessible_faces > 0 else 0
+        extra_setup_time_mins = round(extra_setups * settings.EST_SETUP_FLIP_MIN, 2)
+        ancillary_mins = round(hole_time_mins + tool_change_time_mins + extra_setup_time_mins, 2)
 
         pricing = _compute_tier_pricing(
             batch_qty=batch_qty,
@@ -860,7 +912,7 @@ def estimate_cad_part_cost(
             finished_weight_kg=finished_part_weight_kg,
             roughing_time_mins=roughing_time_mins,
             finishing_time_mins=finishing_time_mins,
-            fixture_handling_mins=fixture_handling_time_mins,
+            fixture_handling_mins=fixture_handling_time_mins + ancillary_mins,
             mat_info=mat_info,
             rates=rates,
             finish_info=finish_info,
@@ -879,7 +931,7 @@ def estimate_cad_part_cost(
                 finished_weight_kg=finished_part_weight_kg,
                 roughing_time_mins=roughing_time_mins,
                 finishing_time_mins=finishing_time_mins,
-                fixture_handling_mins=fixture_handling_time_mins,
+                fixture_handling_mins=fixture_handling_time_mins + ancillary_mins,
                 mat_info=mat_info,
                 rates=rates,
                 finish_info=finish_info,
@@ -904,7 +956,8 @@ def estimate_cad_part_cost(
         fits_weight = raw_billet_weight_kg <= rates["max_weight_kg"]
 
         dfm_notes: List[str] = []
-        if volume_method == "geometric_heuristic_62pct":
+        low_confidence = volume_method == "geometric_heuristic_62pct"
+        if low_confidence:
             dfm_notes.append(
                 "⚠️ Low Dimension Confidence: Quaoar B-Rep geometry service was unavailable or timed out; "
                 "dimensions below come from raw STEP Cartesian point bounds and may be inaccurate for assemblies "
@@ -919,15 +972,23 @@ def estimate_cad_part_cost(
         else:
             dfm_notes.append(f"✓ Machine envelope: Fits {rates['machine_type']} work envelope cleanly.")
 
-        if min_thickness < 1.2:
+        if low_confidence:
+            dfm_notes.append(
+                f"⚠️ Wall thickness NOT measured: {min_thickness} mm is a placeholder (15% of the smallest dimension), not a B-Rep result."
+            )
+            dfm_notes.append(
+                "⚠️ Accessibility / setups NOT analysed: this fallback cannot detect hidden faces, bosses or flips; confirm the setup count manually."
+            )
+        elif min_thickness < 1.2:
             dfm_notes.append(f"⚠️ Thin wall warning: Detected thickness {min_thickness} mm (< 1.2 mm). Lower feed rates required to avoid chatter.")
         else:
             dfm_notes.append(f"✓ Wall thickness: Minimum detected wall is {min_thickness} mm, suitable for standard CNC machining.")
 
-        if inaccessible_faces > 0:
-            dfm_notes.append(f"⚠️ Multi-setup / 5-Axis advisory: {inaccessible_faces} faces require additional fixture flips or 4/5-axis indexing.")
-        else:
-            dfm_notes.append("✓ Clamping & Orientations: Accessible via standard vise workholding.")
+        if not low_confidence:
+            if inaccessible_faces > 0:
+                dfm_notes.append(f"⚠️ Multi-setup / 5-Axis advisory: {inaccessible_faces} faces require additional fixture flips or 4/5-axis indexing.")
+            else:
+                dfm_notes.append("✓ Clamping & Orientations: Accessible via standard vise workholding.")
 
         ratio = round(max(dx, dy, dz) / max(0.1, min(dx, dy, dz)), 1)
         if ratio > 6.0:
@@ -938,7 +999,7 @@ def estimate_cad_part_cost(
 
         from services.analytics_tools import get_org_currency
         curr = get_org_currency()
-        return {
+        result = {
             "part_name": part_name,
             "dimensions_mm": {"dx": dx, "dy": dy, "dz": dz},
             "dimensions_inches": {
@@ -949,6 +1010,11 @@ def estimate_cad_part_cost(
             "volume_mm3": round(part_vol, 2),
             "volume_in3": round(part_vol / 16387.064, 2),
             "data_source": data_source,
+            "geometry_confidence": "low" if low_confidence else "high",
+            "estimated_fields": (
+                ["volume_mm3", "finished_weight_kg", "roughing_time", "finishing_time", "min_wall_thickness_mm", "inaccessible_faces"]
+                if low_confidence else []
+            ),
             "volume_calculation_method": volume_method,
             "wall_thickness_method": thickness_method,
             "stock_billet_mm": {"dx": stock_dx, "dy": stock_dy, "dz": stock_dz},
@@ -965,7 +1031,19 @@ def estimate_cad_part_cost(
                 "roughing": roughing_time_mins,
                 "finishing": finishing_time_mins,
                 "part_handling": fixture_handling_time_mins,
+                "holes": hole_time_mins,
+                "tool_changes": tool_change_time_mins,
+                "extra_setups": extra_setup_time_mins,
                 "total_cycle_time": pricing["total_cycle_time_mins"],
+            },
+            "time_model_placeholders": {
+                "note": "PLACEHOLDER shop figures, not measured: replace with real values (EST_* settings).",
+                "minutes_per_hole": settings.EST_HOLE_MIN,
+                "tool_change_seconds": settings.EST_TOOL_CHANGE_SEC,
+                "minutes_per_extra_setup": settings.EST_SETUP_FLIP_MIN,
+                "holes_counted": total_holes,
+                "tool_changes_assumed": tool_changes,
+                "extra_setups_assumed": extra_setups,
             },
             "cost_breakdown_per_unit": {
                 "raw_material": pricing["material_cost_per_unit"],
@@ -1000,6 +1078,14 @@ def estimate_cad_part_cost(
             "currency": curr["currency"],
             "currency_symbol": curr["currency_symbol"],
         }
+        _t_end = time.perf_counter()
+        logger.info(
+            f"CAD estimate timing for {clean_name}: source='{data_source}' "
+            f"db_geometry={_t_geo - _t0:.2f}s fetch_step={_t_fetch - _t_geo:.2f}s "
+            f"quaoar={_t_quaoar - _t_fetch:.2f}s pricing={_t_end - _t_quaoar:.2f}s total={_t_end - _t0:.2f}s"
+        )
+        _estimate_cache_put(cache_key, result)
+        return result
 
     except Exception as e:
         logger.error(f"Error in estimate_cad_part_cost: {e}")

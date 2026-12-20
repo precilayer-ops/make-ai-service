@@ -24,8 +24,8 @@ class _FakeCursor:
 
 class TestTokenCostAndAudit(unittest.IsolatedAsyncioTestCase):
     def test_estimate_cost_usd(self):
-        # 1M input + 1M output on Nova Lite = $0.06 + $0.24 = $0.30
-        self.assertEqual(estimate_cost_usd("apac.amazon.nova-lite-v1:0", 1_000_000, 1_000_000), 0.3)
+        # 1M input + 1M output on Nova Lite (Mumbai list price) = $0.071 + $0.284 = $0.355
+        self.assertEqual(estimate_cost_usd("apac.amazon.nova-lite-v1:0", 1_000_000, 1_000_000), 0.355)
         # 10k in + 2k out on Sonnet = $0.03 + $0.03 = $0.06
         self.assertEqual(estimate_cost_usd("global.anthropic.claude-sonnet-4-6", 10_000, 2_000), 0.06)
 

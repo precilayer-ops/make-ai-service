@@ -7,6 +7,7 @@ from fastapi import Header, HTTPException, Query, Security, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from config import settings
+from core.identity import set_current_user
 
 logger = logging.getLogger("make_ai_service.api.deps")
 
@@ -56,6 +57,29 @@ def decode_jwt_payload(token: str) -> Dict[str, Any]:
         )
 
 
+def _mes_user_from_token(token: str) -> Optional[Dict[str, Any]]:
+    """A MES-signed assistant token (HS256, MES_AI_JWT_KEY, claims source=mes, username, role). None when it is not one."""
+    secret = (settings.MES_AI_JWT_KEY or "").strip()
+    if not secret:
+        return None
+    token = (token or "").strip().strip('"').strip("'")
+    try:
+        payload = jwt.decode(token, secret, algorithms=["HS256"], options={"require": ["exp"]})
+    except jwt.PyJWTError:
+        return None  # not a MES token (or expired): fall through to the MAKE check, which rejects it properly
+    if payload.get("source") != "mes" or not payload.get("username"):
+        return None
+    return {
+        "id": "mes:" + str(payload["username"]),
+        "email": payload.get("email", ""),
+        "userType": "mes",
+        "role": str(payload.get("role") or "").lower(),
+        "username": str(payload["username"]),
+        "name": payload.get("name", ""),
+        "source": "mes",
+    }
+
+
 async def get_current_user(
     credentials: Optional[HTTPAuthorizationCredentials] = Security(security),
     user_id_query: Optional[str] = Query(default=None, alias="user_id"),
@@ -66,6 +90,10 @@ async def get_current_user(
     Extracts claims from verified Bearer JWT payload, with development-only fallbacks when unauthenticated.
     """
     if credentials and credentials.credentials:
+        mes_user = _mes_user_from_token(credentials.credentials)
+        if mes_user:
+            set_current_user(mes_user)
+            return mes_user
         payload = decode_jwt_payload(credentials.credentials)
         user_type = payload.get("userType") or payload.get("role")
 
@@ -90,22 +118,29 @@ async def get_current_user(
                 detail="Invalid authorization token: missing user identifier claim.",
             )
 
-        return {
+        user = {
             "id": user_id,
             "email": payload.get("email", ""),
             "userType": "admin",
             "name": payload.get("name", ""),
+            "source": "make",
         }
+        set_current_user(user)
+        return user
 
     # Development-only fallbacks (strictly blocked in non-development environments)
     if settings.ENVIRONMENT.lower() == "development":
         fallback_id = x_user_id or user_id_query or "default_user"
-        return {
+        user = {
             "id": fallback_id,
             "email": "",
             "userType": "admin",
             "name": f"Dev User ({fallback_id})",
+            "username": fallback_id,  # lets "my ..." questions be tried locally with X-User-Id: anil_yadav
+            "source": "dev",
         }
+        set_current_user(user)
+        return user
 
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,

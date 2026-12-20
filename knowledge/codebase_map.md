@@ -2,6 +2,8 @@
 
 Use this map before calling `search_codebase` so you target the **exact repository and file** instead of scanning all files.
 
+> Repo names are matched by alias, ignoring the `erp-` / `8xp_ndcs_` prefixes and `-`/`_` differences: `erp-make-backend` = `8xp_ndcs_make_backend`, `erp-sc-backend` = `8xp_ndcs_sc_backend`, `quaoar-app` = `8xp_ndcs_quaoar_app`.
+
 ## 1. Quoting, Auto-Pricing & Manual Review
 - **Backend Quoting & Review Gates:** `erp-make-backend` -> `controllers/commanController.js`, `controllers/commonQuotationController.js`
 - **Frontend Cost Calculators:** `erp-make-frontend` -> `src/Admin/CostCalculator/CostCalculator.jsx`, `src/Admin/Orders/AdminQuote.js`

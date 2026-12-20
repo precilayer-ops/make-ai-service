@@ -28,7 +28,7 @@
   * `isSent` (`Boolean`, default `false`), `isCancelled` (`Boolean`, default `false`), `isActive` (`Boolean`, default `true`), `isLogged` (`Boolean`, default `false`), `isEmailSent` (`Boolean`, default `false`), `isInvalidFiles` (`Boolean`, default `false`), `isRepeatOrderQuotation` (`Boolean`, default `false`), `isTargetCostActivated` (`Boolean`, default `false`), `isUpdatedByAdmin` (`Boolean`, default `false`), `isManualReviewRequiredAutomatedProcess` (`Boolean`, default `false`).
   * `quotationOutcome` (`String`, enum: `"WON"`, `"HOLD"`, `"LOST"`, no default), `quotationOutcomeReason` (`String`), `quotationOutcomeRemarks` (`String`).
 * **Key Top-Level Fields:**
-  * `RefId` (`String`): Quote identifier (e.g., `Q_17AC-V-0`).
+  * `RefId` (`String`): Quote identifier, e.g. `48GN` or `17AC`. **One quotation = one `RefId`.** Every revision of a quotation is a separate document with the same `RefId` and its own `version` number (0, 1, 2, ...). Example: `9GN` has 6 version documents but is ONE quotation. Always count distinct `RefId` when asked how many quotations there are; the document count is the number of versions. Sales orders created from a quote get their own reference, `S<RefId> V-<version>` (e.g. `S28GN V-0`) in `checkouts`.
   * `version` (`Number`), `projectName` (`String`), `selectedProcess` (`Number`, default `0`), `selectedShipMethod` (`Number`, default `3`).
   * `userId` (`ObjectId` → `users._id`): Customer buyer.
   * **`adminOwnerId` (`String`, default `""`)**: Assigned Sales Owner (`users._id` stored as **String**, NOT ObjectId).

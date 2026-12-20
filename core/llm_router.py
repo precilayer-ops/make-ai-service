@@ -1,18 +1,35 @@
 import asyncio
+import threading
 import inspect
 import json
 import logging
 import os
 import re
 import time
+import typing
 from typing import Any, AsyncGenerator, Callable, Dict, List, Optional, Tuple, Union, get_args, get_origin
 
 import boto3
+from botocore.config import Config as BotoConfig
 from botocore.exceptions import BotoCoreError, ClientError
 
 from config import settings
-from core.prompts import UPLOAD_DIR, get_system_instruction_async
+from core.guardrails import (
+    refusal_reply,
+    StreamSanitizer,
+    is_out_of_scope,
+    latest_user_text,
+    sanitize_text,
+    earlier_user_texts,
+    should_force_tool,
+    wants_technical,
+)
+from core.intent import followup_note, nc_context, resolve_intent, select_tools
+from core.progress import BACKUP_MODEL, CORRECTING, READING, START, StatusTracker, tool_status
+from core.verify import VERIFY_INTENTS, check_answer, closing_note, repair_notice
+from core.prompts import UPLOAD_DIR, get_system_instruction_async, today_note
 from schemas.chat import ChatMessage, ChatResponse
+from core.access import denied_tool_reply, filter_tools
 from services.analytics_tools import ERP_ANALYTICS_TOOLS
 
 logger = logging.getLogger("make_ai_service.llm_router")
@@ -43,6 +60,26 @@ def _json_type_for_annotation(annotation: Any) -> str:
     return "string"
 
 
+def _param_docs(fn: Callable[..., Any]) -> Dict[str, str]:
+    """Parameter descriptions from the 'Args:' block of a tool's docstring."""
+    doc = inspect.getdoc(fn) or ""
+    m = re.search(r"^Args:\s*$", doc, re.M)
+    if not m:
+        return {}
+    out: Dict[str, str] = {}
+    current = None
+    for line in doc[m.end():].splitlines():
+        if re.match(r"^(Returns|Raises|Example)", line):
+            break
+        pm = re.match(r"^\s+(\w+)(?:\s*\([^)]*\))?:\s*(.*)$", line)
+        if pm:
+            current = pm.group(1)
+            out[current] = pm.group(2).strip()
+        elif current and line.strip():
+            out[current] += " " + line.strip()
+    return {k: v[:300] for k, v in out.items()}
+
+
 def build_bedrock_tool_config(tools: List[Callable[..., Any]]) -> Tuple[Dict[str, Any], Dict[str, Callable[..., Any]]]:
     """Convert Python tool callables into AWS Bedrock Converse toolConfig specs + lookup map."""
     tool_specs: List[Dict[str, Any]] = []
@@ -53,9 +90,14 @@ def build_bedrock_tool_config(tools: List[Callable[..., Any]]) -> Tuple[Dict[str
         properties: Dict[str, Any] = {}
         required: List[str] = []
 
+        param_docs = _param_docs(fn)
+        try:
+            hints = typing.get_type_hints(fn)  # resolves string annotations from `from __future__ import annotations`
+        except Exception:
+            hints = {}
         for param_name, param in sig.parameters.items():
-            json_type = _json_type_for_annotation(param.annotation)
-            properties[param_name] = {"type": json_type, "description": param_name.replace("_", " ")}
+            json_type = _json_type_for_annotation(hints.get(param_name, param.annotation))
+            properties[param_name] = {"type": json_type, "description": param_docs.get(param_name) or param_name.replace("_", " ")}
             if param.default is inspect.Parameter.empty:
                 required.append(param_name)
 
@@ -219,7 +261,7 @@ def select_bedrock_models(
     if needs_engineering:
         candidates = [settings.BEDROCK_ENG_MODEL, settings.BEDROCK_FAST_MODEL, settings.BEDROCK_FALLBACK_MODEL]
     else:
-        candidates = [settings.BEDROCK_FAST_MODEL, settings.BEDROCK_FALLBACK_MODEL, settings.BEDROCK_ENG_MODEL]
+        candidates = [settings.BEDROCK_FAST_MODEL, settings.BEDROCK_ENG_MODEL, settings.BEDROCK_FALLBACK_MODEL]
 
     return "bedrock", list(dict.fromkeys(c for c in candidates if c))
 
@@ -228,7 +270,7 @@ def _execute_tool(registry: Dict[str, Callable[..., Any]], name: str, tool_input
     """Run a registered read-only Python tool safely and serialize JSON result for Bedrock."""
     fn = registry.get(name)
     if fn is None:
-        return json.dumps({"error": f"Unknown tool '{name}'"})
+        return json.dumps(denied_tool_reply(name) or {"error": f"Unknown tool '{name}'"})
     try:
         res = fn(**(tool_input or {}))
         out = json.dumps(res, default=str)
@@ -242,6 +284,158 @@ def _execute_tool(registry: Dict[str, Callable[..., Any]], name: str, tool_input
     except Exception as e:
         logger.warning(f"Tool '{name}' failed: {e}")
         return json.dumps({"error": str(e)})
+
+
+_CACHE_POINT = {"cachePoint": {"type": "default"}}
+
+
+def _supports_prompt_cache(model_id: str) -> bool:
+    """Only Claude profiles get cachePoint blocks; others may reject them and trigger failover."""
+    return "anthropic" in (model_id or "").lower()
+
+
+def _system_blocks(sys_prompt: str, model_id: str) -> List[Dict[str, Any]]:
+    blocks: List[Dict[str, Any]] = [{"text": sys_prompt}]
+    if _supports_prompt_cache(model_id):
+        blocks.append(_CACHE_POINT)
+    return blocks
+
+
+def _tool_config_for(
+    tool_config: Optional[Dict[str, Any]], model_id: str, force_tool: bool = False
+) -> Optional[Dict[str, Any]]:
+    """Per-model tool config: cache marker on Claude, and optionally force a tool call this round."""
+    if tool_config is None:
+        return None
+    cfg = tool_config
+    if _supports_prompt_cache(model_id):
+        cfg = {**cfg, "tools": [*cfg["tools"], _CACHE_POINT]}
+    if force_tool:
+        cfg = {**cfg, "toolChoice": {"any": {}}}
+    return cfg
+
+
+def _max_tokens_for(model_id: str) -> int:
+    """Claude profiles allow longer answers; Nova stays at the 4096 limit it is known to accept."""
+    return 8192 if _supports_prompt_cache(model_id) else 4096
+
+
+_SHORT_RETRY = (
+    "Your last reply used up the length limit without giving an answer. Answer the question now in a short, direct "
+    "reply (a few lines or a short list), without repeating yourself."
+)
+_CODE_NUDGE = (
+    "You have not read the source code for this yet. Call find_in_code for this feature, then read_code_file on the "
+    "best matching backend file, and answer only from what you read. If nothing relevant is found, say you could not verify it."
+)
+_CODE_READ_TOOLS = {"read_code_file"}
+_EMPTY_ANSWER = "I couldn't produce an answer to that. Please rephrase the question or add a little more detail."
+
+
+def _add_user_text(msgs: List[Dict[str, Any]], text: str) -> None:
+    """Add user text without breaking role alternation or leaving an empty message.
+
+    If the last message is already from the user (the model's reply was empty and was not stored),
+    the text is merged into it instead of creating a second consecutive user message.
+    """
+    if msgs and msgs[-1].get("role") == "user":
+        msgs[-1] = {**msgs[-1], "content": list(msgs[-1].get("content") or []) + [{"text": text}]}
+    else:
+        msgs.append({"role": "user", "content": [{"text": text}]})
+
+
+def _valid_blocks(content: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Drop tool calls with no name: Bedrock rejects them when they are sent back in the history."""
+    return [b for b in content if "toolUse" not in b or (b["toolUse"].get("name") or "").strip()]
+_BUDGET_NOTICE = "Your tool budget is used up. Do not call any more tools: answer the user now, in plain business language, from what you have read. Say what you could not verify."
+
+
+def _with_budget_notice(tool_results: List[Dict[str, Any]], round_idx: int) -> List[Dict[str, Any]]:
+    """Before the final model round, tell the model to stop calling tools and answer."""
+    if round_idx >= _MAX_TOOL_ROUNDS - 2:
+        return tool_results + [{"text": _BUDGET_NOTICE}]
+    return tool_results
+
+
+def _needs_code_read(require_code: bool, nudged: bool, tool_names: List[str], round_idx: int) -> bool:
+    """True when a how-it-works answer is about to be given without any source file having been read."""
+    return require_code and not nudged and round_idx < _MAX_TOOL_ROUNDS - 1 and not (_CODE_READ_TOOLS & set(tool_names))
+
+
+_TRUNCATION_NOTICE = "\n\n_⚠️ This answer hit the length limit and was cut off. Ask me to continue and I'll pick up where it stopped._"
+
+
+async def _execute_tool_uses(
+    registry: Dict[str, Callable[..., Any]],
+    tool_uses: List[Dict[str, Any]],
+    usage_totals: Dict[str, Any],
+    seen_calls: Optional[set] = None,
+) -> List[Dict[str, Any]]:
+    """Run all tool calls requested in one model turn concurrently and build toolResult blocks.
+
+    An identical repeat of an earlier call (same tool and input) is not re-run: weak models sometimes
+    loop on the same lookup, so they get a note to answer from the result they already have.
+    """
+    seen = seen_calls if seen_calls is not None else set()
+
+    async def _run(tu: Dict[str, Any]) -> str:
+        key = (tu["name"], json.dumps(tu.get("input") or {}, sort_keys=True, default=str))
+        if key in seen:
+            return json.dumps({"note": "You already made this exact call; its result is earlier in the conversation. "
+                                       "Answer the user now using that result, or state what could not be found."})
+        seen.add(key)
+        usage_totals["tool_calls_count"] += 1
+        usage_totals["tool_names"].append(tu["name"])
+        return await asyncio.to_thread(_execute_tool, registry, tu["name"], tu.get("input") or {})
+
+    results = await asyncio.gather(*[_run(tu) for tu in tool_uses])
+    return [
+        {"toolResult": {"toolUseId": tu["toolUseId"], "content": [{"text": res}]}}
+        for tu, res in zip(tool_uses, results)
+    ]
+
+
+async def _iter_bedrock_stream(client: Any, stream_kwargs: Dict[str, Any]) -> AsyncGenerator[Dict[str, Any], None]:
+    """Yield ConverseStream events as they arrive instead of waiting for the whole response.
+
+    If the consumer stops (user pressed Stop, page closed) the reader thread is told to quit, so the model stops
+    generating and no more tokens are billed.
+    """
+    loop = asyncio.get_running_loop()
+    queue: asyncio.Queue = asyncio.Queue()
+    end = object()
+    stop = threading.Event()
+
+    def pump() -> None:
+        resp = None
+        try:
+            resp = client.converse_stream(**stream_kwargs)
+            for ev in resp.get("stream", []):
+                if stop.is_set():
+                    break
+                loop.call_soon_threadsafe(queue.put_nowait, ev)
+        except Exception as e:  # surfaced to the consumer below
+            loop.call_soon_threadsafe(queue.put_nowait, e)
+        finally:
+            closer = getattr(resp.get("stream"), "close", None) if isinstance(resp, dict) else None
+            if stop.is_set() and callable(closer):
+                try:
+                    closer()
+                except Exception:  # noqa: BLE001
+                    pass
+            loop.call_soon_threadsafe(queue.put_nowait, end)
+
+    loop.run_in_executor(None, pump)
+    try:
+        while True:
+            item = await queue.get()
+            if item is end:
+                return
+            if isinstance(item, Exception):
+                raise item
+            yield item
+    finally:
+        stop.set()
 
 
 class LLMRouter:
@@ -270,6 +464,11 @@ class LLMRouter:
             if settings.BEDROCK_AWS_ACCESS_KEY_ID and settings.BEDROCK_AWS_SECRET_ACCESS_KEY:
                 kwargs["aws_access_key_id"] = settings.BEDROCK_AWS_ACCESS_KEY_ID
                 kwargs["aws_secret_access_key"] = settings.BEDROCK_AWS_SECRET_ACCESS_KEY
+            kwargs["config"] = BotoConfig(
+                read_timeout=settings.BEDROCK_READ_TIMEOUT_S,
+                connect_timeout=settings.BEDROCK_CONNECT_TIMEOUT_S,
+                retries={"max_attempts": settings.BEDROCK_MAX_ATTEMPTS, "mode": "adaptive"},
+            )
             self._bedrock_client = boto3.client("bedrock-runtime", **kwargs)
         return self._bedrock_client
 
@@ -281,11 +480,14 @@ class LLMRouter:
         temperature: float,
         tool_config: Dict[str, Any],
         registry: Dict[str, Callable[..., Any]],
+        force_tool: bool = False,
+        require_code: bool = False,
+        intent: str = "unknown",
     ) -> Tuple[str, str, Dict[str, Any]]:
         """Execute multi-round Bedrock Converse tool-calling loop and accumulate token usage."""
         client = self.bedrock_client
         working_msgs = list(messages)
-        infer_cfg = {"temperature": temperature, "maxTokens": 4096}
+        infer_cfg = {"temperature": temperature, "maxTokens": _max_tokens_for(model_id)}
         usage_totals: Dict[str, Any] = {
             "input_tokens": 0,
             "output_tokens": 0,
@@ -294,15 +496,21 @@ class LLMRouter:
             "tool_names": [],
         }
 
-        for _ in range(_MAX_TOOL_ROUNDS):
+        seen_calls: set = set()
+        nudged = False
+        repaired = False
+        retried_empty_cut = False
+        force_next = False
+        for round_idx in range(_MAX_TOOL_ROUNDS):
             converse_kwargs: Dict[str, Any] = {
                 "modelId": model_id,
                 "messages": working_msgs,
-                "system": [{"text": system_prompt}],
+                "system": _system_blocks(system_prompt, model_id),
                 "inferenceConfig": infer_cfg,
             }
             if tool_config is not None:
-                converse_kwargs["toolConfig"] = tool_config
+                converse_kwargs["toolConfig"] = _tool_config_for(tool_config, model_id, (force_tool and round_idx == 0) or force_next)
+            force_next = False
             resp = await asyncio.to_thread(client.converse, **converse_kwargs)
             u = resp.get("usage") or {}
             in_t = int(u.get("inputTokens") or 0)
@@ -313,34 +521,51 @@ class LLMRouter:
             usage_totals["total_tokens"] += tot_t
 
             out_msg = resp.get("output", {}).get("message", {})
+            if out_msg.get("content"):
+                out_msg = {**out_msg, "content": _valid_blocks(out_msg["content"])}
             stop_reason = resp.get("stopReason", "end_turn")
-            working_msgs.append(out_msg)
+            if any("toolUse" in b for b in out_msg.get("content", [])):
+                stop_reason = "tool_use"  # some models (Mistral) report max_tokens alongside a complete tool call
+            elif stop_reason == "tool_use":
+                stop_reason = "end_turn"  # the only tool call was invalid and dropped
+            if out_msg.get("content"):
+                working_msgs.append(out_msg)  # an empty reply is never stored: Bedrock rejects empty messages
+
+            if stop_reason != "tool_use" and _needs_code_read(require_code, nudged, usage_totals["tool_names"], round_idx):
+                nudged, force_next = True, True
+                _add_user_text(working_msgs, _CODE_NUDGE)
+                continue
 
             if stop_reason != "tool_use":
                 texts = [b["text"] for b in out_msg.get("content", []) if "text" in b]
                 raw_text = "\n".join(texts).strip()
                 clean_text = re.sub(r"<thinking>.*?</thinking>\s*", "", raw_text, flags=re.DOTALL).strip()
+                if stop_reason == "max_tokens" and not clean_text and not retried_empty_cut and round_idx < _MAX_TOOL_ROUNDS - 1:
+                    retried_empty_cut = True  # ran out of room without saying anything: ask once for a short direct reply
+                    logger.info("Model hit the length limit with no answer; retrying once with a short-answer request")
+                    _add_user_text(working_msgs, _SHORT_RETRY)
+                    continue
+                refs, amounts = check_answer(clean_text, working_msgs, len(messages), usage_totals["tool_names"], intent) if tool_config is not None else ([], [])
+                if (refs or amounts) and not repaired and round_idx < _MAX_TOOL_ROUNDS - 1:
+                    repaired = True
+                    usage_totals["verify_flags"] = refs + amounts
+                    logger.info(f"Answer verification flagged {refs + amounts}; asking the model to correct it")
+                    _add_user_text(working_msgs, repair_notice(refs, amounts))
+                    force_next = not usage_totals["tool_names"]  # nothing was looked up: make the model look it up
+                    continue
+                if refs:
+                    clean_text += closing_note(refs)
+                if stop_reason == "max_tokens":
+                    clean_text += _TRUNCATION_NOTICE
+                if not clean_text.strip() or clean_text.strip() == "(no content)":
+                    clean_text = _EMPTY_ANSWER
                 return clean_text, stop_reason, usage_totals
 
-            tool_results = []
-            for block in out_msg.get("content", []):
-                if "toolUse" not in block:
-                    continue
-                tu = block["toolUse"]
-                usage_totals["tool_calls_count"] += 1
-                usage_totals["tool_names"].append(tu["name"])
-                result_str = await asyncio.to_thread(
-                    _execute_tool, registry, tu["name"], tu.get("input") or {}
-                )
-                tool_results.append({
-                    "toolResult": {
-                        "toolUseId": tu["toolUseId"],
-                        "content": [{"text": result_str}],
-                    }
-                })
-            working_msgs.append({"role": "user", "content": tool_results})
+            tool_uses = [b["toolUse"] for b in out_msg.get("content", []) if "toolUse" in b]
+            tool_results = await _execute_tool_uses(registry, tool_uses, usage_totals, seen_calls)
+            working_msgs.append({"role": "user", "content": _with_budget_notice(tool_results, round_idx)})
 
-        return "Reached maximum tool execution rounds without a final response.", "max_tokens", usage_totals
+        return _EMPTY_ANSWER, "max_tokens", usage_totals
 
     async def generate_chat(
         self,
@@ -354,6 +579,17 @@ class LLMRouter:
     ) -> ChatResponse:
         """Route a synchronous chat request to Amazon Bedrock (or Gemini fallback)."""
         start_time = time.perf_counter()
+        user_text = latest_user_text(prompt, messages)
+        if is_out_of_scope(user_text):
+            return ChatResponse(
+                text=refusal_reply(user_text),
+                model="guardrail",
+                finish_reason="GUARDRAIL",
+                latency_ms=round((time.perf_counter() - start_time) * 1000, 2),
+                instance=settings.INSTANCE_NAME,
+            )
+        intent = "unknown" if disable_tools else resolve_intent(user_text, earlier_user_texts(prompt, messages))
+        force_tool = should_force_tool(user_text, intent)
         converse_msgs, has_media = await asyncio.to_thread(_normalize_bedrock_messages, prompt, messages)
         provider, candidates = select_bedrock_models(
             prompt=prompt,
@@ -364,21 +600,27 @@ class LLMRouter:
         )
 
         if provider == "bedrock" and self.is_bedrock_configured():
-            sys_prompt = system_instruction or await get_system_instruction_async()
+            sys_prompt = (system_instruction or await get_system_instruction_async()) + today_note()
+            if not disable_tools:
+                sys_prompt += followup_note(user_text, earlier_user_texts(prompt, messages))
             if disable_tools:
                 tool_config, registry = None, {}
             else:
-                tool_config, registry = build_bedrock_tool_config(ERP_ANALYTICS_TOOLS)
+                logger.info(f"Chat intent={intent}")
+                allowed_tools, access_note = filter_tools(select_tools(intent, ERP_ANALYTICS_TOOLS, nc_context(user_text, earlier_user_texts(prompt, messages))))
+                sys_prompt += access_note
+                tool_config, registry = build_bedrock_tool_config(allowed_tools)
             temp_val = float(temperature if temperature is not None else 0.2)
             last_err: Optional[Exception] = None
 
             for m_id in candidates:
                 try:
                     text, stop_reason, usage_totals = await self._run_bedrock_converse(
-                        m_id, converse_msgs, sys_prompt, temp_val, tool_config, registry
+                        m_id, converse_msgs, sys_prompt, temp_val, tool_config, registry,
+                        force_tool=force_tool, require_code=(intent == "app_howto"), intent=intent,
                     )
                     return ChatResponse(
-                        text=text,
+                        text=sanitize_text(text, wants_technical(user_text)),
                         model=m_id,
                         finish_reason=stop_reason.upper(),
                         latency_ms=round((time.perf_counter() - start_time) * 1000, 2),
@@ -391,7 +633,7 @@ class LLMRouter:
                     )
                 except (ClientError, BotoCoreError, Exception) as e:
                     last_err = e
-                    logger.warning(f"Bedrock profile '{m_id}' failed ({e}); trying next candidate...")
+                    logger.warning(f"Bedrock profile '{m_id}' failed ({type(e).__name__}: {e}); trying next candidate...")
 
             if last_err is not None:
                 raise last_err
@@ -409,6 +651,15 @@ class LLMRouter:
         disable_tools: bool = False,
     ) -> AsyncGenerator[str, None]:
         """Stream SSE chunks from Amazon Bedrock ConverseStream with automatic tool execution & Gemini fallback."""
+        user_text = latest_user_text(prompt, messages)
+        if is_out_of_scope(user_text):
+            yield f"data: {json.dumps({'text': refusal_reply(user_text), 'done': False})}\n\n"
+            yield f"data: {json.dumps({'text': '', 'done': True, 'model': 'guardrail'})}\n\n"
+            return
+        tracker = StatusTracker()
+        yield tracker.next(START)  # first sign of life, before any setup work
+        intent = "unknown" if disable_tools else resolve_intent(user_text, earlier_user_texts(prompt, messages))
+        force_tool = should_force_tool(user_text, intent)
         converse_msgs, has_media = await asyncio.to_thread(_normalize_bedrock_messages, prompt, messages)
         provider, candidates = select_bedrock_models(
             prompt=prompt,
@@ -419,13 +670,21 @@ class LLMRouter:
         )
 
         if provider == "bedrock" and self.is_bedrock_configured():
-            sys_prompt = system_instruction or await get_system_instruction_async()
+            sys_prompt = (system_instruction or await get_system_instruction_async()) + today_note()
+            if not disable_tools:
+                sys_prompt += followup_note(user_text, earlier_user_texts(prompt, messages))
             if disable_tools:
                 tool_config, registry = None, {}
             else:
-                tool_config, registry = build_bedrock_tool_config(ERP_ANALYTICS_TOOLS)
+                logger.info(f"Chat intent={intent}")
+                allowed_tools, access_note = filter_tools(select_tools(intent, ERP_ANALYTICS_TOOLS, nc_context(user_text, earlier_user_texts(prompt, messages))))
+                sys_prompt += access_note
+                tool_config, registry = build_bedrock_tool_config(allowed_tools)
+            require_code = intent == "app_howto"
+            verify_on = intent in VERIFY_INTENTS and tool_config is not None
             temp_val = float(temperature if temperature is not None else 0.2)
             client = self.bedrock_client
+            allow_technical = wants_technical(user_text)
 
             for m_id in candidates:
                 yielded_any = False
@@ -437,24 +696,33 @@ class LLMRouter:
                     "tool_calls_count": 0,
                     "tool_names": [],
                 }
+                seen_calls: set = set()
+                sanitizer = StreamSanitizer(allow_technical)
+                nudged = False
+                repaired = False
+                retried_empty_cut = False
+                force_next = False
                 try:
-                    for _ in range(_MAX_TOOL_ROUNDS):
+                    for round_idx in range(_MAX_TOOL_ROUNDS):
                         stream_kwargs: Dict[str, Any] = {
                             "modelId": m_id,
                             "messages": working_msgs,
-                            "system": [{"text": sys_prompt}],
-                            "inferenceConfig": {"temperature": temp_val, "maxTokens": 4096},
+                            "system": _system_blocks(sys_prompt, m_id),
+                            "inferenceConfig": {"temperature": temp_val, "maxTokens": _max_tokens_for(m_id)},
                         }
                         if tool_config is not None:
-                            stream_kwargs["toolConfig"] = tool_config
-                        resp = await asyncio.to_thread(client.converse_stream, **stream_kwargs)
-                        stream_events = await asyncio.to_thread(lambda r=resp: list(r.get("stream", [])))
+                            stream_kwargs["toolConfig"] = _tool_config_for(tool_config, m_id, (force_tool and round_idx == 0) or force_next)
+                        force_next = False
+                        # How-it-works answers are held until we know source code was read (else we send the model back).
+                        hold_code = require_code and not nudged and not (_CODE_READ_TOOLS & set(usage_totals["tool_names"]))
+                        # Live-data answers are held until checked against the tool results (see core/verify.py).
+                        hold = hold_code or verify_on
+                        held: List[str] = []
                         assistant_blocks: List[Dict[str, Any]] = []
                         active_blocks: Dict[int, Dict[str, Any]] = {}
-                        round_text_chunks: List[str] = []
                         stop_reason = "end_turn"
 
-                        for ev in stream_events:
+                        async for ev in _iter_bedrock_stream(client, stream_kwargs):
                             if "contentBlockStart" in ev:
                                 idx = ev["contentBlockStart"]["contentBlockIndex"]
                                 start_info = ev["contentBlockStart"].get("start", {})
@@ -473,7 +741,13 @@ class LLMRouter:
                                 if "text" in delta:
                                     txt = delta["text"]
                                     active_blocks.setdefault(idx, {"type": "text", "text": ""})["text"] += txt
-                                    round_text_chunks.append(txt)
+                                    if hold:
+                                        held.append(txt)
+                                    else:
+                                        safe = sanitizer.feed(txt)
+                                        if safe:
+                                            yielded_any = True
+                                            yield f"data: {json.dumps({'text': safe, 'done': False})}\n\n"
                                 elif "toolUse" in delta:
                                     active_blocks.setdefault(idx, {"type": "toolUse", "input_str": ""})["input_str"] += delta["toolUse"].get("input", "")
                             elif "contentBlockStop" in ev:
@@ -482,7 +756,7 @@ class LLMRouter:
                                 if blk:
                                     if blk["type"] == "text" and blk["text"]:
                                         assistant_blocks.append({"text": blk["text"]})
-                                    elif blk["type"] == "toolUse":
+                                    elif blk["type"] == "toolUse" and (blk.get("name") or "").strip():
                                         raw_in = blk.get("input_str", "").strip()
                                         parsed_in = json.loads(raw_in) if raw_in else {}
                                         assistant_blocks.append({
@@ -505,33 +779,61 @@ class LLMRouter:
 
                         if assistant_blocks:
                             working_msgs.append({"role": "assistant", "content": assistant_blocks})
+                            if any("toolUse" in b for b in assistant_blocks):
+                                stop_reason = "tool_use"  # see converse path: tool call wins over a max_tokens report
+                            elif stop_reason == "tool_use":
+                                stop_reason = "end_turn"
+
+                        if stop_reason != "tool_use" and hold_code and _needs_code_read(require_code, nudged, usage_totals["tool_names"], round_idx):
+                            nudged, force_next = True, True
+                            _add_user_text(working_msgs, _CODE_NUDGE)
+                            if line := tracker.next(READING):
+                                yield line
+                            continue
+
+                        if stop_reason == "max_tokens" and not "".join(held).strip() and not retried_empty_cut and round_idx < _MAX_TOOL_ROUNDS - 1:
+                            retried_empty_cut = True  # ran out of room without saying anything: ask once for a short direct reply
+                            logger.info("Model hit the length limit with no answer; retrying once with a short-answer request")
+                            _add_user_text(working_msgs, _SHORT_RETRY)
+                            continue
+
+                        refs: List[str] = []
+                        if stop_reason != "tool_use" and verify_on:
+                            refs, amounts = check_answer("".join(held), working_msgs, len(converse_msgs), usage_totals["tool_names"], intent)
+                            if (refs or amounts) and not repaired and round_idx < _MAX_TOOL_ROUNDS - 1:
+                                repaired = True
+                                usage_totals["verify_flags"] = refs + amounts
+                                logger.info(f"Answer verification flagged {refs + amounts}; asking the model to correct it")
+                                _add_user_text(working_msgs, repair_notice(refs, amounts))
+                                force_next = not usage_totals["tool_names"]
+                                if line := tracker.next(CORRECTING):
+                                    yield line
+                                continue
 
                         if stop_reason != "tool_use":
-                            # Only stream text to the user on the final answer round (drops pre-tool internal narration).
-                            for txt in round_text_chunks:
-                                yielded_any = True
-                                yield f"data: {json.dumps({'text': txt, 'done': False})}\n\n"
-                            yield f"data: {json.dumps({'text': '', 'done': True, 'model': m_id, 'usage': usage_totals})}\n\n"
+                            for txt in held:
+                                safe = sanitizer.feed(txt)
+                                if safe:
+                                    yielded_any = True
+                                    yield f"data: {json.dumps({'text': safe, 'done': False})}\n\n"
+                            tail = sanitizer.flush()
+                            if tail:
+                                yield f"data: {json.dumps({'text': tail, 'done': False})}\n\n"
+                            if refs:
+                                yield f"data: {json.dumps({'text': closing_note(refs), 'done': False})}\n\n"
+                            if stop_reason == "max_tokens":
+                                yield f"data: {json.dumps({'text': _TRUNCATION_NOTICE, 'done': False})}\n\n"
+                            yield f"data: {json.dumps({'text': '', 'done': True, 'model': m_id, 'usage': usage_totals, 'truncated': stop_reason == 'max_tokens'})}\n\n"
                             return
 
-                        tool_results = []
-                        for blk in assistant_blocks:
-                            if "toolUse" not in blk:
-                                continue
-                            tu = blk["toolUse"]
-                            usage_totals["tool_calls_count"] += 1
-                            usage_totals["tool_names"].append(tu["name"])
-                            result_str = await asyncio.to_thread(
-                                _execute_tool, registry, tu["name"], tu.get("input") or {}
-                            )
-                            tool_results.append({
-                                "toolResult": {
-                                    "toolUseId": tu["toolUseId"],
-                                    "content": [{"text": result_str}],
-                                }
-                            })
-                        working_msgs.append({"role": "user", "content": tool_results})
+                        tool_uses = [blk["toolUse"] for blk in assistant_blocks if "toolUse" in blk]
+                        for label in dict.fromkeys(tool_status(tu["name"]) for tu in tool_uses):
+                            if line := tracker.next(label):
+                                yield line
+                        tool_results = await _execute_tool_uses(registry, tool_uses, usage_totals, seen_calls)
+                        working_msgs.append({"role": "user", "content": _with_budget_notice(tool_results, round_idx)})
 
+                    yield f"data: {json.dumps({'text': _EMPTY_ANSWER, 'done': False})}\n\n"
                     yield f"data: {json.dumps({'text': '', 'done': True, 'model': m_id, 'usage': usage_totals})}\n\n"
                     return
 
@@ -540,7 +842,9 @@ class LLMRouter:
                         logger.error(f"Bedrock mid-stream error on {m_id}: {e}")
                         yield f"data: {json.dumps({'error': str(e), 'done': True, 'model': m_id})}\n\n"
                         return
-                    logger.warning(f"Bedrock stream profile '{m_id}' failed ({e}); failing over...")
+                    logger.warning(f"Bedrock stream profile '{m_id}' failed ({type(e).__name__}: {e}); failing over...")
+                    if line := tracker.next(BACKUP_MODEL):
+                        yield line
 
         yield f"data: {json.dumps({'error': 'AWS Bedrock is not configured or all model profiles failed.', 'done': True})}\n\n"
 

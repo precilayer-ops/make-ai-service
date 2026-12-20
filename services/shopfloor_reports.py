@@ -1,0 +1,865 @@
+"""Shop-floor reports with period, machine and reason filters (read-only, MES database).
+
+Answers questions like "downtime for UMC500 in November", "breakdowns this month", "PM due this week",
+"scrap rate last month", "NCR trend by month". Periods are plain words ("this week", "last month", "2026-11",
+"november", "last 30 days"); machines are codes or names ("VMC-1", "HAAS UMC500").
+"""
+
+import calendar
+import logging
+import re
+from collections import defaultdict
+from datetime import datetime, timedelta
+from typing import Any, Dict, List, Optional, Tuple
+
+from core.db import serialize_mongo
+from core.identity import current_user, is_me, operator_names
+from services.mes_tools import _mes_error_response, get_mes_db, resolve_machine_codes
+
+logger = logging.getLogger("make_ai_service.shopfloor")
+
+_MONTHS = {m.lower(): i for i, m in enumerate(calendar.month_name) if m}
+_MONTHS.update({m.lower(): i for i, m in enumerate(calendar.month_abbr) if m})
+
+
+def _day(d: datetime) -> datetime:
+    return datetime(d.year, d.month, d.day)
+
+
+def _month_bounds(year: int, month: int) -> Tuple[datetime, datetime]:
+    start = datetime(year, month, 1)
+    return start, datetime(year + (month == 12), (month % 12) + 1, 1)
+
+
+def parse_period(text: Optional[str], today: Optional[datetime] = None) -> Tuple[Optional[datetime], Optional[datetime], str]:
+    """(start, end exclusive, label) for a plain-words period. (None, None, 'all time') when empty or not understood."""
+    t = (text or "").strip().lower()
+    now = _day(today or datetime.utcnow())
+    if not t or t in ("all", "all time", "ever", "overall"):
+        return None, None, "all time"
+    if t == "today":
+        return now, now + timedelta(days=1), "today"
+    if t == "yesterday":
+        return now - timedelta(days=1), now, "yesterday"
+    if t == "tomorrow":
+        return now + timedelta(days=1), now + timedelta(days=2), "tomorrow"
+    wd = re.match(r"^(this |next |coming |on )?(monday|tuesday|wednesday|thursday|friday|saturday|sunday)$", t)
+    if wd:  # "saturday" / "this saturday" = the next one (today counts); "next saturday" = the one in next week
+        target = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"].index(wd.group(2))
+        if (wd.group(1) or "").strip() == "next":
+            day = now - timedelta(days=now.weekday()) + timedelta(days=7 + target)
+        else:
+            day = now + timedelta(days=(target - now.weekday()) % 7)
+        return day, day + timedelta(days=1), f"{day:%A} {day.day} {day:%B %Y}"
+    week_start = now - timedelta(days=now.weekday())
+    if t in ("this week", "week", "current week"):
+        return week_start, week_start + timedelta(days=7), "this week (Monday to Sunday)"
+    if t == "last week":
+        return week_start - timedelta(days=7), week_start, "last week (Monday to Sunday)"
+    if t == "next week":
+        return week_start + timedelta(days=7), week_start + timedelta(days=14), "next week (Monday to Sunday)"
+    if t == "next month":
+        y, mth = (now.year, now.month + 1) if now.month < 12 else (now.year + 1, 1)
+        s, e = _month_bounds(y, mth)
+        return s, e, f"next month ({calendar.month_name[mth]} {y})"
+    if t in ("this month", "month", "current month"):
+        s, e = _month_bounds(now.year, now.month)
+        return s, e, f"this month ({calendar.month_name[now.month]} {now.year})"
+    if t == "last month":
+        y, mth = (now.year, now.month - 1) if now.month > 1 else (now.year - 1, 12)
+        s, e = _month_bounds(y, mth)
+        return s, e, f"last month ({calendar.month_name[mth]} {y})"
+    if t in ("this year", "year", "current year"):
+        return datetime(now.year, 1, 1), datetime(now.year + 1, 1, 1), f"this year ({now.year})"
+    if t == "last year":
+        return datetime(now.year - 1, 1, 1), datetime(now.year, 1, 1), f"last year ({now.year - 1})"
+    m = re.match(r"^(?:last|past)\s+(\d{1,3})\s+(day|week|month)s?$", t)
+    if m:
+        n, unit = int(m.group(1)), m.group(2)
+        days = n * {"day": 1, "week": 7, "month": 30}[unit]
+        return now - timedelta(days=days - 1), now + timedelta(days=1), f"last {n} {unit}{'s' if n != 1 else ''}"
+    m = re.match(r"^(\d{4})[-/](\d{1,2})$", t)
+    if m and 1 <= int(m.group(2)) <= 12:
+        s, e = _month_bounds(int(m.group(1)), int(m.group(2)))
+        return s, e, f"{calendar.month_name[int(m.group(2))]} {m.group(1)}"
+    m = re.match(r"^(\d{4})$", t)
+    if m:
+        y = int(m.group(1))
+        return datetime(y, 1, 1), datetime(y + 1, 1, 1), str(y)
+    m = re.match(r"^([a-z]{3,9})(?:\s+(\d{4}))?$", t)
+    if m and m.group(1) in _MONTHS:
+        mth = _MONTHS[m.group(1)]
+        y = int(m.group(2)) if m.group(2) else (now.year if mth <= now.month else now.year - 1)
+        s, e = _month_bounds(y, mth)
+        return s, e, f"{calendar.month_name[mth]} {y}"
+    return None, None, f"all time (period '{text}' not understood)"
+
+
+def _date_filter(field: str, start: Optional[datetime], end: Optional[datetime]) -> Dict[str, Any]:
+    if start is None or end is None:
+        return {}
+    return {field: {"$gte": start, "$lt": end}}
+
+
+def _machine_names(db) -> Dict[str, str]:
+    return {m.get("code"): m.get("name") for m in db["pl_machines"].find({}, {"code": 1, "name": 1}) if m.get("code")}
+
+
+def get_downtime_report(
+    period: Optional[str] = None,
+    machine: Optional[str] = None,
+    reason: Optional[str] = None,
+    group_by: str = "reason",
+    limit: int = 20,
+) -> Dict[str, Any]:
+    """
+    Machine downtime for a period, machine and/or reason, grouped as asked. Use for "downtime this week by machine",
+    "breakdowns this month", "total downtime for UMC500 in November", "hours lost waiting for material", "which machine
+    had the most breakdowns", "how long was it down", "mean time between breakdowns".
+
+    Args:
+        period: Plain words: 'today', 'yesterday', 'this week', 'last week', 'this month', 'last month', 'last 30 days',
+            'november', '2026-11', 'this year'. Empty means all time.
+        machine: Machine code or name ('VMC-1', 'HAAS UMC500', 'umc500').
+        reason: Part of a downtime reason ('breakdown', 'material', 'QC approval', 'tool', 'maintenance', 'power').
+        group_by: 'reason', 'machine', 'day', 'month' or 'operator'.
+        limit: Maximum groups and sample events to return.
+
+    Returns:
+        Totals (events, minutes, hours), the groups, the latest events, and for breakdowns the average days between them.
+    """
+    db_name = None
+    try:
+        db = get_mes_db()
+        db_name = db.name
+        start, end, label = parse_period(period)
+        match: Dict[str, Any] = _date_filter("date", start, end)
+        machine_note = None
+        if machine and machine.strip():
+            codes = resolve_machine_codes(db, machine)
+            if codes:
+                match["machineCode"] = {"$in": codes}
+            else:
+                match["machineCode"] = {"$regex": re.escape(machine.strip()), "$options": "i"}
+                machine_note = f"No machine called '{machine}' was found in the machine list."
+        if reason and reason.strip():
+            match["reason"] = {"$regex": re.escape(reason.strip()), "$options": "i"}
+
+        group_field = {
+            "reason": "$reason", "machine": "$machineCode", "operator": "$operatorName",
+            "day": {"$dateToString": {"format": "%Y-%m-%d", "date": "$date"}},
+            "month": {"$dateToString": {"format": "%Y-%m", "date": "$date"}},
+        }.get((group_by or "reason").lower(), "$reason")
+        cap = max(1, min(int(limit or 20), 50))
+        names = _machine_names(db)
+
+        totals = list(db["downtimelogs"].aggregate([
+            {"$match": match},
+            {"$group": {"_id": None, "events": {"$sum": 1}, "minutes": {"$sum": {"$ifNull": ["$durationMinutes", 0]}}}},
+        ]))
+        groups = list(db["downtimelogs"].aggregate([
+            {"$match": match},
+            {"$group": {"_id": group_field, "events": {"$sum": 1}, "minutes": {"$sum": {"$ifNull": ["$durationMinutes", 0]}}}},
+            {"$sort": {"minutes": -1}},
+            {"$limit": cap},
+        ]))
+        recent = list(db["downtimelogs"].find(
+            match, {"_id": 0, "date": 1, "machineCode": 1, "reason": 1, "durationMinutes": 1, "shift": 1, "operatorName": 1, "projectId": 1},
+        ).sort("date", -1).limit(min(cap, 10)))
+
+        # Breakdowns: average gap in days between successive breakdown events on the same machine
+        bd_match = dict(match)
+        bd_match["reason"] = {"$regex": "breakdown", "$options": "i"}
+        by_machine: Dict[str, List[datetime]] = defaultdict(list)
+        for d in db["downtimelogs"].find(bd_match, {"date": 1, "machineCode": 1}).sort("date", 1):
+            if d.get("date") and d.get("machineCode"):
+                by_machine[d["machineCode"]].append(d["date"])
+        gaps = [(b - a).total_seconds() / 86400 for ds in by_machine.values() for a, b in zip(ds, ds[1:])]
+        breakdown_events = sum(len(v) for v in by_machine.values())
+
+        t = totals[0] if totals else {"events": 0, "minutes": 0}
+        out = {
+            "instance": "MES",
+            "source_database": "MES",
+            "database": db_name,
+            "period": label,
+            "machine_filter": machine or None,
+            "reason_filter": reason or None,
+            "total_events": t["events"],
+            "total_minutes": t["minutes"],
+            "total_hours": round(t["minutes"] / 60, 1),
+            "grouped_by": group_by or "reason",
+            "groups": [
+                {"group": (g["_id"] if g["_id"] is not None else "Unspecified")
+                 if group_by != "machine" else f"{g['_id']} ({names.get(g['_id'], 'unknown machine')})",
+                 "events": g["events"], "minutes": g["minutes"], "hours": round(g["minutes"] / 60, 1)}
+                for g in groups
+            ],
+            "latest_events": recent,
+            "breakdown_events": breakdown_events,
+            "average_days_between_breakdowns": round(sum(gaps) / len(gaps), 1) if gaps else None,
+            "note": "Downtime comes from operator-logged downtime events. Average days between breakdowns uses successive breakdown events on the same machine; it is not a full mean-time-between-failures because running hours are not recorded.",
+        }
+        if machine_note:
+            out["machine_note"] = machine_note
+        return serialize_mongo(out)
+    except Exception as e:  # noqa: BLE001
+        return _mes_error_response("get_downtime_report", e, db_name)
+
+
+def get_maintenance_report(machine: Optional[str] = None, period: Optional[str] = None, status: Optional[str] = None, limit: int = 20) -> Dict[str, Any]:
+    """
+    Preventive maintenance: plans, what is due or overdue, work orders by status, and the last completed maintenance.
+    Use for "which PM is due this week", "overdue maintenance", "PM plan for VF2-SS", "when was the last PM on UMC500",
+    "maintenance assigned to me".
+
+    Args:
+        machine: Machine code or name.
+        period: When the work is scheduled or due ('this week', 'next 7 days' is not supported: use 'this month'). Empty = all.
+        status: Work order status filter ('In Progress', 'Completed', 'Overdue', 'Open').
+        limit: Maximum rows to return.
+
+    Returns:
+        Active plans with next due date, work orders with overdue flags, and counts.
+    """
+    db_name = None
+    try:
+        db = get_mes_db()
+        db_name = db.name
+        today = _day(datetime.utcnow())
+        start, end, label = parse_period(period)
+        codes: List[str] = resolve_machine_codes(db, machine) if machine and machine.strip() else []
+        cap = max(1, min(int(limit or 20), 50))
+
+        plan_match: Dict[str, Any] = {"isActive": True}
+        wo_match: Dict[str, Any] = {}
+        if machine and machine.strip():
+            plan_match["resourceCode"] = {"$in": codes} if codes else {"$regex": re.escape(machine.strip()), "$options": "i"}
+            wo_match["resourceCode"] = plan_match["resourceCode"]
+        wo_match.update(_date_filter("scheduledDate", start, end))
+        plan_due = _date_filter("nextDueDate", start, end)
+
+        plans = list(db["pl_pm_plans"].find({**plan_match, **plan_due}, {"_id": 0, "title": 1, "resourceCode": 1, "resourceName": 1,
+                                                                          "frequencyValue": 1, "frequencyUnit": 1, "nextDueDate": 1, "priority": 1}).sort("nextDueDate", 1).limit(cap))
+        for p in plans:
+            nd = p.get("nextDueDate")
+            p["overdue"] = bool(nd and nd < today)
+        wos = list(db["pl_pm_work_orders"].find(wo_match, {"_id": 0, "title": 1, "resourceCode": 1, "resourceName": 1, "type": 1, "priority": 1,
+                                                           "scheduledDate": 1, "status": 1, "startedAt": 1, "completedAt": 1}).sort("scheduledDate", 1).limit(cap * 2))
+        done_words = ("complete", "closed", "done")
+        for w in wos:
+            sd = w.get("scheduledDate")
+            w["overdue"] = bool(sd and sd < today and not any(x in str(w.get("status", "")).lower() for x in done_words))
+        if status and status.strip():
+            s_l = status.strip().lower()
+            if s_l == "overdue":
+                wos = [w for w in wos if w["overdue"]]
+            elif s_l == "open":
+                wos = [w for w in wos if not any(x in str(w.get("status", "")).lower() for x in done_words)]
+            else:
+                wos = [w for w in wos if s_l in str(w.get("status", "")).lower()]
+        last_done = [
+            {"machine": w.get("resourceCode"), "title": w.get("title"), "completed": w.get("completedAt")}
+            for w in db["pl_pm_work_orders"].find({**({"resourceCode": wo_match["resourceCode"]} if "resourceCode" in wo_match else {}), "completedAt": {"$ne": None}},
+                                                  {"resourceCode": 1, "title": 1, "completedAt": 1}).sort("completedAt", -1).limit(5)
+        ]
+        return serialize_mongo({
+            "instance": "MES", "source_database": "MES", "database": db_name,
+            "period": label, "machine_filter": machine or None,
+            "active_plans_count": len(plans),
+            "plans_overdue_count": sum(1 for p in plans if p["overdue"]),
+            "work_orders_count": len(wos),
+            "work_orders_overdue_count": sum(1 for w in wos if w["overdue"]),
+            "plans": plans[:cap], "work_orders": wos[:cap],
+            "last_completed_maintenance": last_done,
+            "note": "Overdue means the scheduled or due date is before today and the work order is not completed.",
+        })
+    except Exception as e:  # noqa: BLE001
+        return _mes_error_response("get_maintenance_report", e, db_name)
+
+
+def get_quality_period_report(period: Optional[str] = None, machine: Optional[str] = None) -> Dict[str, Any]:
+    """
+    Quality figures for a period: inspections passed and failed by type, NCRs opened (by month and severity) and open
+    NCR ages, CAPAs open and overdue, and the reject rate from finished quantities. Use for "scrap rate this month",
+    "NCR trend by month", "inspection pass rate", "how many open NCRs and how old", "overdue CAPAs", "first pass yield".
+
+    Args:
+        period: Plain words ('this month', 'last month', 'november', 'this year', 'last 90 days'). Empty = all time.
+        machine: Optional machine code or name; limits the reject rate to projects that run on it.
+
+    Returns:
+        Counts and rates with the rule used for each.
+    """
+    db_name = None
+    try:
+        db = get_mes_db()
+        db_name = db.name
+        start, end, label = parse_period(period)
+        today = _day(datetime.utcnow())
+
+        insp = list(db["qualityinspections"].aggregate([
+            {"$match": {**_date_filter("inspectionDate", start, end), "deletedAt": None}},
+            {"$group": {"_id": {"type": "$inspectionType", "status": "$status"}, "n": {"$sum": 1}}},
+        ]))
+        by_type: Dict[str, Dict[str, int]] = defaultdict(lambda: defaultdict(int))
+        for r in insp:
+            by_type[r["_id"].get("type") or "unknown"][r["_id"].get("status") or "unknown"] += r["n"]
+        inspections = []
+        for typ, st in by_type.items():
+            decided = st.get("passed", 0) + st.get("failed", 0)
+            inspections.append({"type": typ, **st, "pass_rate_percent": round(100 * st.get("passed", 0) / decided, 1) if decided else None})
+
+        ncr_date = _date_filter("reportedDate", start, end)
+        ncr_month = list(db["pl_ncrs"].aggregate([
+            {"$match": ncr_date}, {"$group": {"_id": {"$dateToString": {"format": "%Y-%m", "date": "$reportedDate"}}, "n": {"$sum": 1}}}, {"$sort": {"_id": 1}},
+        ]))
+        ncr_sev = list(db["pl_ncrs"].aggregate([{"$match": ncr_date}, {"$group": {"_id": "$severity", "n": {"$sum": 1}}}]))
+        open_ncrs = list(db["pl_ncrs"].find({"status": "open"}, {"_id": 0, "ncrNumber": 1, "severity": 1, "reportedDate": 1, "jobKey": 1, "defect": 1}).sort("reportedDate", 1).limit(25))
+        for n in open_ncrs:
+            rd = n.get("reportedDate")
+            n["age_days"] = (today - _day(rd)).days if rd else None
+        capas_open = list(db["pl_capas"].find({"status": "open"}, {"_id": 0, "capaNumber": 1, "title": 1, "targetDate": 1, "severity": 1}).sort("targetDate", 1).limit(25))
+        for c in capas_open:
+            td = c.get("targetDate")
+            c["overdue"] = bool(td and td < today)
+
+        proj_match: Dict[str, Any] = {"finalProducedQty": {"$gt": 0}, **_date_filter("updatedAt", start, end)}
+        if machine and machine.strip():
+            codes = resolve_machine_codes(db, machine)
+            proj_match["operations.machineCode"] = {"$in": codes} if codes else {"$regex": re.escape(machine.strip()), "$options": "i"}
+        qty = list(db["pl_projects"].aggregate([
+            {"$match": proj_match},
+            {"$group": {"_id": None, "projects": {"$sum": 1}, "produced": {"$sum": "$finalProducedQty"},
+                        "accepted": {"$sum": {"$ifNull": ["$finalAcceptedQty", 0]}}, "rejected": {"$sum": {"$ifNull": ["$finalRejectedQty", 0]}}}},
+        ]))
+        q = qty[0] if qty else {"projects": 0, "produced": 0, "accepted": 0, "rejected": 0}
+        return serialize_mongo({
+            "instance": "MES", "source_database": "MES", "database": db_name,
+            "period": label, "machine_filter": machine or None,
+            "inspections_by_type": inspections,
+            "ncrs_opened_by_month": [{"month": r["_id"], "ncrs": r["n"]} for r in ncr_month],
+            "ncrs_opened_by_severity": [{"severity": r["_id"] or "Unspecified", "ncrs": r["n"]} for r in ncr_sev],
+            "open_ncrs_count": db["pl_ncrs"].count_documents({"status": "open"}),
+            "open_ncrs_oldest_first": open_ncrs,
+            "open_capas_count": len(capas_open),
+            "overdue_capas_count": sum(1 for c in capas_open if c["overdue"]),
+            "open_capas": capas_open,
+            "finished_quantities": {
+                "projects": q["projects"], "produced": q["produced"], "accepted": q["accepted"], "rejected": q["rejected"],
+                "reject_rate_percent": round(100 * q["rejected"] / q["produced"], 2) if q["produced"] else None,
+            },
+            "rules": "Pass rate = passed / (passed + failed) inspections dated in the period. Reject rate = rejected quantity / produced quantity on projects with finished quantities updated in the period. Open NCR and CAPA lists are current, not limited to the period.",
+        })
+    except Exception as e:  # noqa: BLE001
+        return _mes_error_response("get_quality_period_report", e, db_name)
+
+
+def _person_key(name: Optional[str]) -> str:
+    """Roster uses user names (anil_yadav); time logs use display names (Anil Yadav). Compare on letters and digits only."""
+    return re.sub(r"[^a-z0-9]", "", (name or "").lower())
+
+
+def _display_name(name: Optional[str]) -> str:
+    n = (name or "").strip()
+    return re.sub(r"\s+", " ", n.replace("_", " ")).title() if "_" in n else re.sub(r"\s+", " ", n)
+
+
+NOT_SIGNED_IN = {
+    "error": "I don't know who is asking, so I can't tell what is yours.",
+    "hint": "Ask for a named person (for example 'hours for Anil Yadav'), or sign in with a shop-floor account.",
+}
+
+
+def _operator_regex(db, operator: Optional[str]) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+    """(match clause for operatorName, error). 'me' is the signed-in person; anything else is a name fragment."""
+    if not operator or not operator.strip():
+        return None, None
+    if is_me(operator):
+        names = operator_names(db, current_user())
+        if not names:
+            return None, NOT_SIGNED_IN
+        keys = ["[ _.-]*".join(re.escape(t) for t in re.findall(r"[A-Za-z0-9]+", n)) for n in names]
+        return {"$regex": "^(" + "|".join(keys) + ")$", "$options": "i"}, None
+    tokens = re.findall(r"[A-Za-z0-9]+", operator)
+    return {"$regex": "[ _.-]*".join(re.escape(t) for t in tokens), "$options": "i"}, None
+
+
+def get_shift_roster(
+    period: Optional[str] = None,
+    shift: Optional[str] = None,
+    operator: Optional[str] = None,
+    machine: Optional[str] = None,
+    limit: int = 60,
+) -> Dict[str, Any]:
+    """
+    Shift roster: who is assigned to which machine and shift, who is unavailable, and holidays. Use for "who is on
+    night shift tomorrow", "who runs VMC-2 this week", "what is my shift", "who is absent today", "how many operators
+    on each shift", "which machines have nobody assigned", "next holiday".
+
+    Args:
+        period: Plain words: 'today', 'tomorrow', 'yesterday', 'this week', 'last week', 'this month', 'november',
+            '2026-12'. Empty means today and the next 6 days.
+        shift: 'Day', 'DayOT' (day overtime) or 'Night'.
+        operator: Part of a person's name or user name, or 'me' for the person asking.
+        machine: Machine code or name.
+        limit: Maximum roster rows.
+
+    Returns:
+        Roster rows by date, shift and machine, counts per shift, unavailable people in the period, and holidays.
+    """
+    db_name = None
+    try:
+        db = get_mes_db()
+        db_name = db.name
+        today = _day(datetime.utcnow())
+        if not operator and is_me(machine):
+            operator = machine
+        machine = None if is_me(machine) else machine
+        if is_me(shift):
+            operator, shift = shift, None
+        if period and period.strip().lower() == "tomorrow":
+            start, end, label = today + timedelta(days=1), today + timedelta(days=2), "tomorrow"
+        elif period and period.strip():
+            start, end, label = parse_period(period, today)
+        else:
+            start, end, label = today, today + timedelta(days=7), "today and the next 6 days"
+        match: Dict[str, Any] = _date_filter("date", start, end)
+        if shift and shift.strip():
+            s_l = shift.strip().lower()
+            wanted = "DayOT" if ("ot" in s_l or "overtime" in s_l) else ("Night" if "night" in s_l else ("Day" if "day" in s_l else shift.strip()))
+            match["shift"] = wanted
+        op_rx, op_err = _operator_regex(db, operator)
+        if op_err:
+            return op_err
+        if op_rx:
+            match["operatorName"] = op_rx
+        machines = {str(m["_id"]): m.get("code") for m in db["pl_machines"].find({}, {"code": 1})}
+        names = _machine_names(db)
+        if machine and machine.strip():
+            codes = resolve_machine_codes(db, machine)
+            ids = [i for i, c in machines.items() if c in codes]
+            match["machineId"] = {"$in": ids}
+        cap = max(1, min(int(limit or 60), 200))
+
+        rows = list(db["pl_shift_rosters"].find(match, {"_id": 0, "date": 1, "shift": 1, "machineId": 1, "operatorName": 1, "notes": 1}).sort([("date", 1), ("shift", 1)]).limit(2000))
+        per_shift: Dict[str, set] = defaultdict(set)
+        per_day: Dict[str, set] = defaultdict(set)
+        out_rows = []
+        for r in rows:
+            code = machines.get(str(r.get("machineId")))
+            who = _display_name(r.get("operatorName"))
+            per_shift[r.get("shift") or "?"].add(_person_key(who))
+            per_day[str(r["date"])[:10]].add(_person_key(who))
+            out_rows.append({"date": str(r["date"])[:10], "shift": r.get("shift"), "machine": code, "machine_name": names.get(code), "operator": who, "notes": r.get("notes") or None})
+        unavailable = [
+            {"date": str(u["date"])[:10], "operator": _display_name(u.get("operatorName")), "reason": u.get("reason"), "notes": u.get("notes") or None}
+            for u in db["pl_operator_unavailability"].find(_date_filter("date", start, end) if start else {}).sort("date", 1).limit(100)
+            if not op_rx or re.search(op_rx["$regex"], str(u.get("operatorName") or ""), re.I)
+        ]
+        holidays = []
+        for h in db["pl_holidays"].find({}):
+            d = h["date"]
+            if h.get("recurring"):  # repeats every year on the same day
+                try:
+                    d = d.replace(year=today.year)
+                    if d < today:
+                        d = d.replace(year=today.year + 1)
+                except ValueError:  # 29 February
+                    pass
+            holidays.append({"date": str(d)[:10], "name": h.get("name"), "recurring": bool(h.get("recurring")), "upcoming": d >= today})
+        holidays.sort(key=lambda x: x["date"])
+        holidays = [h for h in holidays if h["upcoming"] or (start is not None and start <= datetime.fromisoformat(h["date"]) < end)]
+        return serialize_mongo({
+            "instance": "MES", "source_database": "MES", "database": db_name,
+            "period": label, "shift_filter": shift or None, "operator_filter": operator or None, "machine_filter": machine or None,
+            "roster_rows_matching": len(rows),
+            "people_per_shift": {k: len(v) for k, v in per_shift.items()},
+            "people_per_day": {k: len(v) for k, v in sorted(per_day.items())},
+            "roster": out_rows[:cap],
+            "unavailable": unavailable,
+            "holidays": holidays,
+            "note": "Roster rows are planned assignments, not attendance. For who actually clocked in use get_operator_hours.",
+        })
+    except Exception as e:  # noqa: BLE001
+        return _mes_error_response("get_shift_roster", e, db_name)
+
+
+def get_operator_hours(
+    period: Optional[str] = None,
+    operator: Optional[str] = None,
+    machine: Optional[str] = None,
+    project: Optional[str] = None,
+    activity: Optional[str] = None,
+    group_by: str = "operator",
+    open_entries_hours: float = 12,
+    limit: int = 25,
+) -> Dict[str, Any]:
+    """
+    Hours worked from the operator time logs (clock in and out on the kiosk): by operator, activity, machine, project,
+    shift or day, plus entries still open (forgot to clock out) and entries awaiting approval. Use for "hours this
+    week", "how many hours did Anil log", "hours on project 1025BA", "who did not clock out", "programming hours",
+    "who worked overtime", "time logs not approved".
+
+    Args:
+        period: Plain words ('today', 'this week', 'last month', 'november', 'last 30 days'). Empty = all time.
+        operator: Part of the person's name, or 'me' for the person asking.
+        machine: Machine code or name.
+        project: MES project id or a MAKE order reference (S1003BA V-0 / 1003BA).
+        activity: Activity type ('production', 'programming', 'qc', 'maintenance', 'job_fixturing', ...).
+        group_by: 'operator', 'activity', 'machine', 'project', 'shift', 'day'.
+        open_entries_hours: A clock-in with no clock-out older than this many hours is reported as forgotten (default 12).
+        limit: Maximum groups.
+
+    Returns:
+        Total hours, groups, open (not clocked out) entries, and how many entries are not yet approved.
+    """
+    db_name = None
+    try:
+        db = get_mes_db()
+        db_name = db.name
+        # A model sometimes puts "me" in the wrong argument; "me" is never a project, machine or activity.
+        if not operator:
+            operator = next((v for v in (project, machine, activity) if is_me(v)), operator)
+        project, machine, activity = (None if is_me(v) else v for v in (project, machine, activity))
+        start, end, label = parse_period(period)
+        match: Dict[str, Any] = _date_filter("clockInTime", start, end)
+        op_rx, op_err = _operator_regex(db, operator)
+        if op_err:
+            return op_err
+        if op_rx:
+            match["operatorName"] = op_rx
+        if machine and machine.strip():
+            codes = resolve_machine_codes(db, machine)
+            match["machineCode"] = {"$in": codes} if codes else {"$regex": re.escape(machine.strip()), "$options": "i"}
+        if project and project.strip():
+            from services.mes_tools import project_query_clauses
+            ids = [p["projectId"] for p in db["pl_projects"].find({"$or": project_query_clauses(project)}, {"projectId": 1}).limit(200)]
+            match["projectId"] = {"$in": ids or ["__none__"]}
+        if activity and activity.strip():
+            match["activityType"] = {"$regex": re.escape(activity.strip().replace(" ", "_")), "$options": "i"}
+        key = {"operator": "$operatorName", "activity": "$activityType", "machine": "$machineCode", "project": "$projectId", "shift": "$shiftType",
+               "day": {"$dateToString": {"format": "%Y-%m-%d", "date": "$clockInTime"}}}.get((group_by or "operator").lower(), "$operatorName")
+        cap = max(1, min(int(limit or 25), 60))
+        closed = {**match, "clockOutTime": {"$ne": None}}
+        tot = list(db["timelogs"].aggregate([{"$match": closed}, {"$group": {"_id": None, "n": {"$sum": 1}, "h": {"$sum": {"$ifNull": ["$totalHours", 0]}}}}]))
+        groups = list(db["timelogs"].aggregate([
+            {"$match": closed},
+            {"$group": {"_id": key, "entries": {"$sum": 1}, "hours": {"$sum": {"$ifNull": ["$totalHours", 0]}}}},
+            {"$sort": {"hours": -1}}, {"$limit": cap},
+        ]))
+        now = datetime.utcnow()
+        open_rows = []
+        for o in db["timelogs"].find({**match, "clockOutTime": None}, {"_id": 0, "operatorName": 1, "clockInTime": 1, "activityType": 1, "machineCode": 1, "projectId": 1}).sort("clockInTime", 1).limit(200):
+            age = (now - o["clockInTime"]).total_seconds() / 3600 if o.get("clockInTime") else None
+            open_rows.append({**o, "open_for_hours": round(age, 1) if age is not None else None, "likely_forgotten": bool(age is not None and age > (open_entries_hours or 12))})
+        unapproved = db["timelogs"].count_documents({**closed, "approved": {"$ne": True}})
+        t = tot[0] if tot else {"n": 0, "h": 0}
+        return serialize_mongo({
+            "instance": "MES", "source_database": "MES", "database": db_name,
+            "period": label, "operator_filter": operator or None, "machine_filter": machine or None, "project_filter": project or None, "activity_filter": activity or None,
+            "completed_entries": t["n"], "total_hours": round(float(t["h"]), 1),
+            "grouped_by": group_by or "operator",
+            "groups": [{"group": (_display_name(g["_id"]) if group_by in (None, "operator") else (g["_id"] if g["_id"] is not None else "Unspecified")),
+                        "entries": g["entries"], "hours": round(float(g["hours"]), 1)} for g in groups],
+            "open_entries_count": len(open_rows),
+            "likely_forgotten_clock_outs": [r for r in open_rows if r["likely_forgotten"]][:25],
+            "open_entries_now": [r for r in open_rows if not r["likely_forgotten"]][:25],
+            "entries_not_approved": unapproved,
+            "note": "Hours are summed from completed kiosk entries by clock-in date. Open entries are not counted in the totals. Operator names are the display names on the time logs.",
+        })
+    except Exception as e:  # noqa: BLE001
+        return _mes_error_response("get_operator_hours", e, db_name)
+
+
+def get_clocked_in_now(
+    machine: Optional[str] = None,
+    project: Optional[str] = None,
+    operator: Optional[str] = None,
+    running_hours: float = 24,
+) -> Dict[str, Any]:
+    """
+    Who is working right now: people clocked in on the kiosk with no clock-out yet, with the job, machine and activity
+    they started. Use for "who is working on the current parts", "who is on VMC-2 now", "who is clocked in",
+    "is anyone working on 1031BA-1492", "who is running jobs right now". The shift roster is a plan, not proof that
+    someone is working; use this tool for what is actually happening.
+
+    Args:
+        machine: Machine code or name.
+        project: MES project id or a MAKE order reference (S1003BA V-0 / 1003BA).
+        operator: Part of the person's name, or 'me' for the person asking.
+        running_hours: An open entry started within this many hours counts as working now (default 24, the same rule
+            as the MES production report). Older open entries are listed as likely forgotten clock-outs.
+
+    Returns:
+        working_now (open entries inside the window), likely_forgotten_clock_outs (older open entries), and, when a
+        project or machine is given, the last completed entries on it.
+    """
+    db_name = None
+    try:
+        db = get_mes_db()
+        db_name = db.name
+        if not operator:
+            operator = next((v for v in (project, machine) if is_me(v)), operator)
+        project, machine = (None if is_me(v) else v for v in (project, machine))
+        match: Dict[str, Any] = {}
+        op_rx, op_err = _operator_regex(db, operator)
+        if op_err:
+            return op_err
+        if op_rx:
+            match["operatorName"] = op_rx
+        if machine and machine.strip():
+            codes = resolve_machine_codes(db, machine)
+            match["machineCode"] = {"$in": codes} if codes else {"$regex": re.escape(machine.strip()), "$options": "i"}
+        if project and project.strip():
+            from services.mes_tools import project_query_clauses
+            ids = [p["projectId"] for p in db["pl_projects"].find({"$or": project_query_clauses(project)}, {"projectId": 1}).limit(200)]
+            match["projectId"] = {"$in": ids or ["__none__"]}
+        names = _machine_names(db)
+        now = datetime.utcnow()
+        window = float(running_hours or 24)
+        fields = {"_id": 0, "operatorName": 1, "clockInTime": 1, "activityType": 1, "machineCode": 1, "projectId": 1, "shiftType": 1}
+
+        def row(o: Dict[str, Any]) -> Dict[str, Any]:
+            age = (now - o["clockInTime"]).total_seconds() / 3600 if o.get("clockInTime") else None
+            return {"operator": _display_name(o.get("operatorName")), "project": o.get("projectId"), "activity": o.get("activityType"),
+                    "machine": o.get("machineCode"), "machine_name": names.get(o.get("machineCode")), "shift": o.get("shiftType"),
+                    "clocked_in_at": o.get("clockInTime"), "open_for_hours": round(age, 1) if age is not None else None}
+
+        open_rows = [row(o) for o in db["timelogs"].find({**match, "clockOutTime": None}, fields).sort("clockInTime", -1).limit(200)]
+        working = [r for r in open_rows if r["open_for_hours"] is not None and r["open_for_hours"] <= window]
+        forgotten = [r for r in open_rows if r not in working]
+        result: Dict[str, Any] = {
+            "instance": "MES", "source_database": "MES", "database": db_name,
+            "machine_filter": machine or None, "project_filter": project or None, "operator_filter": operator or None,
+            "working_now_count": len(working), "people_working_now": len({_person_key(r["operator"]) for r in working}),
+            "working_now": working[:50],
+            "likely_forgotten_clock_outs_count": len(forgotten), "people_with_forgotten_clock_outs": len({_person_key(r["operator"]) for r in forgotten}),
+            "likely_forgotten_clock_outs": forgotten[:50],
+            "rule": f"Working now = clocked in on the kiosk within the last {window:g} hours with no clock-out (the MES production report rule). "
+                    "Older open entries are probably missed clock-outs, not people working now. Counts are entries; one person can have several open entries.",
+        }
+        if match.get("projectId") or match.get("machineCode"):
+            closed = {**match, "clockOutTime": {"$ne": None}}
+            result["last_completed_entries"] = [
+                {**row(o), "clocked_out_at": o.get("clockOutTime"), "open_for_hours": None}
+                for o in db["timelogs"].find(closed, {**fields, "clockOutTime": 1}).sort("clockOutTime", -1).limit(5)
+            ]
+        return serialize_mongo(result)
+    except Exception as e:  # noqa: BLE001
+        return _mes_error_response("get_clocked_in_now", e, db_name)
+
+
+def get_my_work(days_ahead: int = 3) -> Dict[str, Any]:
+    """
+    The signed-in person's own shop-floor picture: their shift and machine assignments today and the next few days,
+    what they are clocked in on now, hours this week, and the active jobs on the machines they are rostered to,
+    most urgent first. Use for "my next job", "what should I work on", "my machine today", "my shift", "what am I
+    clocked in on", "my jobs", "my hours this week".
+
+    Args:
+        days_ahead: How many days after today to include in the roster (default 3, maximum 14). For a shift on a later week use get_shift_roster with operator='me' and period 'next week'.
+
+    Returns:
+        Who is asking, roster rows, the open clock-in if any, hours this week and jobs on their machines.
+    """
+    db_name = None
+    try:
+        db = get_mes_db()
+        db_name = db.name
+        user = current_user()
+        names = operator_names(db, user)
+        if not names:
+            return NOT_SIGNED_IN
+        today = _day(datetime.utcnow())
+        end = today + timedelta(days=1 + max(0, min(int(days_ahead or 3), 14)))
+        rx, _ = _operator_regex(db, "me")
+        machines = {str(m["_id"]): m.get("code") for m in db["pl_machines"].find({}, {"code": 1})}
+        mnames = _machine_names(db)
+        roster = [
+            {"date": str(r["date"])[:10], "shift": r.get("shift"), "machine": machines.get(str(r.get("machineId"))),
+             "machine_name": mnames.get(machines.get(str(r.get("machineId"))))}
+            for r in db["pl_shift_rosters"].find({"operatorName": rx, "date": {"$gte": today, "$lt": end}}).sort([("date", 1), ("shift", 1)])
+        ]
+        week_start = today - timedelta(days=today.weekday())
+        hours = list(db["timelogs"].aggregate([
+            {"$match": {"operatorName": rx, "clockOutTime": {"$ne": None}, "clockInTime": {"$gte": week_start, "$lt": week_start + timedelta(days=7)}}},
+            {"$group": {"_id": None, "h": {"$sum": {"$ifNull": ["$totalHours", 0]}}, "n": {"$sum": 1}}},
+        ]))
+        clocked_in = list(db["timelogs"].find({"operatorName": rx, "clockOutTime": None},
+                                             {"_id": 0, "clockInTime": 1, "activityType": 1, "machineCode": 1, "projectId": 1}).sort("clockInTime", -1).limit(3))
+        codes = sorted({r["machine"] for r in roster if r["machine"]})
+        machines_basis = "rostered in this window"
+        upcoming: List[Dict[str, Any]] = []
+        if not roster:  # nothing planned in the window: show what is planned next, and fall back to the machines they last worked on
+            upcoming = [
+                {"date": str(r["date"])[:10], "shift": r.get("shift"), "machine": machines.get(str(r.get("machineId")))}
+                for r in db["pl_shift_rosters"].find({"operatorName": rx, "date": {"$gte": end}}).sort("date", 1).limit(5)
+            ]
+            recent = db["timelogs"].distinct("machineCode", {"operatorName": rx, "clockInTime": {"$gte": today - timedelta(days=7)}})
+            codes = sorted(c for c in recent if c)
+            machines_basis = "machines you clocked in on in the last 7 days (nothing rostered in this window)"
+        jobs = []
+        if codes:
+            jobs = list(db["pl_projects"].find(
+                {"status": {"$in": ["In Production", "Ready for Production"]}, "operations.machineCode": {"$in": codes}},
+                {"_id": 0, "projectId": 1, "partName": 1, "partNumber": 1, "status": 1, "priority": 1, "dueDate": 1, "totalQty": 1, "rmStatus": 1, "programAvailable": 1,
+                 "material": 1, "grade": 1, "plannedRm": 1},
+            ).sort([("dueDate", 1)]).limit(15))
+        nothing_on_record = not (roster or upcoming or clocked_in or codes or hours)
+        return serialize_mongo({
+            "instance": "MES", "source_database": "MES", "database": db_name,
+            "signed_in_as": {"name": (user or {}).get("name") or names[0], "role": (user or {}).get("role") or None, "matched_names": names},
+            **({"nothing_on_record": f"You DO know who is asking: {(user or {}).get('name') or names[0]}. The shop-floor data has no shifts, clock-ins or machines for this person (common for office and administrator accounts), so there is no personal next job. Say exactly that, and offer to look at jobs by machine or at the production queue instead."} if nothing_on_record else {}),
+            "roster": roster,
+            "assigned_today": [r for r in roster if r["date"] == str(today)[:10]],
+            "clocked_in_now": clocked_in,
+            "hours_this_week": round(float(hours[0]["h"]), 1) if hours else 0.0,
+            "entries_this_week": hours[0]["n"] if hours else 0,
+            "active_jobs_on_my_machines": jobs,
+            "next_rostered_after_window": upcoming,
+            "machines_considered": codes,
+            "machines_basis": machines_basis,
+            "note": "Jobs are projects In Production or Ready for Production with an operation on those machines, earliest due date first. The roster is planned, not attendance.",
+        })
+    except Exception as e:  # noqa: BLE001
+        return _mes_error_response("get_my_work", e, db_name)
+
+
+# ---- MES dashboard figures (rules copied from precilayer-mes-system: shared/jobOrderStatus.ts,
+# server/modules/preci/services/dashboardSummary.ts and dashboardAttention.ts)
+_TERMINAL = ["Dispatched", "Cancelled"]
+_EFFECTIVE_STATUS = {  # outsourced jobs show their supplier stage, not the production status
+    "$cond": [
+        {"$in": ["$status", _TERMINAL]}, "$status",
+        {"$cond": [
+            {"$eq": ["$manufacturingMode", "Outsourced"]},
+            {"$cond": [
+                {"$eq": [{"$ifNull": ["$externalStatus", ""]}, ""]},
+                {"$cond": [{"$eq": ["$status", "Ready to Dispatch"]}, "$status", "Planned"]},
+                "$externalStatus",
+            ]},
+            {"$cond": [{"$eq": [{"$ifNull": ["$status", ""]}, ""]}, "Unplanned", "$status"]},
+        ]},
+    ]
+}
+_POST_PRODUCTION = ["In QC", "QC", "QC Rejected", "Ready to Dispatch", "Dispatched", "Cancelled"]
+
+
+def get_mes_dashboard_summary() -> Dict[str, Any]:
+    """
+    The MES dashboard's headline numbers, computed with the dashboard's own rules: Active Jobs, In Production,
+    Overdue, Production Overdue, Open Quality jobs, jobs needing attention (overdue, unplanned past due, on hold),
+    and the job count per stage. Use for "how many active jobs", "how many jobs are overdue", "jobs in production",
+    "jobs on hold", "what needs attention", "open rework / remake jobs".
+
+    Returns:
+        The figures with the rule used for each. These match the numbers on the MES dashboard page.
+    """
+    db_name = None
+    try:
+        db = get_mes_db()
+        db_name = db.name
+        now = datetime.utcnow()
+        eff = _EFFECTIVE_STATUS
+        past_due = {"dueDate": {"$type": "date", "$lt": now}}
+        overdue = {**past_due, "$expr": {"$not": [{"$in": [eff, ["Unplanned", "On Hold", "Dispatched", "Cancelled"]]}]}}
+        unplanned = {**past_due, "$expr": {"$eq": [eff, "Unplanned"]}}
+        on_hold = {"$expr": {"$eq": [eff, "On Hold"]}}
+        facet = {
+            "statusCounts": [{"$group": {"_id": {"$ifNull": ["$s", "Unplanned"]}, "count": {"$sum": 1}}}],
+            "overdue": [{"$match": overdue}, {"$count": "n"}],
+            "unplanned_overdue": [{"$match": unplanned}, {"$count": "n"}],
+            "on_hold": [{"$match": on_hold}, {"$count": "n"}],
+            "attention": [{"$match": {"$or": [overdue, unplanned, on_hold]}}, {"$count": "n"}],
+            "quality": [{"$match": {"repeatType": {"$in": ["Rework", "Remake", "Repair"]}, "status": {"$nin": _TERMINAL}}},
+                        {"$group": {"_id": "$repeatType", "n": {"$sum": 1}}}],
+            "production_overdue": [
+                {"$match": {"productionDueDate": {"$type": "date"}, "prodCompleteDate": {"$in": [None]},
+                            "finalQtyCapturedAt": {"$in": [None]}, "status": {"$nin": _POST_PRODUCTION}}},
+                {"$match": {"$expr": {"$lte": [{"$add": ["$productionDueDate", 86_400_000]}, now]}}},
+                {"$count": "n"},
+            ],
+        }
+        res = list(db["pl_projects"].aggregate([{"$addFields": {"s": eff}}, {"$facet": facet}]))[0]
+        counts = {r["_id"]: r["count"] for r in res["statusCounts"]}
+        one = lambda k: (res[k][0]["n"] if res[k] else 0)  # noqa: E731
+        quality = {r["_id"]: r["n"] for r in res["quality"]}
+        return serialize_mongo({
+            "instance": "MES", "source_database": "MES", "database": db_name,
+            "active_jobs": sum(c for st, c in counts.items() if st not in ("Dispatched", "Cancelled", "Unplanned")),
+            "in_production": sum(counts.get(st, 0) for st in ("In Production", "In QC", "QC", "Incoming QC", "In External Processing")),
+            "overdue_jobs": one("overdue"),
+            "production_overdue_jobs": one("production_overdue"),
+            "open_quality_jobs": sum(quality.values()),
+            "open_quality_by_type": quality,
+            "on_hold_jobs": one("on_hold"),
+            "unplanned_past_due_jobs": one("unplanned_overdue"),
+            "needs_attention_jobs": one("attention"),
+            "jobs_per_stage": dict(sorted(counts.items(), key=lambda kv: -kv[1])),
+            "rules": {
+                "active_jobs": "Every job whose stage is not Dispatched, Cancelled or Unplanned. Outsourced jobs are counted by their supplier stage (for example In Transit).",
+                "in_production": "Jobs in the stages In Production, In QC, QC, Incoming QC or In External Processing.",
+                "overdue_jobs": "Due date has passed and the job is not Unplanned, On Hold, Dispatched or Cancelled.",
+                "production_overdue_jobs": "Production due date (whole day) has passed with no production completion or final count, and the job is not yet in QC, dispatch or cancelled.",
+                "open_quality_jobs": "Rework, remake or repair jobs not yet dispatched or cancelled.",
+                "needs_attention_jobs": "Overdue, unplanned past due, or on hold.",
+                "note": "This is not the same as 'projects in the production list'. The Project Tracker counts Unplanned jobs as active as well.",
+            },
+        })
+    except Exception as e:  # noqa: BLE001
+        return _mes_error_response("get_mes_dashboard_summary", e, db_name)
+
+
+def get_mes_users_summary(role: Optional[str] = None, not_signed_in_days: Optional[int] = None) -> Dict[str, Any]:
+    """
+    MES user accounts: how many users there are, how many per role, who holds a role, and who has not signed in
+    recently. Use for "how many users do we have and in which roles", "who has the administrator role in MES",
+    "which users have not logged in for 30 days", "who is inactive". These are MES users, not MAKE (ERP) users.
+
+    Args:
+        role: Optional role name or label to list the people in it (for example 'administrator', 'QC Engineer').
+        not_signed_in_days: Optional. Only list users whose last sign-in is older than this many days (never signed in counts).
+
+    Returns:
+        Counts by role and by active/inactive, and a user list (username, name, role, active, last sign-in, days since).
+    """
+    db_name = None
+    try:
+        db = get_mes_db()
+        db_name = db.name
+        labels = {r["name"]: r.get("label") or r["name"] for r in db["pl_roles"].find({}, {"name": 1, "label": 1})}
+        today = datetime.utcnow()
+        users = []
+        for u in db["users"].find({}, {"username": 1, "firstName": 1, "lastName": 1, "role": 1, "isActive": 1, "lastLogin": 1}):
+            last = u.get("lastLogin") if isinstance(u.get("lastLogin"), datetime) else None
+            users.append({
+                "username": u.get("username"),
+                "name": f"{u.get('firstName') or ''} {u.get('lastName') or ''}".strip() or None,
+                "role": labels.get(u.get("role"), u.get("role")), "role_key": u.get("role"),
+                "active": u.get("isActive") is not False,
+                "last_sign_in": last, "days_since_sign_in": (today - last).days if last else None,
+            })
+        by_role: Dict[str, int] = {}
+        for u in users:
+            by_role[u["role"]] = by_role.get(u["role"], 0) + 1
+        shown = users
+        if role and role.strip():
+            key = re.sub(r"[^a-z0-9]", "", role.lower())
+            shown = [u for u in shown if key in (re.sub(r"[^a-z0-9]", "", str(u["role"]).lower()), re.sub(r"[^a-z0-9]", "", str(u["role_key"]).lower()))]
+        if not_signed_in_days is not None:
+            shown = [u for u in shown if u["days_since_sign_in"] is None or u["days_since_sign_in"] > int(not_signed_in_days)]
+        shown.sort(key=lambda u: (u["days_since_sign_in"] is None, -(u["days_since_sign_in"] or 0)))
+        return serialize_mongo({
+            "instance": "MES", "source_database": "MES", "database": db_name,
+            "total_users": len(users),
+            "active_users": sum(1 for u in users if u["active"]), "inactive_users": sum(1 for u in users if not u["active"]),
+            "users_by_role": dict(sorted(by_role.items(), key=lambda kv: -kv[1])),
+            "filter": {"role": role or None, "not_signed_in_days": not_signed_in_days},
+            "users_listed": len(shown[:100]), "users": [{k: v for k, v in u.items() if k != "role_key"} for u in shown[:100]],
+        })
+    except Exception as e:  # noqa: BLE001
+        return _mes_error_response("get_mes_users_summary", e, db_name)
+
+
+SHOPFLOOR_TOOLS = [get_mes_users_summary, get_downtime_report, get_maintenance_report, get_quality_period_report, get_shift_roster, get_operator_hours, get_clocked_in_now, get_my_work, get_mes_dashboard_summary]
