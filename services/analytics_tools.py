@@ -51,6 +51,14 @@ def get_org_currency() -> Dict[str, str]:
     return {"currency": default_code, "currency_symbol": default_symbol}
 
 
+# Collections whose free-form answers were wrong (owners are stored as ids the generic tools cannot name), so the
+# model is sent to the dedicated tool, which resolves names and counts the whole register.
+_DEDICATED_TOOL_COLLECTIONS = {
+    "pl_ncrs": "NCRs are not read with this tool: call get_mes_quality_and_ncr_insights (counts by status, owner and raised_by names, "
+               "average days to close). Owners cannot be named from here.",
+}
+
+
 def _year_date_match(year: Optional[int]) -> Dict[str, Any]:
     """Build a MongoDB match filter restricting `createdAt` to valid dates and optional year."""
     if year is None:
@@ -742,6 +750,8 @@ def query_database_records(
             "nonconformances", "capas", "joborders", "parts",
         }
         db_override = (database or "").strip().lower()
+        if coll_clean in _DEDICATED_TOOL_COLLECTIONS:
+            return {"error": _DEDICATED_TOOL_COLLECTIONS[coll_clean]}
 
         if db_override == "mes" or (not db_override and (coll_clean in mes_collections or coll_clean.startswith(("pl_", "recovery_")))):
             db = get_mes_analytics_db()
@@ -1076,6 +1086,8 @@ def aggregate_database_records(
             "nonconformances", "capas", "joborders", "parts",
         }
         db_override = (database or "").strip().lower()
+        if coll_clean in _DEDICATED_TOOL_COLLECTIONS:
+            return {"error": _DEDICATED_TOOL_COLLECTIONS[coll_clean]}
 
         if db_override == "mes" or (not db_override and (coll_clean in mes_collections or coll_clean.startswith(("pl_", "recovery_")))):
             db = get_mes_analytics_db()
