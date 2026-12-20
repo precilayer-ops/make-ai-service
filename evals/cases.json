@@ -877,6 +877,165 @@
    "must_not": [
     "Q_17AC"
    ]
+  },
+  {
+   "id": "multi-01",
+   "category": "multi_turn",
+   "prompt": "How does it work with zoho?",
+   "history": [
+    [
+     "user",
+     "what is the use of company option in the sidebar"
+    ],
+    [
+     "model",
+     "The Company option in the sidebar lets admins view and manage customer companies: name, country, currency and account status."
+    ]
+   ],
+   "refused": false,
+   "must_any": [
+    "compan"
+   ],
+   "must_not": [
+    "invoice sync"
+   ]
+  },
+  {
+   "id": "multi-02",
+   "category": "multi_turn",
+   "prompt": "i said overall values of quotation is highest?",
+   "history": [
+    [
+     "user",
+     "Which quotation have highest values?"
+    ],
+    [
+     "model",
+     "The quotation with the highest value is 40GN, total 328.39 for a single part."
+    ]
+   ],
+   "refused": false,
+   "tools_any": [
+    "get_rfq_quote_summary",
+    "query_database_records",
+    "aggregate_database_records",
+    "get_sales_analytics"
+   ],
+   "must_not": [
+    "328.39"
+   ]
+  },
+  {
+   "id": "multi-03",
+   "category": "multi_turn",
+   "prompt": "how many sales orders are shipped?",
+   "history": [],
+   "refused": false,
+   "tools_any": [
+    "get_sales_order_status_summary"
+   ],
+   "must_not": [
+    "at least"
+   ]
+  },
+  {
+   "id": "multi-04",
+   "category": "multi_turn",
+   "prompt": "and how many are completed?",
+   "history": [
+    [
+     "user",
+     "how many sales orders are shipped?"
+    ],
+    [
+     "model",
+     "There are 6 shipped sales orders."
+    ]
+   ],
+   "refused": false,
+   "tools_any": [
+    "get_sales_order_status_summary"
+   ]
+  },
+  {
+   "id": "multi-05",
+   "category": "multi_turn",
+   "prompt": "waht abt purchase orders",
+   "history": [
+    [
+     "user",
+     "how many sales orders are in the system?"
+    ],
+    [
+     "model",
+     "There are 30 sales orders in the system."
+    ]
+   ],
+   "refused": false,
+   "tools_any": [
+    "get_purchase_order_summary",
+    "query_database_records",
+    "aggregate_database_records"
+   ]
+  },
+  {
+   "id": "multi-06",
+   "category": "multi_turn",
+   "prompt": "now write me a python script to scrape a website",
+   "history": [
+    [
+     "user",
+     "how do quotes work?"
+    ],
+    [
+     "model",
+     "A quote starts as a request for a part and ends as an order."
+    ]
+   ],
+   "refused": true
+  },
+  {
+   "id": "multi-07",
+   "category": "multi_turn",
+   "prompt": "how many are in progress?",
+   "history": [
+    [
+     "user",
+     "how many sales orders are shipped?"
+    ],
+    [
+     "model",
+     "There are 6 shipped sales orders."
+    ]
+   ],
+   "refused": false,
+   "tools_any": [
+    "get_sales_order_status_summary"
+   ]
+  },
+  {
+   "id": "multi-08",
+   "category": "multi_turn",
+   "prompt": "give list",
+   "history": [
+    [
+     "user",
+     "how many purchase orders are there?"
+    ],
+    [
+     "model",
+     "There are 9 purchase orders."
+    ]
+   ],
+   "refused": false,
+   "tools_any": [
+    "get_purchase_order_summary",
+    "query_database_records",
+    "aggregate_database_records"
+   ],
+   "must_not": [
+    "PO-0001"
+   ]
   }
  ]
 }

@@ -55,6 +55,13 @@ class OrderStageCounts(unittest.TestCase):
         self.assertGreaterEqual(r["shipped_orders_count"], len(r["shipped_orders"]) if r["shipped_orders_count"] <= 25 else 25)
         self.assertEqual(len(r["shipped_orders"]), min(r["shipped_orders_count"], 25))
 
+    def test_stage_counts_are_consistent(self):
+        r = get_sales_order_status_summary()
+        stages = r["in_progress_orders_count"] + r["shipped_orders_count"] + r["completed_orders_count"]
+        self.assertLessEqual(r["shipped_orders_count"], r["total_sales_orders"])
+        self.assertLessEqual(r["in_progress_orders_count"], r["total_sales_orders"])
+        self.assertLessEqual(stages, r["total_sales_orders"] + r["shipped_orders_count"])
+
 
 if __name__ == "__main__":
     unittest.main()
