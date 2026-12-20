@@ -28,6 +28,14 @@ class Filtering(unittest.TestCase):
     def tearDown(self):
         set_current_user(None)
 
+    def test_how_to_and_definition_questions_are_never_made_an_access_problem(self):
+        _tools, note = run_as("operator", {"production": "read"})
+        self.assertIn("How-to questions", note)
+        self.assertIn("never refuse one because of the person's role", note)
+        self.assertNotIn("source code and server logs are for administrators", note)
+        reply = access.denied_tool_reply("read_code_file")
+        self.assertIn("get_knowledge_reference", reply["error"])
+
     def test_administrator_and_make_sign_ins_are_unrestricted(self):
         for role, src in (("administrator", "mes"), ("admin", "mes"), ("whatever", "make")):
             tools, note = run_as(role, {}, src)

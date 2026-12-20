@@ -44,6 +44,22 @@ class Routing(unittest.TestCase):
             self.assertEqual(classify_intent(q), "data", q)
 
 
+class MyWorkWithNothingOnRecord(unittest.TestCase):
+    def test_an_office_account_is_told_it_is_known_but_has_no_shop_floor_records(self):
+        try:
+            import services.analytics_tools  # noqa: F401
+            from core.identity import set_current_user
+            from services.shopfloor_reports import get_my_work
+            set_current_user({"id": "mes:no_such_operator_xyz", "username": "no_such_operator_xyz", "name": "No Such Operator", "role": "administrator", "source": "mes"})
+            r = get_my_work()
+        except Exception as exc:  # noqa: BLE001
+            self.skipTest(f"MES not reachable: {exc}")
+        if "error" in r:
+            self.skipTest(r["error"])
+        self.assertIn("You DO know who is asking", r["nothing_on_record"])
+        self.assertEqual(r["roster"], [])
+
+
 if __name__ == "__main__":
     unittest.main()
 

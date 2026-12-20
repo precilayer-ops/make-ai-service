@@ -695,9 +695,11 @@ def get_my_work(days_ahead: int = 3) -> Dict[str, Any]:
                 {"status": {"$in": ["In Production", "Ready for Production"]}, "operations.machineCode": {"$in": codes}},
                 {"_id": 0, "projectId": 1, "partName": 1, "partNumber": 1, "status": 1, "priority": 1, "dueDate": 1, "totalQty": 1, "rmStatus": 1, "programAvailable": 1},
             ).sort([("dueDate", 1)]).limit(15))
+        nothing_on_record = not (roster or upcoming or clocked_in or codes or hours)
         return serialize_mongo({
             "instance": "MES", "source_database": "MES", "database": db_name,
             "signed_in_as": {"name": (user or {}).get("name") or names[0], "role": (user or {}).get("role") or None, "matched_names": names},
+            **({"nothing_on_record": f"You DO know who is asking: {(user or {}).get('name') or names[0]}. The shop-floor data has no shifts, clock-ins or machines for this person (common for office and administrator accounts), so there is no personal next job. Say exactly that, and offer to look at jobs by machine or at the production queue instead."} if nothing_on_record else {}),
             "roster": roster,
             "assigned_today": [r for r in roster if r["date"] == str(today)[:10]],
             "clocked_in_now": clocked_in,

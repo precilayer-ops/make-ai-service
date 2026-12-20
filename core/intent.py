@@ -5,7 +5,7 @@ guess can never remove a tool the question needs.
 """
 
 import re
-from typing import Any, Callable, List
+from typing import Any, Callable, List, Optional
 
 _I = re.IGNORECASE
 
@@ -29,6 +29,10 @@ _GENERAL = re.compile(r"\b(gd&t|gdt|feeds? and speeds?|tolerance|surface finish|
 _BASE = {"get_knowledge_reference"}
 _CODE = {"find_in_code", "read_code_file", "search_codebase", "read_pm2_logs"}
 _CAD_TOOLS = {"estimate_cad_part_cost", "get_manufacturing_master_data", "get_cam_setup_and_tooling_advice"}
+_NC_GENERATORS = {"generate_haas_nc_program", "lint_nc_program"}
+# Words that show the person is working on a machining program. Without one of them (and not an NC intent) the
+# generators are not offered, so "open ncrs" or "who owns them" can never turn into a G-code program.
+_NC_HINT = re.compile(r"\b(nc|cnc|g-?code|gcode|haas|fanuc|program|facing|drill(ing)?|holes?|pockets?|toolpath|g\d{1,3}|m\d{1,3})\b", _I)
 _NC_TOOLS = {"get_manufacturing_master_data", "get_cam_setup_and_tooling_advice", "get_mes_resources_and_inventory", "generate_haas_nc_program", "lint_nc_program"}
 
 
@@ -91,8 +95,14 @@ def followup_note(text: str, earlier_user_texts: List[str]) -> str:
     )
 
 
-def select_tools(intent: str, tools: List[Callable[..., Any]]) -> List[Callable[..., Any]]:
-    """Tools offered for this intent; the full list when the intent is unknown."""
+def select_tools(intent: str, tools: List[Callable[..., Any]], context: Optional[str] = None) -> List[Callable[..., Any]]:
+    """Tools offered for this intent; the full list when the intent is unknown.
+
+    `context` is the current message plus the last few earlier ones. When given, the NC program generators are
+    dropped from the "data" and "unknown" sets unless it shows the conversation is about machining programs.
+    """
+    if context is not None and intent in ("data", "unknown") and not _NC_HINT.search(context):
+        tools = [t for t in tools if t.__name__ not in _NC_GENERATORS]
     names = {t.__name__ for t in tools}
     if intent == "app_howto":
         keep = _BASE | _CODE
