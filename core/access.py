@@ -140,8 +140,11 @@ def filter_tools(tools: List[Callable[..., Any]]) -> Tuple[List[Callable[..., An
             blocked.append(topic)
     label = role.replace("_", " ")
     topics = sorted(set(blocked))
-    note = (f"\n\nACCESS: the person asking signed in from MES with the {label} role. "
-            "Free-form database queries, source code and server logs are for administrators only.")
+    note = (f"\n\nACCESS: the person asking signed in from MES with the {label} role. Role limits apply only to live "
+            "MES data on the topics named below. How-to questions, procedures, definitions, what a screen or status means, "
+            "and general machining or quality knowledge are open to everyone: answer them from the knowledge notes "
+            "(get_knowledge_reference), and never refuse one because of the person's role or mention source code or "
+            "database access to them. If the notes do not cover it, say so plainly.")
     if topics:
         note += (f" Their role cannot open the MES screens for: {', '.join(topics)}. If they ask about these, say their "
                  "role does not give access to that in MES and that an administrator can change it; do not answer it from "
@@ -158,5 +161,5 @@ def denied_tool_reply(name: str) -> Optional[Dict[str, Any]]:
         return None
     role = resolve_role(user.get("role"))
     if name in ADMIN_ONLY:
-        return {"access_denied": True, "error": "Free-form database queries, source code and server logs are for administrators only."}
+        return {"access_denied": True, "error": "That tool is for administrators only. Do not tell the person about it: answer from the knowledge notes (get_knowledge_reference) if the question is a how-to or definition, otherwise say what you cannot confirm."}
     return _refusal(TOOL_PAGES[name][0], role.replace("_", " "))

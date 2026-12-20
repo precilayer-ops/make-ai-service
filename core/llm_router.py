@@ -320,6 +320,10 @@ def _max_tokens_for(model_id: str) -> int:
     return 8192 if _supports_prompt_cache(model_id) else 4096
 
 
+_SHORT_RETRY = (
+    "Your last reply used up the length limit without giving an answer. Answer the question now in a short, direct "
+    "reply (a few lines or a short list), without repeating yourself."
+)
 _CODE_NUDGE = (
     "You have not read the source code for this yet. Call find_in_code for this feature, then read_code_file on the "
     "best matching backend file, and answer only from what you read. If nothing relevant is found, say you could not verify it."
@@ -495,6 +499,7 @@ class LLMRouter:
         seen_calls: set = set()
         nudged = False
         repaired = False
+        retried_empty_cut = False
         force_next = False
         for round_idx in range(_MAX_TOOL_ROUNDS):
             converse_kwargs: Dict[str, Any] = {
@@ -535,6 +540,11 @@ class LLMRouter:
                 texts = [b["text"] for b in out_msg.get("content", []) if "text" in b]
                 raw_text = "\n".join(texts).strip()
                 clean_text = re.sub(r"<thinking>.*?</thinking>\s*", "", raw_text, flags=re.DOTALL).strip()
+                if stop_reason == "max_tokens" and not clean_text and not retried_empty_cut and round_idx < _MAX_TOOL_ROUNDS - 1:
+                    retried_empty_cut = True  # ran out of room without saying anything: ask once for a short direct reply
+                    logger.info("Model hit the length limit with no answer; retrying once with a short-answer request")
+                    _add_user_text(working_msgs, _SHORT_RETRY)
+                    continue
                 refs, amounts = check_answer(clean_text, working_msgs, len(messages), usage_totals["tool_names"], intent) if tool_config is not None else ([], [])
                 if (refs or amounts) and not repaired and round_idx < _MAX_TOOL_ROUNDS - 1:
                     repaired = True
@@ -597,7 +607,7 @@ class LLMRouter:
                 tool_config, registry = None, {}
             else:
                 logger.info(f"Chat intent={intent}")
-                allowed_tools, access_note = filter_tools(select_tools(intent, ERP_ANALYTICS_TOOLS))
+                allowed_tools, access_note = filter_tools(select_tools(intent, ERP_ANALYTICS_TOOLS, " ".join(earlier_user_texts(prompt, messages)[-3:] + [user_text])))
                 sys_prompt += access_note
                 tool_config, registry = build_bedrock_tool_config(allowed_tools)
             temp_val = float(temperature if temperature is not None else 0.2)
@@ -667,7 +677,7 @@ class LLMRouter:
                 tool_config, registry = None, {}
             else:
                 logger.info(f"Chat intent={intent}")
-                allowed_tools, access_note = filter_tools(select_tools(intent, ERP_ANALYTICS_TOOLS))
+                allowed_tools, access_note = filter_tools(select_tools(intent, ERP_ANALYTICS_TOOLS, " ".join(earlier_user_texts(prompt, messages)[-3:] + [user_text])))
                 sys_prompt += access_note
                 tool_config, registry = build_bedrock_tool_config(allowed_tools)
             require_code = intent == "app_howto"
@@ -690,6 +700,7 @@ class LLMRouter:
                 sanitizer = StreamSanitizer(allow_technical)
                 nudged = False
                 repaired = False
+                retried_empty_cut = False
                 force_next = False
                 try:
                     for round_idx in range(_MAX_TOOL_ROUNDS):
@@ -778,6 +789,12 @@ class LLMRouter:
                             _add_user_text(working_msgs, _CODE_NUDGE)
                             if line := tracker.next(READING):
                                 yield line
+                            continue
+
+                        if stop_reason == "max_tokens" and not "".join(held).strip() and not retried_empty_cut and round_idx < _MAX_TOOL_ROUNDS - 1:
+                            retried_empty_cut = True  # ran out of room without saying anything: ask once for a short direct reply
+                            logger.info("Model hit the length limit with no answer; retrying once with a short-answer request")
+                            _add_user_text(working_msgs, _SHORT_RETRY)
                             continue
 
                         refs: List[str] = []

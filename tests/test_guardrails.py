@@ -111,6 +111,26 @@ class TestRouterGuardrails(unittest.TestCase):
             res = asyncio.run(router.generate_chat(prompt="thanks"))
         self.assertIn("cut off", res.text)
 
+    def test_empty_reply_at_the_length_limit_is_retried_once_for_a_short_answer(self):
+        seen = {"n": 0, "last_user": ""}
+
+        class FakeClient:
+            def converse(self, modelId, messages, system, inferenceConfig, toolConfig):
+                seen["n"] += 1
+                seen["last_user"] = " ".join(blk.get("text", "") for blk in messages[-1]["content"])  # the request is merged into the user turn
+                if seen["n"] == 1:  # ran out of room without saying anything
+                    return {"stopReason": "max_tokens", "output": {"message": {"role": "assistant", "content": []}}}
+                return {"stopReason": "end_turn", "output": {"message": {"role": "assistant", "content": [{"text": "Wear safety glasses."}]}}}
+
+        router = LLMRouter()
+        router._bedrock_client = FakeClient()
+        with patch.object(router, "is_bedrock_configured", return_value=True), \
+             patch("core.llm_router.get_system_instruction_async", new=AsyncMock(return_value="sys")):
+            res = asyncio.run(router.generate_chat(prompt="what PPE is needed on the bandsaw"))
+        self.assertEqual(res.text, "Wear safety glasses.")
+        self.assertEqual(seen["n"], 2)
+        self.assertIn("short, direct", seen["last_user"])
+
     def test_identical_repeat_tool_call_is_not_rerun(self):
         calls = {"n": 0}
         rounds = {"i": 0}

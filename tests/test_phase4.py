@@ -45,6 +45,20 @@ class TestIntent(unittest.TestCase):
         self.assertEqual(len(select_tools("unknown", ERP_ANALYTICS_TOOLS)), len(ERP_ANALYTICS_TOOLS))
         self.assertIn("get_manufacturing_master_data", names(select_tools("data", ERP_ANALYTICS_TOOLS)))
 
+    def test_nc_program_generators_only_when_the_conversation_is_about_nc_programs(self):
+        names = lambda ts: {t.__name__ for t in ts}  # noqa: E731
+        gen = {"generate_haas_nc_program", "lint_nc_program"}
+        # follow-ups and short questions about NCRs, CAPAs, customers must never reach a G-code generator
+        for intent, ctx in [("unknown", "open ncrs"), ("data", "who owns them Which CAPAs are open"),
+                            ("unknown", "which is due back first What is out for external processing"), ("data", "which customers")]:
+            self.assertFalse(gen & names(select_tools(intent, ERP_ANALYTICS_TOOLS, ctx)), ctx)
+        # a real NC request, or a follow-up inside an NC conversation, keeps them
+        for intent, ctx in [("nc_cam", "Write an NC program for a bracket"), ("unknown", "make it for fanuc Write an NC program for 4 holes"),
+                            ("unknown", "drill 4 holes in a plate")]:
+            self.assertTrue(gen <= names(select_tools(intent, ERP_ANALYTICS_TOOLS, ctx)), ctx)
+        # without context the old behaviour is unchanged
+        self.assertTrue(gen <= names(select_tools("unknown", ERP_ANALYTICS_TOOLS)))
+
 
 CODE_ANSWER = (
     "The milestone is completed like this:\n"
