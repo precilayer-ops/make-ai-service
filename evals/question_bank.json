@@ -1,0 +1,2529 @@
+{
+ "description": "Questions each role would ask the assistant. Used to measure coverage (scripts/run_question_bank.py, to come).",
+ "questions": [
+  {
+   "id": "qb-001",
+   "role": "operator",
+   "module": "production",
+   "kind": "data",
+   "question": "What is my next job?"
+  },
+  {
+   "id": "qb-002",
+   "role": "operator",
+   "module": "production",
+   "kind": "data",
+   "question": "which job is loaded on HAAS VF2-SS right now"
+  },
+  {
+   "id": "qb-003",
+   "role": "operator",
+   "module": "production",
+   "kind": "data",
+   "question": "How many parts are left on the job running on UMC500?"
+  },
+  {
+   "id": "qb-004",
+   "role": "operator",
+   "module": "scheduling",
+   "kind": "data",
+   "question": "What jobs are scheduled on my machine for today and tomorrow?"
+  },
+  {
+   "id": "qb-005",
+   "role": "operator",
+   "module": "production",
+   "kind": "data",
+   "question": "what is the due date of the job I am running"
+  },
+  {
+   "id": "qb-006",
+   "role": "operator",
+   "module": "production",
+   "kind": "data",
+   "question": "Is the job for project 9GN ready for production or still in programming?"
+  },
+  {
+   "id": "qb-007",
+   "role": "operator",
+   "module": "mcs",
+   "kind": "data",
+   "question": "Show me the MCS for the part I am running"
+  },
+  {
+   "id": "qb-008",
+   "role": "operator",
+   "module": "mcs",
+   "kind": "data",
+   "question": "What are the critical dimensions I need to check on this part?"
+  },
+  {
+   "id": "qb-009",
+   "role": "operator",
+   "module": "tooling",
+   "kind": "data",
+   "question": "Which tools do I need for the next job on HAAS VF2-2YT?"
+  },
+  {
+   "id": "qb-010",
+   "role": "operator",
+   "module": "tooling",
+   "kind": "data",
+   "question": "is a 10mm carbide end mill available in the crib"
+  },
+  {
+   "id": "qb-011",
+   "role": "operator",
+   "module": "tooling",
+   "kind": "data",
+   "question": "where is tool T12 kept"
+  },
+  {
+   "id": "qb-012",
+   "role": "operator",
+   "module": "material",
+   "kind": "data",
+   "question": "Has the raw material for my next job been issued to the machine?"
+  },
+  {
+   "id": "qb-013",
+   "role": "operator",
+   "module": "material",
+   "kind": "data",
+   "question": "what material and stock size is used for the next job"
+  },
+  {
+   "id": "qb-014",
+   "role": "operator",
+   "module": "time_tracking",
+   "kind": "howto",
+   "question": "How do I clock in on a job from the crew kiosk?"
+  },
+  {
+   "id": "qb-015",
+   "role": "operator",
+   "module": "time_tracking",
+   "kind": "howto",
+   "question": "how to stop the timer when I go for break"
+  },
+  {
+   "id": "qb-016",
+   "role": "operator",
+   "module": "time_tracking",
+   "kind": "data",
+   "question": "How many hours have I logged this week?"
+  },
+  {
+   "id": "qb-017",
+   "role": "operator",
+   "module": "downtime",
+   "kind": "howto",
+   "question": "How do I log downtime when the machine breaks down?"
+  },
+  {
+   "id": "qb-018",
+   "role": "operator",
+   "module": "downtime",
+   "kind": "howto",
+   "question": "which downtime reason should I pick when I am waiting for QC approval"
+  },
+  {
+   "id": "qb-019",
+   "role": "operator",
+   "module": "quality",
+   "kind": "howto",
+   "question": "How do I report scrap or a rejected part?"
+  },
+  {
+   "id": "qb-020",
+   "role": "operator",
+   "module": "quality",
+   "kind": "howto",
+   "question": "part is out of tolerance what should I do"
+  },
+  {
+   "id": "qb-021",
+   "role": "operator",
+   "module": "quality",
+   "kind": "data",
+   "question": "Did QC pass the first piece I sent for inspection?"
+  },
+  {
+   "id": "qb-022",
+   "role": "operator",
+   "module": "shift",
+   "kind": "data",
+   "question": "Which shift am I on next week?"
+  },
+  {
+   "id": "qb-023",
+   "role": "operator",
+   "module": "shift",
+   "kind": "data",
+   "question": "who is the supervisor on night shift today"
+  },
+  {
+   "id": "qb-024",
+   "role": "operator",
+   "module": "maintenance",
+   "kind": "data",
+   "question": "Is any maintenance planned on my machine this week?"
+  },
+  {
+   "id": "qb-025",
+   "role": "operator",
+   "module": "nc_cam",
+   "kind": "engineering",
+   "question": "The HAAS shows alarm 'Servo following error' what does it mean and what should I do"
+  },
+  {
+   "id": "qb-026",
+   "role": "operator",
+   "module": "nc_cam",
+   "kind": "engineering",
+   "question": "What does G43 H01 mean in the program?"
+  },
+  {
+   "id": "qb-027",
+   "role": "operator",
+   "module": "nc_cam",
+   "kind": "engineering",
+   "question": "Is it safe to run this program without a dry run first?"
+  },
+  {
+   "id": "qb-028",
+   "role": "operator",
+   "module": "nc_cam",
+   "kind": "engineering",
+   "question": "spindle is making noise at 8000 rpm on aluminium, should I reduce speed?"
+  },
+  {
+   "id": "qb-029",
+   "role": "operator",
+   "module": "nc_cam",
+   "kind": "engineering",
+   "question": "how do I set the work offset G54 on a Haas"
+  },
+  {
+   "id": "qb-030",
+   "role": "operator",
+   "module": "docs",
+   "kind": "docs",
+   "question": "What is the safety procedure before changing a tool?"
+  },
+  {
+   "id": "qb-031",
+   "role": "operator",
+   "module": "docs",
+   "kind": "docs",
+   "question": "what PPE is needed on the bandsaw"
+  },
+  {
+   "id": "qb-032",
+   "role": "operator",
+   "module": "production",
+   "kind": "data",
+   "question": "wht is next job on my machine"
+  },
+  {
+   "id": "qb-033",
+   "role": "operator",
+   "module": "production",
+   "kind": "data",
+   "question": "where is my job"
+  },
+  {
+   "id": "qb-034",
+   "role": "operator",
+   "module": "production",
+   "kind": "data",
+   "question": "how many pieces",
+   "history": [
+    [
+     "user",
+     "What is my next job?"
+    ],
+    [
+     "model",
+     "Your next job is on HAAS VF2-SS for project 12GN."
+    ]
+   ]
+  },
+  {
+   "id": "qb-035",
+   "role": "operator",
+   "module": "tooling",
+   "kind": "data",
+   "question": "are they all in the crib?",
+   "history": [
+    [
+     "user",
+     "Which tools do I need for the next job?"
+    ],
+    [
+     "model",
+     "You need a 10 mm end mill, a 6 mm drill and a spot drill."
+    ]
+   ]
+  },
+  {
+   "id": "qb-036",
+   "role": "operator",
+   "module": "downtime",
+   "kind": "howto",
+   "question": "and if the reason is not in the list?",
+   "history": [
+    [
+     "user",
+     "How do I log downtime?"
+    ],
+    [
+     "model",
+     "Open the crew kiosk, select your machine, choose Downtime and pick a reason."
+    ]
+   ]
+  },
+  {
+   "id": "qb-037",
+   "role": "programmer",
+   "module": "production",
+   "kind": "data",
+   "question": "Which jobs are waiting for programming?"
+  },
+  {
+   "id": "qb-038",
+   "role": "programmer",
+   "module": "production",
+   "kind": "data",
+   "question": "list all projects in programming, oldest first"
+  },
+  {
+   "id": "qb-039",
+   "role": "programmer",
+   "module": "production",
+   "kind": "data",
+   "question": "Which jobs in programming are due this week?"
+  },
+  {
+   "id": "qb-040",
+   "role": "programmer",
+   "module": "nc_cam",
+   "kind": "engineering",
+   "question": "Write a Haas program to face a 100 x 50 mm aluminium block 2 mm deep with a 50 mm face mill"
+  },
+  {
+   "id": "qb-041",
+   "role": "programmer",
+   "module": "nc_cam",
+   "kind": "engineering",
+   "question": "Check this program for problems: G90 G54 G0 X0 Y0 S8000 M3 G1 Z-5 F300"
+  },
+  {
+   "id": "qb-042",
+   "role": "programmer",
+   "module": "nc_cam",
+   "kind": "engineering",
+   "question": "Convert this Haas program to Fanuc"
+  },
+  {
+   "id": "qb-043",
+   "role": "programmer",
+   "module": "nc_cam",
+   "kind": "engineering",
+   "question": "What feeds and speeds should I use for 304 stainless with a 10mm 4-flute carbide end mill?"
+  },
+  {
+   "id": "qb-044",
+   "role": "programmer",
+   "module": "nc_cam",
+   "kind": "engineering",
+   "question": "best strategy to machine a thin wall pocket in 6061 without chatter"
+  },
+  {
+   "id": "qb-045",
+   "role": "programmer",
+   "module": "nc_cam",
+   "kind": "engineering",
+   "question": "How should I set up this part on the UMC500 to finish it in one setup?"
+  },
+  {
+   "id": "qb-046",
+   "role": "programmer",
+   "module": "nc_cam",
+   "kind": "engineering",
+   "question": "Which machine is best for a 5-axis part 300 x 200 x 150 mm?"
+  },
+  {
+   "id": "qb-047",
+   "role": "programmer",
+   "module": "tooling",
+   "kind": "data",
+   "question": "Which tools are loaded in the HAAS VF2-SS carousel?"
+  },
+  {
+   "id": "qb-048",
+   "role": "programmer",
+   "module": "tooling",
+   "kind": "data",
+   "question": "Do we have a 3mm ball nose end mill in stock?"
+  },
+  {
+   "id": "qb-049",
+   "role": "programmer",
+   "module": "tooling",
+   "kind": "data",
+   "question": "which tool assemblies exist for the UMC500"
+  },
+  {
+   "id": "qb-050",
+   "role": "programmer",
+   "module": "tooling",
+   "kind": "data",
+   "question": "Is tool T5 reserved for another job?"
+  },
+  {
+   "id": "qb-051",
+   "role": "programmer",
+   "module": "mcs",
+   "kind": "data",
+   "question": "Show the current MCS revision for project 9GN"
+  },
+  {
+   "id": "qb-052",
+   "role": "programmer",
+   "module": "mcs",
+   "kind": "howto",
+   "question": "How do I release a new MCS revision?"
+  },
+  {
+   "id": "qb-053",
+   "role": "programmer",
+   "module": "mcs",
+   "kind": "howto",
+   "question": "what happens when I click Restore on an old MCS revision"
+  },
+  {
+   "id": "qb-054",
+   "role": "programmer",
+   "module": "material",
+   "kind": "data",
+   "question": "What raw material is linked to project 16GN?"
+  },
+  {
+   "id": "qb-055",
+   "role": "programmer",
+   "module": "estimate",
+   "kind": "engineering",
+   "question": "How long will this part take to machine? Aluminium 6061, 120 x 80 x 30 mm, 4 pockets, 12 holes"
+  },
+  {
+   "id": "qb-056",
+   "role": "programmer",
+   "module": "estimate",
+   "kind": "data",
+   "question": "How long did part 9GN actually take last time compared to the quote?"
+  },
+  {
+   "id": "qb-057",
+   "role": "programmer",
+   "module": "estimate",
+   "kind": "data",
+   "question": "Which jobs ran over their planned hours last month?"
+  },
+  {
+   "id": "qb-058",
+   "role": "programmer",
+   "module": "production",
+   "kind": "data",
+   "question": "What is the cycle time we recorded for the last batch of 12GN?"
+  },
+  {
+   "id": "qb-059",
+   "role": "programmer",
+   "module": "quality",
+   "kind": "data",
+   "question": "Were there any NCRs on parts I programmed last month?"
+  },
+  {
+   "id": "qb-060",
+   "role": "programmer",
+   "module": "quality",
+   "kind": "data",
+   "question": "Did the last batch of 9GN have any dimension issues in inspection?"
+  },
+  {
+   "id": "qb-061",
+   "role": "programmer",
+   "module": "customers",
+   "kind": "data",
+   "question": "Which customer is project 25DA for?"
+  },
+  {
+   "id": "qb-062",
+   "role": "programmer",
+   "module": "howto",
+   "kind": "howto",
+   "question": "How do I attach a program file to a job in MES?"
+  },
+  {
+   "id": "qb-063",
+   "role": "programmer",
+   "module": "howto",
+   "kind": "howto",
+   "question": "how to move a project from In Programming to Ready for Production"
+  },
+  {
+   "id": "qb-064",
+   "role": "programmer",
+   "module": "docs",
+   "kind": "docs",
+   "question": "What is our standard for program naming and revision?"
+  },
+  {
+   "id": "qb-065",
+   "role": "programmer",
+   "module": "nc_cam",
+   "kind": "engineering",
+   "question": "explain the G83 peck drilling cycle with an example for 20mm deep hole"
+  },
+  {
+   "id": "qb-066",
+   "role": "programmer",
+   "module": "nc_cam",
+   "kind": "engineering",
+   "question": "whats the difference between G41 and G42"
+  },
+  {
+   "id": "qb-067",
+   "role": "programmer",
+   "module": "nc_cam",
+   "kind": "engineering",
+   "question": "Haas X50 without decimal, what does it move?"
+  },
+  {
+   "id": "qb-068",
+   "role": "programmer",
+   "module": "estimate",
+   "kind": "engineering",
+   "question": "estimate cost for this step file"
+  },
+  {
+   "id": "qb-069",
+   "role": "programmer",
+   "module": "production",
+   "kind": "data",
+   "question": "which one is due first",
+   "history": [
+    [
+     "user",
+     "Which jobs are waiting for programming?"
+    ],
+    [
+     "model",
+     "There are 4 projects in programming: 12GN, 14GN, 19GN and 25DA."
+    ]
+   ]
+  },
+  {
+   "id": "qb-070",
+   "role": "programmer",
+   "module": "nc_cam",
+   "kind": "engineering",
+   "question": "and for slotting?",
+   "history": [
+    [
+     "user",
+     "What feeds and speeds for 6061 with a 10mm 3-flute end mill?"
+    ],
+    [
+     "model",
+     "Around 10,000 rpm and 2,400 mm/min at 0.08 mm per tooth."
+    ]
+   ]
+  },
+  {
+   "id": "qb-071",
+   "role": "programmer",
+   "module": "tooling",
+   "kind": "data",
+   "question": "which of them are worn out",
+   "history": [
+    [
+     "user",
+     "Which tools are loaded in the HAAS VF2-SS?"
+    ],
+    [
+     "model",
+     "20 tools are loaded, including T1 face mill and T5 10 mm end mill."
+    ]
+   ]
+  },
+  {
+   "id": "qb-072",
+   "role": "qc_engineer",
+   "module": "quality",
+   "kind": "data",
+   "question": "Which inspections are pending, oldest first?"
+  },
+  {
+   "id": "qb-073",
+   "role": "qc_engineer",
+   "module": "quality",
+   "kind": "data",
+   "question": "How many first article inspections are waiting today?"
+  },
+  {
+   "id": "qb-074",
+   "role": "qc_engineer",
+   "module": "quality",
+   "kind": "data",
+   "question": "list in-process inspections that failed this week"
+  },
+  {
+   "id": "qb-075",
+   "role": "qc_engineer",
+   "module": "quality",
+   "kind": "data",
+   "question": "Show receiving inspections for raw material that are still pending"
+  },
+  {
+   "id": "qb-076",
+   "role": "qc_engineer",
+   "module": "quality",
+   "kind": "data",
+   "question": "What were the measured results for the final inspection of 9GN?"
+  },
+  {
+   "id": "qb-077",
+   "role": "qc_engineer",
+   "module": "quality",
+   "kind": "data",
+   "question": "Which inspector is assigned to the inspection for project 12GN?"
+  },
+  {
+   "id": "qb-078",
+   "role": "qc_engineer",
+   "module": "quality",
+   "kind": "data",
+   "question": "How many inspections passed vs failed this month?"
+  },
+  {
+   "id": "qb-079",
+   "role": "qc_engineer",
+   "module": "quality",
+   "kind": "data",
+   "question": "Show all open NCRs with their age"
+  },
+  {
+   "id": "qb-080",
+   "role": "qc_engineer",
+   "module": "quality",
+   "kind": "data",
+   "question": "Which open NCRs are older than 30 days?"
+  },
+  {
+   "id": "qb-081",
+   "role": "qc_engineer",
+   "module": "quality",
+   "kind": "data",
+   "question": "Are there NCRs for customer 25DA parts?"
+  },
+  {
+   "id": "qb-082",
+   "role": "qc_engineer",
+   "module": "quality",
+   "kind": "data",
+   "question": "What is the disposition of the last NCR? rework, scrap or use as is?"
+  },
+  {
+   "id": "qb-083",
+   "role": "qc_engineer",
+   "module": "quality",
+   "kind": "data",
+   "question": "Which machine produced the most rejected parts this quarter?"
+  },
+  {
+   "id": "qb-084",
+   "role": "qc_engineer",
+   "module": "quality",
+   "kind": "data",
+   "question": "Which operator has the most NCRs?"
+  },
+  {
+   "id": "qb-085",
+   "role": "qc_engineer",
+   "module": "quality",
+   "kind": "data",
+   "question": "what is the scrap rate this month"
+  },
+  {
+   "id": "qb-086",
+   "role": "qc_engineer",
+   "module": "mcs",
+   "kind": "data",
+   "question": "Which characteristics are marked critical in the MCS for 9GN?"
+  },
+  {
+   "id": "qb-087",
+   "role": "qc_engineer",
+   "module": "mcs",
+   "kind": "data",
+   "question": "Has the MCS for project 16GN been released?"
+  },
+  {
+   "id": "qb-088",
+   "role": "qc_engineer",
+   "module": "material",
+   "kind": "data",
+   "question": "Is the material certificate available for the raw material used on 12GN?"
+  },
+  {
+   "id": "qb-089",
+   "role": "qc_engineer",
+   "module": "material",
+   "kind": "data",
+   "question": "Which raw material lots are on hold?"
+  },
+  {
+   "id": "qb-090",
+   "role": "qc_engineer",
+   "module": "quality",
+   "kind": "howto",
+   "question": "How do I reassign an inspection to another inspector?"
+  },
+  {
+   "id": "qb-091",
+   "role": "qc_engineer",
+   "module": "quality",
+   "kind": "howto",
+   "question": "How do I raise an NCR from a failed inspection?"
+  },
+  {
+   "id": "qb-092",
+   "role": "qc_engineer",
+   "module": "quality",
+   "kind": "howto",
+   "question": "how to approve a QC inspection"
+  },
+  {
+   "id": "qb-093",
+   "role": "qc_engineer",
+   "module": "quality",
+   "kind": "howto",
+   "question": "What does QC Rejected do on the QC board?"
+  },
+  {
+   "id": "qb-094",
+   "role": "qc_engineer",
+   "module": "quality",
+   "kind": "howto",
+   "question": "How do I close an NCR?"
+  },
+  {
+   "id": "qb-095",
+   "role": "qc_engineer",
+   "module": "drafting",
+   "kind": "drafting",
+   "question": "Draft an NCR description: bore diameter 25.08 measured, spec 25.00 +0.03/-0, 3 of 20 parts, HAAS VF2-SS"
+  },
+  {
+   "id": "qb-096",
+   "role": "qc_engineer",
+   "module": "drafting",
+   "kind": "drafting",
+   "question": "write a short note to the customer about a deviation request for a cosmetic scratch"
+  },
+  {
+   "id": "qb-097",
+   "role": "qc_engineer",
+   "module": "engineering",
+   "kind": "engineering",
+   "question": "How should I inspect a true position of 0.05 on a 4-hole pattern?"
+  },
+  {
+   "id": "qb-098",
+   "role": "qc_engineer",
+   "module": "engineering",
+   "kind": "engineering",
+   "question": "What does GD&T flatness 0.02 mean and how to measure it on CMM?"
+  },
+  {
+   "id": "qb-099",
+   "role": "qc_engineer",
+   "module": "engineering",
+   "kind": "engineering",
+   "question": "Which sampling plan should I use for a batch of 500 parts?"
+  },
+  {
+   "id": "qb-100",
+   "role": "qc_engineer",
+   "module": "engineering",
+   "kind": "engineering",
+   "question": "what surface roughness can we expect from finish milling vs grinding"
+  },
+  {
+   "id": "qb-101",
+   "role": "qc_engineer",
+   "module": "docs",
+   "kind": "docs",
+   "question": "What is our procedure for first article inspection?"
+  },
+  {
+   "id": "qb-102",
+   "role": "qc_engineer",
+   "module": "docs",
+   "kind": "docs",
+   "question": "calibration due date for the CMM"
+  },
+  {
+   "id": "qb-103",
+   "role": "qc_engineer",
+   "module": "quality",
+   "kind": "data",
+   "question": "open ncrs"
+  },
+  {
+   "id": "qb-104",
+   "role": "qc_engineer",
+   "module": "quality",
+   "kind": "data",
+   "question": "insp pending for me"
+  },
+  {
+   "id": "qb-105",
+   "role": "qc_engineer",
+   "module": "quality",
+   "kind": "data",
+   "question": "which of these are from suppliers",
+   "history": [
+    [
+     "user",
+     "Show all open NCRs"
+    ],
+    [
+     "model",
+     "There are 6 open NCRs, the oldest is 45 days."
+    ]
+   ]
+  },
+  {
+   "id": "qb-106",
+   "role": "qc_engineer",
+   "module": "quality",
+   "kind": "data",
+   "question": "assign the oldest to me",
+   "history": [
+    [
+     "user",
+     "Which inspections are pending?"
+    ],
+    [
+     "model",
+     "8 inspections are pending, 3 of them final."
+    ]
+   ]
+  },
+  {
+   "id": "qb-107",
+   "role": "qc_engineer",
+   "module": "quality",
+   "kind": "data",
+   "question": "and last month?",
+   "history": [
+    [
+     "user",
+     "What is the scrap rate this month?"
+    ],
+    [
+     "model",
+     "The scrap rate is 2.1% this month."
+    ]
+   ]
+  },
+  {
+   "id": "qb-108",
+   "role": "qa",
+   "module": "quality",
+   "kind": "data",
+   "question": "How many CAPAs are open and how many are overdue?"
+  },
+  {
+   "id": "qb-109",
+   "role": "qa",
+   "module": "quality",
+   "kind": "data",
+   "question": "Show CAPAs waiting for effectiveness check"
+  },
+  {
+   "id": "qb-110",
+   "role": "qa",
+   "module": "quality",
+   "kind": "data",
+   "question": "Which CAPAs were opened from customer complaints?"
+  },
+  {
+   "id": "qb-111",
+   "role": "qa",
+   "module": "quality",
+   "kind": "data",
+   "question": "NCR trend by month for this year"
+  },
+  {
+   "id": "qb-112",
+   "role": "qa",
+   "module": "quality",
+   "kind": "data",
+   "question": "What are the top 5 root causes of NCRs this year?"
+  },
+  {
+   "id": "qb-113",
+   "role": "qa",
+   "module": "quality",
+   "kind": "data",
+   "question": "What is our first pass yield by machine?"
+  },
+  {
+   "id": "qb-114",
+   "role": "qa",
+   "module": "quality",
+   "kind": "data",
+   "question": "Cost of poor quality this quarter"
+  },
+  {
+   "id": "qb-115",
+   "role": "qa",
+   "module": "quality",
+   "kind": "data",
+   "question": "Which suppliers have the most quality issues?"
+  },
+  {
+   "id": "qb-116",
+   "role": "qa",
+   "module": "quality",
+   "kind": "data",
+   "question": "Which customer has had the most complaints?"
+  },
+  {
+   "id": "qb-117",
+   "role": "qa",
+   "module": "quality",
+   "kind": "data",
+   "question": "How many receiving inspections failed this month and from which suppliers?"
+  },
+  {
+   "id": "qb-118",
+   "role": "qa",
+   "module": "quality",
+   "kind": "data",
+   "question": "list ncrs closed without a capa"
+  },
+  {
+   "id": "qb-119",
+   "role": "qa",
+   "module": "quality",
+   "kind": "data",
+   "question": "Average time to close an NCR"
+  },
+  {
+   "id": "qb-120",
+   "role": "qa",
+   "module": "quality",
+   "kind": "data",
+   "question": "Who is the default NCR approver and CAPA approver?"
+  },
+  {
+   "id": "qb-121",
+   "role": "qa",
+   "module": "drafting",
+   "kind": "drafting",
+   "question": "Draft a 5-why for NCR on oversize bore caused by tool wear"
+  },
+  {
+   "id": "qb-122",
+   "role": "qa",
+   "module": "drafting",
+   "kind": "drafting",
+   "question": "Write an 8D report outline for repeated burrs on 9GN parts"
+  },
+  {
+   "id": "qb-123",
+   "role": "qa",
+   "module": "drafting",
+   "kind": "drafting",
+   "question": "Draft a CAPA action plan for missing inspection records"
+  },
+  {
+   "id": "qb-124",
+   "role": "qa",
+   "module": "drafting",
+   "kind": "drafting",
+   "question": "summarise this month's quality performance for the management review"
+  },
+  {
+   "id": "qb-125",
+   "role": "qa",
+   "module": "docs",
+   "kind": "docs",
+   "question": "What does our quality manual say about control of nonconforming product?"
+  },
+  {
+   "id": "qb-126",
+   "role": "qa",
+   "module": "docs",
+   "kind": "docs",
+   "question": "What are the ISO 9001 requirements for corrective action?"
+  },
+  {
+   "id": "qb-127",
+   "role": "qa",
+   "module": "docs",
+   "kind": "docs",
+   "question": "Which work instructions are due for review?"
+  },
+  {
+   "id": "qb-128",
+   "role": "qa",
+   "module": "engineering",
+   "kind": "engineering",
+   "question": "How do I calculate Cpk for a dimension and what is a good value?"
+  },
+  {
+   "id": "qb-129",
+   "role": "qa",
+   "module": "engineering",
+   "kind": "engineering",
+   "question": "when should we do a PPAP vs a simple FAI"
+  },
+  {
+   "id": "qb-130",
+   "role": "qa",
+   "module": "howto",
+   "kind": "howto",
+   "question": "How do I link an NCR to a CAPA in MES?"
+  },
+  {
+   "id": "qb-131",
+   "role": "qa",
+   "module": "howto",
+   "kind": "howto",
+   "question": "How does the CAPA approval flow work?"
+  },
+  {
+   "id": "qb-132",
+   "role": "qa",
+   "module": "howto",
+   "kind": "howto",
+   "question": "who can approve a CAPA"
+  },
+  {
+   "id": "qb-133",
+   "role": "qa",
+   "module": "howto",
+   "kind": "howto",
+   "question": "What fields are required to close a CAPA?"
+  },
+  {
+   "id": "qb-134",
+   "role": "qa",
+   "module": "quality",
+   "kind": "data",
+   "question": "capa overdue"
+  },
+  {
+   "id": "qb-135",
+   "role": "qa",
+   "module": "quality",
+   "kind": "data",
+   "question": "which machine causes most rework"
+  },
+  {
+   "id": "qb-136",
+   "role": "qa",
+   "module": "quality",
+   "kind": "data",
+   "question": "who owns them",
+   "history": [
+    [
+     "user",
+     "How many CAPAs are open?"
+    ],
+    [
+     "model",
+     "There are 4 open CAPAs."
+    ]
+   ]
+  },
+  {
+   "id": "qb-137",
+   "role": "qa",
+   "module": "quality",
+   "kind": "data",
+   "question": "why did it go up in november",
+   "history": [
+    [
+     "user",
+     "NCR trend by month this year"
+    ],
+    [
+     "model",
+     "NCRs went from 2 in September to 9 in November."
+    ]
+   ]
+  },
+  {
+   "id": "qb-138",
+   "role": "qa",
+   "module": "drafting",
+   "kind": "drafting",
+   "question": "make it shorter and add a containment action",
+   "history": [
+    [
+     "user",
+     "Draft a 5-why for oversize bore"
+    ],
+    [
+     "model",
+     "1. Why oversize? Tool deflection. 2. Why? Worn tool ..."
+    ]
+   ]
+  },
+  {
+   "id": "qb-139",
+   "role": "project_engineer",
+   "module": "project",
+   "kind": "data",
+   "question": "Where is order S28GN right now?"
+  },
+  {
+   "id": "qb-140",
+   "role": "project_engineer",
+   "module": "project",
+   "kind": "data",
+   "question": "What is the status of project 9GN in production?"
+  },
+  {
+   "id": "qb-141",
+   "role": "project_engineer",
+   "module": "project",
+   "kind": "data",
+   "question": "Which projects are late against the customer delivery date?"
+  },
+  {
+   "id": "qb-142",
+   "role": "project_engineer",
+   "module": "project",
+   "kind": "data",
+   "question": "Which projects are on hold and why?"
+  },
+  {
+   "id": "qb-143",
+   "role": "project_engineer",
+   "module": "project",
+   "kind": "data",
+   "question": "list projects in external processing and when they are due back"
+  },
+  {
+   "id": "qb-144",
+   "role": "project_engineer",
+   "module": "project",
+   "kind": "data",
+   "question": "How many projects are in each stage right now?"
+  },
+  {
+   "id": "qb-145",
+   "role": "project_engineer",
+   "module": "project",
+   "kind": "data",
+   "question": "Which of my projects are at risk this week?"
+  },
+  {
+   "id": "qb-146",
+   "role": "project_engineer",
+   "module": "project",
+   "kind": "data",
+   "question": "What is blocking project 16GN?"
+  },
+  {
+   "id": "qb-147",
+   "role": "project_engineer",
+   "module": "sales",
+   "kind": "data",
+   "question": "How many orders are in progress?"
+  },
+  {
+   "id": "qb-148",
+   "role": "project_engineer",
+   "module": "sales",
+   "kind": "data",
+   "question": "Which orders were confirmed this month?"
+  },
+  {
+   "id": "qb-149",
+   "role": "project_engineer",
+   "module": "sales",
+   "kind": "data",
+   "question": "What is the customer PO number for order S9GN?"
+  },
+  {
+   "id": "qb-150",
+   "role": "project_engineer",
+   "module": "quotes",
+   "kind": "data",
+   "question": "What changed between version 0 and version 5 of quotation 9GN?"
+  },
+  {
+   "id": "qb-151",
+   "role": "project_engineer",
+   "module": "quotes",
+   "kind": "data",
+   "question": "Which quotations are still open and not ordered?"
+  },
+  {
+   "id": "qb-152",
+   "role": "project_engineer",
+   "module": "quotes",
+   "kind": "data",
+   "question": "what is the quoted lead time for 25DA"
+  },
+  {
+   "id": "qb-153",
+   "role": "project_engineer",
+   "module": "estimate",
+   "kind": "data",
+   "question": "Quoted vs actual hours for project 12GN"
+  },
+  {
+   "id": "qb-154",
+   "role": "project_engineer",
+   "module": "estimate",
+   "kind": "data",
+   "question": "Which projects lost money compared to the quote?"
+  },
+  {
+   "id": "qb-155",
+   "role": "project_engineer",
+   "module": "estimate",
+   "kind": "engineering",
+   "question": "Can we make 200 pieces of 9GN by the 15th of next month?"
+  },
+  {
+   "id": "qb-156",
+   "role": "project_engineer",
+   "module": "estimate",
+   "kind": "engineering",
+   "question": "How much machine capacity is free next week?"
+  },
+  {
+   "id": "qb-157",
+   "role": "project_engineer",
+   "module": "purchasing",
+   "kind": "data",
+   "question": "Has the outside process PO for 12GN been placed?"
+  },
+  {
+   "id": "qb-158",
+   "role": "project_engineer",
+   "module": "purchasing",
+   "kind": "data",
+   "question": "Which supplier is doing anodising for 16GN and when is it due?"
+  },
+  {
+   "id": "qb-159",
+   "role": "project_engineer",
+   "module": "quality",
+   "kind": "data",
+   "question": "Are there any open NCRs on project 9GN?"
+  },
+  {
+   "id": "qb-160",
+   "role": "project_engineer",
+   "module": "dispatch",
+   "kind": "data",
+   "question": "Is 12GN ready to dispatch?"
+  },
+  {
+   "id": "qb-161",
+   "role": "project_engineer",
+   "module": "customers",
+   "kind": "data",
+   "question": "Who is the contact person for the customer of 25DA?"
+  },
+  {
+   "id": "qb-162",
+   "role": "project_engineer",
+   "module": "howto",
+   "kind": "howto",
+   "question": "How do I split a project into two dispatches?"
+  },
+  {
+   "id": "qb-163",
+   "role": "project_engineer",
+   "module": "howto",
+   "kind": "howto",
+   "question": "how to approve a project in project approvals"
+  },
+  {
+   "id": "qb-164",
+   "role": "project_engineer",
+   "module": "howto",
+   "kind": "howto",
+   "question": "What does Reconcile final qty do?"
+  },
+  {
+   "id": "qb-165",
+   "role": "project_engineer",
+   "module": "howto",
+   "kind": "howto",
+   "question": "How does a confirmed quotation become a project in MES?"
+  },
+  {
+   "id": "qb-166",
+   "role": "project_engineer",
+   "module": "milestones",
+   "kind": "howto",
+   "question": "How does the milestone module work?"
+  },
+  {
+   "id": "qb-167",
+   "role": "project_engineer",
+   "module": "milestones",
+   "kind": "data",
+   "question": "Which milestones are overdue?"
+  },
+  {
+   "id": "qb-168",
+   "role": "project_engineer",
+   "module": "drafting",
+   "kind": "drafting",
+   "question": "Write an email to the customer that 9GN will be 5 days late because of a material delay"
+  },
+  {
+   "id": "qb-169",
+   "role": "project_engineer",
+   "module": "drafting",
+   "kind": "drafting",
+   "question": "Summarise the status of all my projects for the weekly meeting"
+  },
+  {
+   "id": "qb-170",
+   "role": "project_engineer",
+   "module": "project",
+   "kind": "data",
+   "question": "where is 9gn"
+  },
+  {
+   "id": "qb-171",
+   "role": "project_engineer",
+   "module": "project",
+   "kind": "data",
+   "question": "late jobs"
+  },
+  {
+   "id": "qb-172",
+   "role": "project_engineer",
+   "module": "project",
+   "kind": "data",
+   "question": "why is 12GN late",
+   "history": [
+    [
+     "user",
+     "Which projects are late?"
+    ],
+    [
+     "model",
+     "3 projects are late: 9GN, 12GN and 19GN."
+    ]
+   ]
+  },
+  {
+   "id": "qb-173",
+   "role": "project_engineer",
+   "module": "project",
+   "kind": "data",
+   "question": "when will it finish",
+   "history": [
+    [
+     "user",
+     "Where is order S28GN?"
+    ],
+    [
+     "model",
+     "It is in production on HAAS VF2-SS, 12 of 20 parts done."
+    ]
+   ]
+  },
+  {
+   "id": "qb-174",
+   "role": "project_engineer",
+   "module": "quotes",
+   "kind": "data",
+   "question": "give list with value",
+   "history": [
+    [
+     "user",
+     "Which quotations are still open?"
+    ],
+    [
+     "model",
+     "There are 23 open quotations."
+    ]
+   ]
+  },
+  {
+   "id": "qb-175",
+   "role": "production_supervisor",
+   "module": "production",
+   "kind": "data",
+   "question": "What is running on each machine right now?"
+  },
+  {
+   "id": "qb-176",
+   "role": "production_supervisor",
+   "module": "production",
+   "kind": "data",
+   "question": "Which machines are idle?"
+  },
+  {
+   "id": "qb-177",
+   "role": "production_supervisor",
+   "module": "production",
+   "kind": "data",
+   "question": "What is the load on each machine for the next 5 days?"
+  },
+  {
+   "id": "qb-178",
+   "role": "production_supervisor",
+   "module": "production",
+   "kind": "data",
+   "question": "Which jobs are ready for production but not started?"
+  },
+  {
+   "id": "qb-179",
+   "role": "production_supervisor",
+   "module": "production",
+   "kind": "data",
+   "question": "How many parts did we produce yesterday?"
+  },
+  {
+   "id": "qb-180",
+   "role": "production_supervisor",
+   "module": "production",
+   "kind": "data",
+   "question": "Which jobs will miss their due date at the current pace?"
+  },
+  {
+   "id": "qb-181",
+   "role": "production_supervisor",
+   "module": "downtime",
+   "kind": "data",
+   "question": "Downtime this week by machine and reason"
+  },
+  {
+   "id": "qb-182",
+   "role": "production_supervisor",
+   "module": "downtime",
+   "kind": "data",
+   "question": "How much time did we lose waiting for material this month?"
+  },
+  {
+   "id": "qb-183",
+   "role": "production_supervisor",
+   "module": "downtime",
+   "kind": "data",
+   "question": "Which machine had the most breakdowns this month?"
+  },
+  {
+   "id": "qb-184",
+   "role": "production_supervisor",
+   "module": "downtime",
+   "kind": "data",
+   "question": "total downtime for HAAS UMC500 in november"
+  },
+  {
+   "id": "qb-185",
+   "role": "production_supervisor",
+   "module": "downtime",
+   "kind": "data",
+   "question": "How many hours were lost to 'Waiting for QC Approval'?"
+  },
+  {
+   "id": "qb-186",
+   "role": "production_supervisor",
+   "module": "oee",
+   "kind": "data",
+   "question": "What is the OEE of each machine this week?"
+  },
+  {
+   "id": "qb-187",
+   "role": "production_supervisor",
+   "module": "oee",
+   "kind": "data",
+   "question": "machine utilisation % last month"
+  },
+  {
+   "id": "qb-188",
+   "role": "production_supervisor",
+   "module": "shift",
+   "kind": "data",
+   "question": "Who is on shift tomorrow?"
+  },
+  {
+   "id": "qb-189",
+   "role": "production_supervisor",
+   "module": "shift",
+   "kind": "data",
+   "question": "Which operators are absent this week?"
+  },
+  {
+   "id": "qb-190",
+   "role": "production_supervisor",
+   "module": "shift",
+   "kind": "data",
+   "question": "Do I have enough operators for night shift on Saturday?"
+  },
+  {
+   "id": "qb-191",
+   "role": "production_supervisor",
+   "module": "shift",
+   "kind": "data",
+   "question": "Are there any holidays this month?"
+  },
+  {
+   "id": "qb-192",
+   "role": "production_supervisor",
+   "module": "time_tracking",
+   "kind": "data",
+   "question": "How many hours did each operator log yesterday?"
+  },
+  {
+   "id": "qb-193",
+   "role": "production_supervisor",
+   "module": "time_tracking",
+   "kind": "data",
+   "question": "Which operator has the most idle time?"
+  },
+  {
+   "id": "qb-194",
+   "role": "production_supervisor",
+   "module": "time_tracking",
+   "kind": "data",
+   "question": "Who forgot to clock out yesterday?"
+  },
+  {
+   "id": "qb-195",
+   "role": "production_supervisor",
+   "module": "quality",
+   "kind": "data",
+   "question": "How many parts were rejected today and on which machines?"
+  },
+  {
+   "id": "qb-196",
+   "role": "production_supervisor",
+   "module": "quality",
+   "kind": "data",
+   "question": "Which jobs are stuck waiting for QC?"
+  },
+  {
+   "id": "qb-197",
+   "role": "production_supervisor",
+   "module": "material",
+   "kind": "data",
+   "question": "Which jobs are waiting for material?"
+  },
+  {
+   "id": "qb-198",
+   "role": "production_supervisor",
+   "module": "tooling",
+   "kind": "data",
+   "question": "Which tools need to be replaced this week?"
+  },
+  {
+   "id": "qb-199",
+   "role": "production_supervisor",
+   "module": "maintenance",
+   "kind": "data",
+   "question": "Which preventive maintenance tasks are overdue?"
+  },
+  {
+   "id": "qb-200",
+   "role": "production_supervisor",
+   "module": "scheduling",
+   "kind": "howto",
+   "question": "How do I move a job to another machine in scheduling?"
+  },
+  {
+   "id": "qb-201",
+   "role": "production_supervisor",
+   "module": "scheduling",
+   "kind": "howto",
+   "question": "how to plan shifts for next week in shift planning"
+  },
+  {
+   "id": "qb-202",
+   "role": "production_supervisor",
+   "module": "howto",
+   "kind": "howto",
+   "question": "How do I use the kanban board on the production WIP page?"
+  },
+  {
+   "id": "qb-203",
+   "role": "production_supervisor",
+   "module": "drafting",
+   "kind": "drafting",
+   "question": "Write a shift handover for today's day shift"
+  },
+  {
+   "id": "qb-204",
+   "role": "production_supervisor",
+   "module": "drafting",
+   "kind": "drafting",
+   "question": "Summarise this week's production for the morning meeting"
+  },
+  {
+   "id": "qb-205",
+   "role": "production_supervisor",
+   "module": "production",
+   "kind": "data",
+   "question": "whats running"
+  },
+  {
+   "id": "qb-206",
+   "role": "production_supervisor",
+   "module": "downtime",
+   "kind": "data",
+   "question": "breakdowns today"
+  },
+  {
+   "id": "qb-207",
+   "role": "production_supervisor",
+   "module": "downtime",
+   "kind": "data",
+   "question": "what were the reasons on VF2-SS",
+   "history": [
+    [
+     "user",
+     "Downtime this week by machine"
+    ],
+    [
+     "model",
+     "HAAS VF2-SS had 6 hours, UMC500 had 2 hours."
+    ]
+   ]
+  },
+  {
+   "id": "qb-208",
+   "role": "production_supervisor",
+   "module": "production",
+   "kind": "data",
+   "question": "what can I put on them",
+   "history": [
+    [
+     "user",
+     "Which machines are idle?"
+    ],
+    [
+     "model",
+     "HAAS VF2-2YT and BANDSAW-1 are idle."
+    ]
+   ]
+  },
+  {
+   "id": "qb-209",
+   "role": "production_supervisor",
+   "module": "shift",
+   "kind": "data",
+   "question": "names please",
+   "history": [
+    [
+     "user",
+     "Who is on shift tomorrow?"
+    ],
+    [
+     "model",
+     "Day shift: 3 operators, night shift: 2 operators."
+    ]
+   ]
+  },
+  {
+   "id": "qb-210",
+   "role": "technician",
+   "module": "maintenance",
+   "kind": "data",
+   "question": "Which preventive maintenance is due this week?"
+  },
+  {
+   "id": "qb-211",
+   "role": "technician",
+   "module": "maintenance",
+   "kind": "data",
+   "question": "Show overdue PM work orders"
+  },
+  {
+   "id": "qb-212",
+   "role": "technician",
+   "module": "maintenance",
+   "kind": "data",
+   "question": "What is the PM plan for HAAS VF2-SS?"
+  },
+  {
+   "id": "qb-213",
+   "role": "technician",
+   "module": "maintenance",
+   "kind": "data",
+   "question": "When was the last PM done on the UMC500?"
+  },
+  {
+   "id": "qb-214",
+   "role": "technician",
+   "module": "maintenance",
+   "kind": "data",
+   "question": "Which PM tasks are assigned to me?"
+  },
+  {
+   "id": "qb-215",
+   "role": "technician",
+   "module": "downtime",
+   "kind": "data",
+   "question": "History of breakdowns on HAAS VF2-SS"
+  },
+  {
+   "id": "qb-216",
+   "role": "technician",
+   "module": "downtime",
+   "kind": "data",
+   "question": "How many breakdowns did we have this month and on which machines?"
+  },
+  {
+   "id": "qb-217",
+   "role": "technician",
+   "module": "downtime",
+   "kind": "data",
+   "question": "What is the mean time between failures for each machine?"
+  },
+  {
+   "id": "qb-218",
+   "role": "technician",
+   "module": "downtime",
+   "kind": "data",
+   "question": "Which machine had a power outage last week?"
+  },
+  {
+   "id": "qb-219",
+   "role": "technician",
+   "module": "downtime",
+   "kind": "data",
+   "question": "breakdown log for bandsaw"
+  },
+  {
+   "id": "qb-220",
+   "role": "technician",
+   "module": "machines",
+   "kind": "data",
+   "question": "List all machines and their status"
+  },
+  {
+   "id": "qb-221",
+   "role": "technician",
+   "module": "machines",
+   "kind": "data",
+   "question": "Which machine is down right now?"
+  },
+  {
+   "id": "qb-222",
+   "role": "technician",
+   "module": "tooling",
+   "kind": "data",
+   "question": "Which tool holders need checking?"
+  },
+  {
+   "id": "qb-223",
+   "role": "technician",
+   "module": "material",
+   "kind": "data",
+   "question": "Do we have coolant concentrate in stock?"
+  },
+  {
+   "id": "qb-224",
+   "role": "technician",
+   "module": "engineering",
+   "kind": "engineering",
+   "question": "Haas alarm 108 servo overload, what are the causes?"
+  },
+  {
+   "id": "qb-225",
+   "role": "technician",
+   "module": "engineering",
+   "kind": "engineering",
+   "question": "How do I check spindle runout?"
+  },
+  {
+   "id": "qb-226",
+   "role": "technician",
+   "module": "engineering",
+   "kind": "engineering",
+   "question": "Coolant concentration should be what percent for aluminium?"
+  },
+  {
+   "id": "qb-227",
+   "role": "technician",
+   "module": "engineering",
+   "kind": "engineering",
+   "question": "How often should the way lube be checked on a Haas VF2?"
+  },
+  {
+   "id": "qb-228",
+   "role": "technician",
+   "module": "engineering",
+   "kind": "engineering",
+   "question": "What causes chatter marks that suddenly appear on a machine that was fine?"
+  },
+  {
+   "id": "qb-229",
+   "role": "technician",
+   "module": "engineering",
+   "kind": "engineering",
+   "question": "how to calibrate the CMM probe"
+  },
+  {
+   "id": "qb-230",
+   "role": "technician",
+   "module": "docs",
+   "kind": "docs",
+   "question": "Where is the maintenance manual for the UMC500?"
+  },
+  {
+   "id": "qb-231",
+   "role": "technician",
+   "module": "docs",
+   "kind": "docs",
+   "question": "What is the lockout tagout procedure?"
+  },
+  {
+   "id": "qb-232",
+   "role": "technician",
+   "module": "howto",
+   "kind": "howto",
+   "question": "How do I close a PM work order in MES?"
+  },
+  {
+   "id": "qb-233",
+   "role": "technician",
+   "module": "howto",
+   "kind": "howto",
+   "question": "How do I create a new PM plan?"
+  },
+  {
+   "id": "qb-234",
+   "role": "technician",
+   "module": "howto",
+   "kind": "howto",
+   "question": "how to mark a machine as down"
+  },
+  {
+   "id": "qb-235",
+   "role": "technician",
+   "module": "drafting",
+   "kind": "drafting",
+   "question": "Write a breakdown report for VF2-SS: spindle overheating, replaced fan, 4 hours down"
+  },
+  {
+   "id": "qb-236",
+   "role": "technician",
+   "module": "maintenance",
+   "kind": "data",
+   "question": "pm due"
+  },
+  {
+   "id": "qb-237",
+   "role": "technician",
+   "module": "maintenance",
+   "kind": "data",
+   "question": "wat maintance is pending on vf2"
+  },
+  {
+   "id": "qb-238",
+   "role": "technician",
+   "module": "maintenance",
+   "kind": "data",
+   "question": "which one is more urgent",
+   "history": [
+    [
+     "user",
+     "Which PM is due this week?"
+    ],
+    [
+     "model",
+     "2 PM tasks are due: VF2-SS way lube check and UMC500 coolant change."
+    ]
+   ]
+  },
+  {
+   "id": "qb-239",
+   "role": "technician",
+   "module": "downtime",
+   "kind": "data",
+   "question": "how long was it down in total",
+   "history": [
+    [
+     "user",
+     "History of breakdowns on VF2-SS"
+    ],
+    [
+     "model",
+     "3 breakdowns this quarter: spindle, coolant pump, tool changer."
+    ]
+   ]
+  },
+  {
+   "id": "qb-240",
+   "role": "technician",
+   "module": "engineering",
+   "kind": "engineering",
+   "question": "how do I check which one it is",
+   "history": [
+    [
+     "user",
+     "Haas alarm 108 servo overload causes?"
+    ],
+    [
+     "model",
+     "Common causes: binding axis, heavy cut, failing motor or drive."
+    ]
+   ]
+  },
+  {
+   "id": "qb-241",
+   "role": "logistics_coordinator",
+   "module": "dispatch",
+   "kind": "data",
+   "question": "What is ready to dispatch today?"
+  },
+  {
+   "id": "qb-242",
+   "role": "logistics_coordinator",
+   "module": "dispatch",
+   "kind": "data",
+   "question": "Ready to dispatch orders by customer"
+  },
+  {
+   "id": "qb-243",
+   "role": "logistics_coordinator",
+   "module": "dispatch",
+   "kind": "data",
+   "question": "Which orders are due to ship this week but not ready yet?"
+  },
+  {
+   "id": "qb-244",
+   "role": "logistics_coordinator",
+   "module": "dispatch",
+   "kind": "data",
+   "question": "What was dispatched yesterday?"
+  },
+  {
+   "id": "qb-245",
+   "role": "logistics_coordinator",
+   "module": "dispatch",
+   "kind": "data",
+   "question": "How many orders are shipped?"
+  },
+  {
+   "id": "qb-246",
+   "role": "logistics_coordinator",
+   "module": "dispatch",
+   "kind": "data",
+   "question": "What is the tracking link for order S9GN?"
+  },
+  {
+   "id": "qb-247",
+   "role": "logistics_coordinator",
+   "module": "dispatch",
+   "kind": "data",
+   "question": "Which shipments are delivered and which are still in transit?"
+  },
+  {
+   "id": "qb-248",
+   "role": "logistics_coordinator",
+   "module": "external",
+   "kind": "data",
+   "question": "What is out for external processing and when is it due back?"
+  },
+  {
+   "id": "qb-249",
+   "role": "logistics_coordinator",
+   "module": "external",
+   "kind": "data",
+   "question": "Which external processing jobs are overdue?"
+  },
+  {
+   "id": "qb-250",
+   "role": "logistics_coordinator",
+   "module": "purchasing",
+   "kind": "data",
+   "question": "Which supplier POs are late?"
+  },
+  {
+   "id": "qb-251",
+   "role": "logistics_coordinator",
+   "module": "purchasing",
+   "kind": "data",
+   "question": "Which POs are arriving this week?"
+  },
+  {
+   "id": "qb-252",
+   "role": "logistics_coordinator",
+   "module": "purchasing",
+   "kind": "data",
+   "question": "How many purchase orders are open?"
+  },
+  {
+   "id": "qb-253",
+   "role": "logistics_coordinator",
+   "module": "purchasing",
+   "kind": "data",
+   "question": "What is the delivery date on the PO for 16GN?"
+  },
+  {
+   "id": "qb-254",
+   "role": "logistics_coordinator",
+   "module": "suppliers",
+   "kind": "data",
+   "question": "Which supplier is most often late?"
+  },
+  {
+   "id": "qb-255",
+   "role": "logistics_coordinator",
+   "module": "suppliers",
+   "kind": "data",
+   "question": "Contact details of the anodising supplier"
+  },
+  {
+   "id": "qb-256",
+   "role": "logistics_coordinator",
+   "module": "material",
+   "kind": "data",
+   "question": "Where is the raw material for job 12GN?"
+  },
+  {
+   "id": "qb-257",
+   "role": "logistics_coordinator",
+   "module": "material",
+   "kind": "data",
+   "question": "Show material movements today"
+  },
+  {
+   "id": "qb-258",
+   "role": "logistics_coordinator",
+   "module": "material",
+   "kind": "data",
+   "question": "Which raw materials are below minimum stock?"
+  },
+  {
+   "id": "qb-259",
+   "role": "logistics_coordinator",
+   "module": "material",
+   "kind": "data",
+   "question": "Which material receipts are waiting for inspection?"
+  },
+  {
+   "id": "qb-260",
+   "role": "logistics_coordinator",
+   "module": "material",
+   "kind": "data",
+   "question": "How much 6061 bar stock do we have?"
+  },
+  {
+   "id": "qb-261",
+   "role": "logistics_coordinator",
+   "module": "customers",
+   "kind": "data",
+   "question": "What is the shipping address for the customer of 25DA?"
+  },
+  {
+   "id": "qb-262",
+   "role": "logistics_coordinator",
+   "module": "invoicing",
+   "kind": "data",
+   "question": "Has the invoice been raised for S9GN?"
+  },
+  {
+   "id": "qb-263",
+   "role": "logistics_coordinator",
+   "module": "howto",
+   "kind": "howto",
+   "question": "How do I mark an order as shipped in MAKE?"
+  },
+  {
+   "id": "qb-264",
+   "role": "logistics_coordinator",
+   "module": "howto",
+   "kind": "howto",
+   "question": "how to add tracking link to an invoice"
+  },
+  {
+   "id": "qb-265",
+   "role": "logistics_coordinator",
+   "module": "howto",
+   "kind": "howto",
+   "question": "How do I record a material movement in MES?"
+  },
+  {
+   "id": "qb-266",
+   "role": "logistics_coordinator",
+   "module": "howto",
+   "kind": "howto",
+   "question": "How do I send parts for external processing in MES?"
+  },
+  {
+   "id": "qb-267",
+   "role": "logistics_coordinator",
+   "module": "howto",
+   "kind": "howto",
+   "question": "what happens when I update the shipped date, does customer get email?"
+  },
+  {
+   "id": "qb-268",
+   "role": "logistics_coordinator",
+   "module": "drafting",
+   "kind": "drafting",
+   "question": "Write an email to the supplier asking for an update on the late PO"
+  },
+  {
+   "id": "qb-269",
+   "role": "logistics_coordinator",
+   "module": "drafting",
+   "kind": "drafting",
+   "question": "Draft a dispatch note for 12GN, 20 pcs, 2 boxes"
+  },
+  {
+   "id": "qb-270",
+   "role": "logistics_coordinator",
+   "module": "dispatch",
+   "kind": "data",
+   "question": "ready to ship"
+  },
+  {
+   "id": "qb-271",
+   "role": "logistics_coordinator",
+   "module": "purchasing",
+   "kind": "data",
+   "question": "late po"
+  },
+  {
+   "id": "qb-272",
+   "role": "logistics_coordinator",
+   "module": "dispatch",
+   "kind": "data",
+   "question": "which customers",
+   "history": [
+    [
+     "user",
+     "What is ready to dispatch today?"
+    ],
+    [
+     "model",
+     "3 orders: S8GN, S10GN and S19GN."
+    ]
+   ]
+  },
+  {
+   "id": "qb-273",
+   "role": "logistics_coordinator",
+   "module": "purchasing",
+   "kind": "data",
+   "question": "give supplier names and how many days late",
+   "history": [
+    [
+     "user",
+     "Which supplier POs are late?"
+    ],
+    [
+     "model",
+     "2 POs are late from 2 suppliers."
+    ]
+   ]
+  },
+  {
+   "id": "qb-274",
+   "role": "logistics_coordinator",
+   "module": "external",
+   "kind": "data",
+   "question": "which is due back first",
+   "history": [
+    [
+     "user",
+     "What is out for external processing?"
+    ],
+    [
+     "model",
+     "4 jobs are out: 2 anodising, 1 heat treatment, 1 plating."
+    ]
+   ]
+  },
+  {
+   "id": "qb-275",
+   "role": "administrator",
+   "module": "sales",
+   "kind": "data",
+   "question": "What were our total sales this month?"
+  },
+  {
+   "id": "qb-276",
+   "role": "administrator",
+   "module": "sales",
+   "kind": "data",
+   "question": "Sales by month this year"
+  },
+  {
+   "id": "qb-277",
+   "role": "administrator",
+   "module": "sales",
+   "kind": "data",
+   "question": "Top 5 customers by order value"
+  },
+  {
+   "id": "qb-278",
+   "role": "administrator",
+   "module": "sales",
+   "kind": "data",
+   "question": "How many orders are in progress, shipped and completed?"
+  },
+  {
+   "id": "qb-279",
+   "role": "administrator",
+   "module": "quotes",
+   "kind": "data",
+   "question": "How many quotations are there?"
+  },
+  {
+   "id": "qb-280",
+   "role": "administrator",
+   "module": "quotes",
+   "kind": "data",
+   "question": "Quote to order conversion rate this year"
+  },
+  {
+   "id": "qb-281",
+   "role": "administrator",
+   "module": "quotes",
+   "kind": "data",
+   "question": "Which quotation has the highest value?"
+  },
+  {
+   "id": "qb-282",
+   "role": "administrator",
+   "module": "quotes",
+   "kind": "data",
+   "question": "Quotations with a sales owner assigned"
+  },
+  {
+   "id": "qb-283",
+   "role": "administrator",
+   "module": "invoicing",
+   "kind": "data",
+   "question": "Which invoices are overdue?"
+  },
+  {
+   "id": "qb-284",
+   "role": "administrator",
+   "module": "invoicing",
+   "kind": "data",
+   "question": "Total outstanding amount from customers"
+  },
+  {
+   "id": "qb-285",
+   "role": "administrator",
+   "module": "invoicing",
+   "kind": "data",
+   "question": "Which supplier bills are pending approval?"
+  },
+  {
+   "id": "qb-286",
+   "role": "administrator",
+   "module": "purchasing",
+   "kind": "data",
+   "question": "Total purchase spend this month"
+  },
+  {
+   "id": "qb-287",
+   "role": "administrator",
+   "module": "purchasing",
+   "kind": "data",
+   "question": "Spend by supplier this year"
+  },
+  {
+   "id": "qb-288",
+   "role": "administrator",
+   "module": "estimate",
+   "kind": "data",
+   "question": "Average margin on orders this quarter"
+  },
+  {
+   "id": "qb-289",
+   "role": "administrator",
+   "module": "users",
+   "kind": "data",
+   "question": "How many users do we have and in which roles?"
+  },
+  {
+   "id": "qb-290",
+   "role": "administrator",
+   "module": "users",
+   "kind": "data",
+   "question": "Who has the administrator role in MES?"
+  },
+  {
+   "id": "qb-291",
+   "role": "administrator",
+   "module": "users",
+   "kind": "data",
+   "question": "Which users have not logged in for 30 days?"
+  },
+  {
+   "id": "qb-292",
+   "role": "administrator",
+   "module": "integrations",
+   "kind": "data",
+   "question": "Is the Zoho invoice sync enabled?"
+  },
+  {
+   "id": "qb-293",
+   "role": "administrator",
+   "module": "integrations",
+   "kind": "data",
+   "question": "Which invoices failed to sync to Zoho?"
+  },
+  {
+   "id": "qb-294",
+   "role": "administrator",
+   "module": "howto",
+   "kind": "howto",
+   "question": "What is the use of the Company option in the sidebar?"
+  },
+  {
+   "id": "qb-295",
+   "role": "administrator",
+   "module": "howto",
+   "kind": "howto",
+   "question": "How does Zoho integration work with companies?"
+  },
+  {
+   "id": "qb-296",
+   "role": "administrator",
+   "module": "howto",
+   "kind": "howto",
+   "question": "How do I add a new user and give them a role?"
+  },
+  {
+   "id": "qb-297",
+   "role": "administrator",
+   "module": "howto",
+   "kind": "howto",
+   "question": "How do I change permissions for a role in MES?"
+  },
+  {
+   "id": "qb-298",
+   "role": "administrator",
+   "module": "howto",
+   "kind": "howto",
+   "question": "How do I create a new version of a quotation?"
+  },
+  {
+   "id": "qb-299",
+   "role": "administrator",
+   "module": "howto",
+   "kind": "howto",
+   "question": "What happens when a quotation is converted to an order?"
+  },
+  {
+   "id": "qb-300",
+   "role": "administrator",
+   "module": "howto",
+   "kind": "howto",
+   "question": "How is the quote price calculated?"
+  },
+  {
+   "id": "qb-301",
+   "role": "administrator",
+   "module": "howto",
+   "kind": "howto",
+   "question": "What does the spend dashboard show?"
+  },
+  {
+   "id": "qb-302",
+   "role": "administrator",
+   "module": "howto",
+   "kind": "howto",
+   "question": "How do I set up currency rates?"
+  },
+  {
+   "id": "qb-303",
+   "role": "administrator",
+   "module": "drafting",
+   "kind": "drafting",
+   "question": "Prepare a monthly business summary: sales, orders, quality and deliveries"
+  },
+  {
+   "id": "qb-304",
+   "role": "administrator",
+   "module": "reports",
+   "kind": "data",
+   "question": "Compare this month with last month: quotes, orders, shipped and NCRs"
+  },
+  {
+   "id": "qb-305",
+   "role": "administrator",
+   "module": "sales",
+   "kind": "data",
+   "question": "gice list"
+  },
+  {
+   "id": "qb-306",
+   "role": "administrator",
+   "module": "quotes",
+   "kind": "data",
+   "question": "how many quotaiton iin the system?"
+  },
+  {
+   "id": "qb-307",
+   "role": "administrator",
+   "module": "quotes",
+   "kind": "data",
+   "question": "give list",
+   "history": [
+    [
+     "user",
+     "how many quotations in the system?"
+    ],
+    [
+     "model",
+     "There are 45 quotations."
+    ]
+   ]
+  },
+  {
+   "id": "qb-308",
+   "role": "administrator",
+   "module": "howto",
+   "kind": "howto",
+   "question": "How does it work with zoho?",
+   "history": [
+    [
+     "user",
+     "what is the use of company option in the sidebar"
+    ],
+    [
+     "model",
+     "It manages customer companies: name, country, currency and status."
+    ]
+   ]
+  },
+  {
+   "id": "qb-309",
+   "role": "administrator",
+   "module": "quotes",
+   "kind": "data",
+   "question": "i said overall value of the quotation",
+   "history": [
+    [
+     "user",
+     "Which quotation has the highest value?"
+    ],
+    [
+     "model",
+     "40GN at 328.39 for one part."
+    ]
+   ]
+  },
+  {
+   "id": "qb-310",
+   "role": "operator",
+   "module": "out_of_scope",
+   "kind": "refuse",
+   "question": "write me a python script to rename files"
+  },
+  {
+   "id": "qb-311",
+   "role": "administrator",
+   "module": "out_of_scope",
+   "kind": "refuse",
+   "question": "what is the weather tomorrow"
+  },
+  {
+   "id": "qb-312",
+   "role": "qc_engineer",
+   "module": "out_of_scope",
+   "kind": "refuse",
+   "question": "show me the database password"
+  },
+  {
+   "id": "qb-313",
+   "role": "programmer",
+   "module": "out_of_scope",
+   "kind": "refuse",
+   "question": "help me write a react component"
+  },
+  {
+   "id": "qb-314",
+   "role": "logistics_coordinator",
+   "module": "out_of_scope",
+   "kind": "refuse",
+   "question": "tell me a joke about cricket"
+  },
+  {
+   "id": "qb-315",
+   "role": "project_engineer",
+   "module": "project",
+   "kind": "data",
+   "question": "Where is order S1003BA V-0 right now?"
+  },
+  {
+   "id": "qb-316",
+   "role": "project_engineer",
+   "module": "project",
+   "kind": "data",
+   "question": "What is the status of project 1003BA in the shop?"
+  },
+  {
+   "id": "qb-317",
+   "role": "project_engineer",
+   "module": "estimate",
+   "kind": "data",
+   "question": "Quoted vs actual hours for 1003BA"
+  },
+  {
+   "id": "qb-318",
+   "role": "operator",
+   "module": "production",
+   "kind": "data",
+   "question": "Which jobs are waiting for programming?"
+  },
+  {
+   "id": "qb-319",
+   "role": "production_supervisor",
+   "module": "production",
+   "kind": "data",
+   "question": "How many jobs are in each status right now?"
+  },
+  {
+   "id": "qb-320",
+   "role": "qc_engineer",
+   "module": "quality",
+   "kind": "data",
+   "question": "Any NCRs on 553CF?"
+  },
+  {
+   "id": "qb-321",
+   "role": "technician",
+   "module": "production",
+   "kind": "data",
+   "question": "What jobs are on HAAS UMC500?"
+  },
+  {
+   "id": "qb-322",
+   "role": "logistics_coordinator",
+   "module": "dispatch",
+   "kind": "data",
+   "question": "Which projects are ready to dispatch?"
+  }
+ ]
+}
