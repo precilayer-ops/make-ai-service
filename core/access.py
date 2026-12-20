@@ -34,6 +34,7 @@ TOOL_PAGES: Dict[str, Tuple[str, List[str]]] = {
     "get_purchase_order_summary": ("purchasing and suppliers", ["suppliers"]),
     "get_supplier_scorecard_and_delay_radar": ("purchasing and suppliers", ["suppliers"]),
     "get_manufacturing_master_data": ("item and process masters", ["items"]),
+    "get_mes_users_summary": ("users and roles", ["user_management"]),
 }
 
 # Free-form database reads, source code and server logs: administrators only.

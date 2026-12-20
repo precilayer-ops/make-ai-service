@@ -298,10 +298,23 @@ def get_mes_quality_and_ncr_insights(
             ])
         )
 
+        status_counts = {
+            str(r["_id"]): r["n"] for r in db["pl_ncrs"].aggregate([{"$group": {"_id": {"$toLower": {"$ifNull": ["$status", "unknown"]}}, "n": {"$sum": 1}}}])
+        }
+        closed_days = [
+            (d["closedDate"] - d["reportedDate"]).total_seconds() / 86400
+            for d in db["pl_ncrs"].find({"closedDate": {"$type": "date"}, "reportedDate": {"$type": "date"}}, {"closedDate": 1, "reportedDate": 1})
+            if d["closedDate"] >= d["reportedDate"]
+        ]
         return serialize_mongo({
             "instance": settings.INSTANCE_NAME,
             "source_database": "MES",
             "database": db_name,
+            "all_ncrs_by_status": {**status_counts, "total": sum(status_counts.values())},
+            "average_days_to_close_ncr": round(sum(closed_days) / len(closed_days), 1) if closed_days else None,
+            "closed_ncrs_measured": len(closed_days),
+            "note": "all_ncrs_by_status counts the whole register and ignores the filters above; ncr_total_matching applies them. "
+                    "Never say there are no open NCRs because a filtered search matched nothing: use all_ncrs_by_status.",
             "ncr_total_matching": db["pl_ncrs"].count_documents(ncr_filter),
             "ncrs": ncr_docs,
             "capa_total_matching": db["pl_capas"].count_documents(capa_filter),
