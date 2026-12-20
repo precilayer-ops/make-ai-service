@@ -26,6 +26,7 @@ TOOL_STATUS = {
     "get_shift_roster": "Checking the shift roster",
     "get_mes_dashboard_summary": "Checking the MES dashboard figures",
     "get_my_work": "Looking up your shifts and jobs",
+    "get_mes_users_summary": "Checking MES users and roles",
     "get_operator_hours": "Checking operator time logs",
     "get_clocked_in_now": "Checking who is clocked in",
     "get_mes_quality_and_ncr_insights": "Checking quality and NCR records",

@@ -27,7 +27,7 @@ from core.guardrails import (
 from core.intent import followup_note, resolve_intent, select_tools
 from core.progress import BACKUP_MODEL, CORRECTING, READING, START, StatusTracker, tool_status
 from core.verify import VERIFY_INTENTS, check_answer, closing_note, repair_notice
-from core.prompts import UPLOAD_DIR, get_system_instruction_async
+from core.prompts import UPLOAD_DIR, get_system_instruction_async, today_note
 from schemas.chat import ChatMessage, ChatResponse
 from core.access import denied_tool_reply, filter_tools
 from services.analytics_tools import ERP_ANALYTICS_TOOLS
@@ -600,7 +600,7 @@ class LLMRouter:
         )
 
         if provider == "bedrock" and self.is_bedrock_configured():
-            sys_prompt = system_instruction or await get_system_instruction_async()
+            sys_prompt = (system_instruction or await get_system_instruction_async()) + today_note()
             if not disable_tools:
                 sys_prompt += followup_note(user_text, earlier_user_texts(prompt, messages))
             if disable_tools:
@@ -670,7 +670,7 @@ class LLMRouter:
         )
 
         if provider == "bedrock" and self.is_bedrock_configured():
-            sys_prompt = system_instruction or await get_system_instruction_async()
+            sys_prompt = (system_instruction or await get_system_instruction_async()) + today_note()
             if not disable_tools:
                 sys_prompt += followup_note(user_text, earlier_user_texts(prompt, messages))
             if disable_tools:

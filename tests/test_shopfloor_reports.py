@@ -212,3 +212,55 @@ class LiveClockedIn(unittest.TestCase):
     def test_me_in_machine_argument_is_treated_as_operator(self):
         r = self.tool(machine="me")
         self.assertIsNone(r.get("machine_filter"))
+
+
+class WeekdayPeriods(unittest.TestCase):
+    TODAY = datetime(2026, 12, 20)  # a Sunday
+
+    def test_weekday_names_and_tomorrow(self):
+        from services.shopfloor_reports import parse_period
+        s, e, label = parse_period("saturday", self.TODAY)
+        self.assertEqual((s, e), (datetime(2026, 12, 26), datetime(2026, 12, 27)))
+        self.assertIn("Saturday 26 December 2026", label)
+        self.assertEqual(parse_period("this saturday", self.TODAY)[0], datetime(2026, 12, 26))
+        self.assertEqual(parse_period("next saturday", self.TODAY)[0], datetime(2026, 12, 26))
+        self.assertEqual(parse_period("sunday", self.TODAY)[0], datetime(2026, 12, 20))  # today counts
+        self.assertEqual(parse_period("tomorrow", self.TODAY)[:2], (datetime(2026, 12, 21), datetime(2026, 12, 22)))
+
+
+class TodayNote(unittest.TestCase):
+    def test_model_is_told_the_current_year(self):
+        from core.prompts import today_note
+        note = today_note()
+        self.assertIn(str(datetime.utcnow().year), note)
+        self.assertIn("never assume an earlier year", note)
+
+
+class LiveUsersAndNcrs(unittest.TestCase):
+    def setUp(self):
+        try:
+            import services.analytics_tools  # noqa: F401
+            from services.mes_tools import get_mes_db, get_mes_quality_and_ncr_insights
+            from services.shopfloor_reports import get_mes_users_summary
+            self.db = get_mes_db()
+            self.users = get_mes_users_summary()
+            self.ncr = get_mes_quality_and_ncr_insights(search_query="no-such-text-xyz")
+        except Exception as exc:  # noqa: BLE001
+            self.skipTest(f"MES not reachable: {exc}")
+        if "error" in self.users or "error" in self.ncr:
+            self.skipTest("MES tool error")
+
+    def test_user_counts_match_the_users_collection_and_hide_private_fields(self):
+        self.assertEqual(self.users["total_users"], self.db["users"].count_documents({}))
+        self.assertEqual(sum(self.users["users_by_role"].values()), self.users["total_users"])
+        self.assertTrue({"email", "password", "passwordHash"}.isdisjoint(self.users["users"][0].keys()))
+
+    def test_role_filter_lists_only_that_role(self):
+        from services.shopfloor_reports import get_mes_users_summary
+        r = get_mes_users_summary(role="administrator")
+        self.assertEqual(r["users_listed"], self.db["users"].count_documents({"role": "administrator"}))
+
+    def test_ncr_whole_register_figures_ignore_a_filter_that_matches_nothing(self):
+        self.assertEqual(self.ncr["ncr_total_matching"], 0)
+        self.assertEqual(self.ncr["all_ncrs_by_status"]["total"], self.db["pl_ncrs"].count_documents({}))
+        self.assertEqual(self.ncr["all_ncrs_by_status"].get("open", 0), self.db["pl_ncrs"].count_documents({"status": "open"}))

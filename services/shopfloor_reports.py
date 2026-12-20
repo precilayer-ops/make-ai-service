@@ -41,6 +41,16 @@ def parse_period(text: Optional[str], today: Optional[datetime] = None) -> Tuple
         return now, now + timedelta(days=1), "today"
     if t == "yesterday":
         return now - timedelta(days=1), now, "yesterday"
+    if t == "tomorrow":
+        return now + timedelta(days=1), now + timedelta(days=2), "tomorrow"
+    wd = re.match(r"^(this |next |coming |on )?(monday|tuesday|wednesday|thursday|friday|saturday|sunday)$", t)
+    if wd:  # "saturday" / "this saturday" = the next one (today counts); "next saturday" = the one in next week
+        target = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"].index(wd.group(2))
+        if (wd.group(1) or "").strip() == "next":
+            day = now - timedelta(days=now.weekday()) + timedelta(days=7 + target)
+        else:
+            day = now + timedelta(days=(target - now.weekday()) % 7)
+        return day, day + timedelta(days=1), f"{day:%A} {day.day} {day:%B %Y}"
     week_start = now - timedelta(days=now.weekday())
     if t in ("this week", "week", "current week"):
         return week_start, week_start + timedelta(days=7), "this week (Monday to Sunday)"
@@ -693,7 +703,8 @@ def get_my_work(days_ahead: int = 3) -> Dict[str, Any]:
         if codes:
             jobs = list(db["pl_projects"].find(
                 {"status": {"$in": ["In Production", "Ready for Production"]}, "operations.machineCode": {"$in": codes}},
-                {"_id": 0, "projectId": 1, "partName": 1, "partNumber": 1, "status": 1, "priority": 1, "dueDate": 1, "totalQty": 1, "rmStatus": 1, "programAvailable": 1},
+                {"_id": 0, "projectId": 1, "partName": 1, "partNumber": 1, "status": 1, "priority": 1, "dueDate": 1, "totalQty": 1, "rmStatus": 1, "programAvailable": 1,
+                 "material": 1, "grade": 1, "plannedRm": 1},
             ).sort([("dueDate", 1)]).limit(15))
         nothing_on_record = not (roster or upcoming or clocked_in or codes or hours)
         return serialize_mongo({
@@ -800,4 +811,55 @@ def get_mes_dashboard_summary() -> Dict[str, Any]:
         return _mes_error_response("get_mes_dashboard_summary", e, db_name)
 
 
-SHOPFLOOR_TOOLS = [get_downtime_report, get_maintenance_report, get_quality_period_report, get_shift_roster, get_operator_hours, get_clocked_in_now, get_my_work, get_mes_dashboard_summary]
+def get_mes_users_summary(role: Optional[str] = None, not_signed_in_days: Optional[int] = None) -> Dict[str, Any]:
+    """
+    MES user accounts: how many users there are, how many per role, who holds a role, and who has not signed in
+    recently. Use for "how many users do we have and in which roles", "who has the administrator role in MES",
+    "which users have not logged in for 30 days", "who is inactive". These are MES users, not MAKE (ERP) users.
+
+    Args:
+        role: Optional role name or label to list the people in it (for example 'administrator', 'QC Engineer').
+        not_signed_in_days: Optional. Only list users whose last sign-in is older than this many days (never signed in counts).
+
+    Returns:
+        Counts by role and by active/inactive, and a user list (username, name, role, active, last sign-in, days since).
+    """
+    db_name = None
+    try:
+        db = get_mes_db()
+        db_name = db.name
+        labels = {r["name"]: r.get("label") or r["name"] for r in db["pl_roles"].find({}, {"name": 1, "label": 1})}
+        today = datetime.utcnow()
+        users = []
+        for u in db["users"].find({}, {"username": 1, "firstName": 1, "lastName": 1, "role": 1, "isActive": 1, "lastLogin": 1}):
+            last = u.get("lastLogin") if isinstance(u.get("lastLogin"), datetime) else None
+            users.append({
+                "username": u.get("username"),
+                "name": f"{u.get('firstName') or ''} {u.get('lastName') or ''}".strip() or None,
+                "role": labels.get(u.get("role"), u.get("role")), "role_key": u.get("role"),
+                "active": u.get("isActive") is not False,
+                "last_sign_in": last, "days_since_sign_in": (today - last).days if last else None,
+            })
+        by_role: Dict[str, int] = {}
+        for u in users:
+            by_role[u["role"]] = by_role.get(u["role"], 0) + 1
+        shown = users
+        if role and role.strip():
+            key = re.sub(r"[^a-z0-9]", "", role.lower())
+            shown = [u for u in shown if key in (re.sub(r"[^a-z0-9]", "", str(u["role"]).lower()), re.sub(r"[^a-z0-9]", "", str(u["role_key"]).lower()))]
+        if not_signed_in_days is not None:
+            shown = [u for u in shown if u["days_since_sign_in"] is None or u["days_since_sign_in"] > int(not_signed_in_days)]
+        shown.sort(key=lambda u: (u["days_since_sign_in"] is None, -(u["days_since_sign_in"] or 0)))
+        return serialize_mongo({
+            "instance": "MES", "source_database": "MES", "database": db_name,
+            "total_users": len(users),
+            "active_users": sum(1 for u in users if u["active"]), "inactive_users": sum(1 for u in users if not u["active"]),
+            "users_by_role": dict(sorted(by_role.items(), key=lambda kv: -kv[1])),
+            "filter": {"role": role or None, "not_signed_in_days": not_signed_in_days},
+            "users_listed": len(shown[:100]), "users": [{k: v for k, v in u.items() if k != "role_key"} for u in shown[:100]],
+        })
+    except Exception as e:  # noqa: BLE001
+        return _mes_error_response("get_mes_users_summary", e, db_name)
+
+
+SHOPFLOOR_TOOLS = [get_mes_users_summary, get_downtime_report, get_maintenance_report, get_quality_period_report, get_shift_roster, get_operator_hours, get_clocked_in_now, get_my_work, get_mes_dashboard_summary]
