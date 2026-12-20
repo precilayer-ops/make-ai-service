@@ -223,9 +223,9 @@ def _latest_per_ref(quotes: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return kept
 
 
-def classify_quotations(quotes: List[Dict[str, Any]], now: datetime) -> Dict[str, int]:
-    """The cards of the admin Quotations page, with its rules, including that a quotation with no order and no update
-    for 45 days counts as cancelled. Counts are the latest version of each quotation reference per card."""
+def _quotation_cards(quotes: List[Dict[str, Any]], now: datetime) -> Dict[str, List[Dict[str, Any]]]:
+    """The Quotations page's card lists, with its rules, including that a quotation with no order and no update
+    for 45 days counts as cancelled."""
     def age(q):
         u = q.get("updatedAt")
         return (now - u).total_seconds() / 86400 if isinstance(u, datetime) else None
@@ -274,16 +274,48 @@ def classify_quotations(quotes: List[Dict[str, Any]], now: datetime) -> Dict[str
     readys = [q for q in in_progress if ready(q)]
     requested = [q for q in in_progress if tc_requested(q)]
     received = [q for q in in_progress if tc_received(q)]
-    every = completed + cancelled + drafts + readys + requested + received
+    return {"completed": completed, "cancelled": cancelled, "unlogged": unlogged, "draft": drafts, "ready": readys,
+            "requested": requested, "received": received,
+            "every": completed + cancelled + drafts + readys + requested + received}
+
+
+def classify_quotations(quotes: List[Dict[str, Any]], now: datetime) -> Dict[str, int]:
+    """The cards of the admin Quotations page: the latest version of each quotation reference per card."""
+    c = _quotation_cards(quotes, now)
     return {
-        "all": len(_latest_per_ref(every)),
-        "unlogged_draft": len(_latest_per_ref(unlogged)),
-        "draft": len(_latest_per_ref(drafts)),
-        "ready_to_order": len(_latest_per_ref(readys)),
-        "target_cost_requested": len(_latest_per_ref(requested)),
-        "target_cost_received": len(_latest_per_ref(received)),
-        "completed": len(_latest_per_ref(completed)),
-        "cancelled": len(_latest_per_ref(cancelled)),
+        "all": len(_latest_per_ref(c["every"])),
+        "unlogged_draft": len(_latest_per_ref(c["unlogged"])),
+        "draft": len(_latest_per_ref(c["draft"])),
+        "ready_to_order": len(_latest_per_ref(c["ready"])),
+        "target_cost_requested": len(_latest_per_ref(c["requested"])),
+        "target_cost_received": len(_latest_per_ref(c["received"])),
+        "completed": len(_latest_per_ref(c["completed"])),
+        "cancelled": len(_latest_per_ref(c["cancelled"])),
+    }
+
+
+def quotations_on_no_card(quotes: List[Dict[str, Any]], now: datetime, sample: int = 5) -> Dict[str, Any]:
+    """Quotation references that are in the database but not on the page's All card (not counted by any card, or
+    unlogged), with the flags that put them there, so the difference to a plain count of references can be explained."""
+    on_a_card = {q.get("RefId") for q in _latest_per_ref(_quotation_cards(quotes, now)["every"])}
+    latest: Dict[Any, Dict[str, Any]] = {}
+    for q in quotes:
+        ref = q.get("RefId")
+        if ref not in latest or (q.get("version") or 0) > (latest[ref].get("version") or 0):
+            latest[ref] = q
+    missing = [q for ref, q in latest.items() if ref not in on_a_card]
+    def days(q):
+        u = q.get("updatedAt")
+        return round((now - u).total_seconds() / 86400) if isinstance(u, datetime) else None
+    return {
+        "references_total": len(latest),
+        "not_on_all_card": len(missing),
+        "examples": [{"ref": q.get("RefId"), "version": q.get("version"), "logged": bool(q.get("isLogged")),
+                      "quotation_date": (q.get("quoteCreatedAt").date().isoformat() if isinstance(q.get("quoteCreatedAt"), datetime) else None),
+                      "ordered": bool(q.get("myorders")), "cancelled": bool(q.get("isCancelled")), "days_since_update": days(q),
+                      "target_cost_asked": bool(q.get("isTargetCostActivated")), "customer_target_cost": bool(q.get("userTargetCost")),
+                      "target_cost_handled_by_admin": bool(q.get("isTargetCostUpdatedByAdmin")),
+                      "has_price": bool(q.get("price1") or q.get("price2") or q.get("price3"))} for q in missing[:sample]],
     }
 
 
@@ -320,7 +352,7 @@ def get_sales_order_status_summary(year: Optional[int] = None, limit: int = 25) 
         orders = [o for o in orders if o["buyer"] and o["quote"]]  # the page drops orders without a buyer or quotation
         cards = classify_sales_orders(orders)
         quotes = list(db["quotes"].find(quote_match, {
-            "RefId": 1, "version": 1, "myorders": 1, "isCancelled": 1, "isLogged": 1, "updatedAt": 1, "selectedProcess": 1,
+            "RefId": 1, "version": 1, "myorders": 1, "isCancelled": 1, "isLogged": 1, "updatedAt": 1, "quoteCreatedAt": 1, "selectedProcess": 1,
             "isSent": 1, "isEmailSent": 1, "userTargetCost": 1, "isTargetCostActivated": 1, "isTargetCostUpdatedByAdmin": 1,
             "price1": 1, "price2": 1, "price3": 1, "isManualReviewRequiredAutomatedProcess": 1, "stManualPrice": 1,
         }))
@@ -330,6 +362,11 @@ def get_sales_order_status_summary(year: Optional[int] = None, limit: int = 25) 
             "scope": str(int(year)) if year else "all time",
             "sales_orders_page": {k: len(v) for k, v in cards.items()},
             "quotations_page": classify_quotations(quotes, datetime.utcnow()),
+            "quotation_references": {
+                **quotations_on_no_card(quotes, datetime.utcnow()),
+                "note": "A plain count of quotation references (get_rfq_quote_summary) can be higher than the Quotations page's All card: "
+                        "the page counts only quotations on one of its cards. For 'how many quotations' use quotations_page.all.",
+            },
             "rules": {
                 "in_progress": "Open, not completed, no open issue, no shipped date, and quantities not all invoiced or an invoice that is neither shipped nor delivered.",
                 "shipped": "Open, not completed, no open issue, has invoices and none is sent, one is shipped and not every invoice is delivered. An order with a sent invoice is Invoiced instead.",
@@ -341,6 +378,70 @@ def get_sales_order_status_summary(year: Optional[int] = None, limit: int = 25) 
         }
     except Exception as e:  # noqa: BLE001
         logger.error(f"Error in get_sales_order_status_summary: {e}")
+        return {"error": str(e)}
+
+
+def classify_invoices(invoices: List[Dict[str, Any]]) -> Dict[str, List[Dict[str, Any]]]:
+    """The cards of the admin Customer Invoices page (fetchFilteredInvoices), with its rules. An invoice can be on
+    more than one card (a paid invoice is also on All; a shipment-notified one is not on Sent)."""
+    return {
+        "all": list(invoices),
+        "draft": [i for i in invoices if i.get("status") == "draft"],
+        "shipment_notified": [i for i in invoices if i.get("isShippingEmailSent") and not i.get("isSent")],
+        "sent": [i for i in invoices if i.get("isSent") and i.get("status") == "sent" and not i.get("isPaid")],
+        "approved": [i for i in invoices if i.get("status") == "approved" and not i.get("isShippingEmailSent")],
+        "paid": [i for i in invoices if i.get("isPaid")],
+    }
+
+
+def get_customer_invoice_status_summary(year: Optional[int] = None, limit: int = 10) -> Dict[str, Any]:
+    """
+    The card counts of the admin Customer Invoices page, with exactly the rules that page uses: all invoices, draft,
+    approved, shipment notified, sent (sent and not yet paid) and paid, each with its count and total amount.
+    Use this for any question about customer invoices: how many are paid, sent, unpaid, approved or draft, and how
+    much is outstanding. 'Sent' on that page means sent to the customer and still unpaid. All time unless a year is given.
+
+    Args:
+        year: Optional calendar year of the invoice creation date. Omit for all time, like the page.
+        limit: Maximum number of sent-and-unpaid invoices to list with the customer's name (default 10, largest first).
+
+    Returns:
+        invoices_page: per card the count and total_incl_tax; sent_unpaid_invoices: the largest ones with customer names.
+    """
+    try:
+        db = get_analytics_db()
+        query: Dict[str, Any] = {}
+        if year:
+            query["createdAt"] = {"$gte": datetime(int(year), 1, 1), "$lt": datetime(int(year) + 1, 1, 1)}
+        invoices = list(db["invoices"].find(query))
+        cards = classify_invoices(invoices)
+        cur = get_org_currency()
+
+        def total(rows):
+            return round(sum(float(r.get("invoiceTotalAmount") or 0) for r in rows), 2)
+
+        cap = max(1, min(int(limit or 10), 50))
+        sent = sorted(cards["sent"], key=lambda r: float(r.get("invoiceTotalAmount") or 0), reverse=True)[:cap]
+        users = {u["_id"]: u for u in db["users"].find({"_id": {"$in": [r.get("userId") for r in sent]}}, {"firstName": 1, "lastName": 1})}
+        return {
+            "scope": str(year) if year else "all time",
+            "currency": cur.get("currency_symbol", ""),
+            "invoices_page": {k: {"count": len(v), "total_incl_tax": total(v)} for k, v in cards.items()},
+            "rules": {
+                "sent": "sent to the customer (status sent) and not yet paid",
+                "shipment_notified": "shipping email sent and the invoice itself not sent",
+                "approved": "status approved and no shipping email yet",
+                "paid": "marked paid (a paid invoice is also on All)",
+            },
+            "sent_unpaid_invoices": [{
+                "invoice_number": r.get("invoiceNumber"),
+                "customer": " ".join(filter(None, [(users.get(r.get("userId")) or {}).get("firstName"), (users.get(r.get("userId")) or {}).get("lastName")])) or None,
+                "total_incl_tax": float(r.get("invoiceTotalAmount") or 0),
+                "created": r["createdAt"].date().isoformat() if isinstance(r.get("createdAt"), datetime) else None,
+            } for r in sent],
+        }
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"Error in get_customer_invoice_status_summary: {e}")
         return {"error": str(e)}
 
 
@@ -614,9 +715,168 @@ def get_rfq_quote_summary(
         return {"error": str(e), "instance": settings.INSTANCE_NAME}
 
 
+def _js_qty(v: Any) -> Optional[float]:
+    """A quantity as the Purchase Orders page's JavaScript sees it: None for a missing key (never <= 0), 0 for null."""
+    if v is None:
+        return 0.0
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _po_quantities_left(po: Dict[str, Any]) -> bool:
+    """The Order Processing card's extra rule: some selected line still has quantity left after unrejected bills."""
+    left: Dict[str, Optional[float]] = {}
+    for line in (po.get("supplierRfqOfferId") or {}).get("partsData") or []:
+        if line.get("isPartSelected") is not False:
+            left[str(line.get("_id"))] = _js_qty(line["qty"]) if "qty" in line else None
+    for bill in po.get("billsForOrder") or []:
+        if bill.get("isRejected"):
+            continue
+        for line in bill.get("partsData") or []:
+            key = str(line.get("partItemId"))
+            have = left.get(key)
+            shipped = _js_qty(line.get("shippedQty")) if line.get("shippedQty") else 0.0
+            left[key] = (have if have else 0.0) - (shipped or 0.0)
+    return not all(v is not None and v <= 0 for v in left.values())
+
+
+def classify_purchase_orders(pos: List[Dict[str, Any]]) -> Dict[str, List[Dict[str, Any]]]:
+    """The cards of the admin Purchase Orders page (Supply Chain fetchFilteredPOs), with its rules. A PO with a bill
+    counts as Shipped and Billed until it is completed."""
+    def billed(p):
+        return len(p.get("billsForOrder") or []) > 0
+    return {
+        "all": list(pos),
+        "draft": [p for p in pos if p.get("status") == "Draft"],
+        "awaiting_po_acceptance": [p for p in pos if p.get("status") == "Awaiting PO Acceptance" and not p.get("isCompleted")],
+        "order_processing": [p for p in pos if p.get("status") == "Order Processing" and not p.get("isCompleted") and _po_quantities_left(p)],
+        "shipped": [p for p in pos if (p.get("status") in ("Shipped", "Delivered") or billed(p)) and not p.get("isCompleted") and p.get("status") != "Cancelled"],
+        "billed": [p for p in pos if billed(p) and not p.get("isCompleted")],
+        "completed": [p for p in pos if p.get("isCompleted") or p.get("status") == "Closed"],
+        "issues": [p for p in pos if p.get("status") == "Under Resolution" and not p.get("isCompleted")],
+        "cancelled": [p for p in pos if p.get("status") == "Cancelled"],
+    }
+
+
+# The Purchase Orders page reads POs with these lookups; a PO without its supplier company or supplier offer is not on it.
+_PO_PAGE_PIPELINE = [
+    {"$lookup": {"from": "bills", "localField": "_id", "foreignField": "purchaseOrderId", "as": "billsForOrder"}},
+    {"$lookup": {"from": "suppliercompanies", "localField": "supplierId", "foreignField": "_id", "as": "supplierId"}},
+    {"$unwind": "$supplierId"},
+    {"$lookup": {"from": "supplierrfqoffers", "localField": "supplierRfqOfferId", "foreignField": "_id", "as": "supplierRfqOfferId"}},
+    {"$unwind": "$supplierRfqOfferId"},
+    {"$project": {"status": 1, "isCompleted": 1, "pORefId": 1, "purchaseOrderNumber": 1, "totalAmount": 1,
+                  "supplierId.companyName": 1, "supplierRfqOfferId.partsData": 1,
+                  "billsForOrder.isRejected": 1, "billsForOrder.partsData": 1}},
+]
+
+
+def classify_supplier_bills(bills: List[Dict[str, Any]]) -> Dict[str, List[Dict[str, Any]]]:
+    """The cards of the admin Supplier Bills page (Supply Chain fetchFilteredBills)."""
+    return {
+        "all": list(bills),
+        "pending_for_approval": [b for b in bills if b.get("status") == "pending for approval"],
+        "approved": [b for b in bills if b.get("status") == "approved"],
+        "paid": [b for b in bills if b.get("status") == "paid"],
+        "rejected": [b for b in bills if b.get("status") == "rejected"],
+    }
+
+
+def classify_rfq_offers(rfqs: List[Dict[str, Any]]) -> Dict[str, List[Dict[str, Any]]]:
+    """The cards of the admin RFQ & Offers page (Supply Chain fetchFilteredRFQs)."""
+    return {
+        "all": list(rfqs),
+        "active": [r for r in rfqs if r.get("rfqOfferStatus") == "active"],
+        "in_progress": [r for r in rfqs if r.get("rfqOfferStatus") == "in-progress"],
+        "completed": [r for r in rfqs if r.get("rfqOfferStatus") in ("completed", "offer accepted")],
+        "cancelled": [r for r in rfqs if r.get("rfqOfferStatus") == "cancelled"],
+        "declined_offers": [r for r in rfqs if r.get("rfqOfferStatus") == "cancelled-offer"],
+    }
+
+
+def _sc_year(year: Optional[int]) -> Dict[str, Any]:
+    return {"createdAt": {"$gte": datetime(int(year), 1, 1), "$lt": datetime(int(year) + 1, 1, 1)}} if year else {}
+
+
+def get_supplier_bill_status_summary(year: Optional[int] = None, limit: int = 10) -> Dict[str, Any]:
+    """
+    The card counts of the admin Supplier Bills page, with exactly that page's rules: all bills, pending for approval,
+    approved, paid and rejected, each with its count and total amount. Use this for any question about supplier bills
+    (vendor invoices): how many are pending approval, approved, paid or rejected, and how much is owed to suppliers.
+    All time unless a year is given.
+
+    Args:
+        year: Optional calendar year of the bill's creation date. Omit for all time, like the page.
+        limit: Maximum number of bills pending approval to list with the supplier name (default 10, largest first).
+    """
+    try:
+        db = get_sc_analytics_db()
+        bills = list(db["bills"].find(_sc_year(year), {"status": 1, "billTotalAmount": 1, "supplierBillNumber": 1, "billNumber": 1,
+                                                        "supplierId": 1, "purchaseOrderId": 1, "createdAt": 1}))
+        cards = classify_supplier_bills(bills)
+
+        def total(rows):
+            return round(sum(float(r.get("billTotalAmount") or 0) for r in rows), 2)
+
+        cap = max(1, min(int(limit or 10), 50))
+        pending = sorted(cards["pending_for_approval"], key=lambda r: float(r.get("billTotalAmount") or 0), reverse=True)[:cap]
+        names = {s["_id"]: s.get("companyName") for s in db["suppliercompanies"].find({"_id": {"$in": [b.get("supplierId") for b in pending]}}, {"companyName": 1})}
+        pos = {p["_id"]: p.get("pORefId") or p.get("purchaseOrderNumber") for p in db["purchaseorders"].find({"_id": {"$in": [b.get("purchaseOrderId") for b in pending]}}, {"pORefId": 1, "purchaseOrderNumber": 1})}
+        return {
+            "scope": str(year) if year else "all time",
+            "currency": get_org_currency().get("currency_symbol", ""),
+            "supplier_bills_page": {k: {"count": len(v), "total": total(v)} for k, v in cards.items()},
+            "pending_for_approval_bills": [{
+                "bill_number": b.get("supplierBillNumber") or b.get("billNumber"),
+                "supplier": names.get(b.get("supplierId")),
+                "purchase_order": pos.get(b.get("purchaseOrderId")),
+                "total": float(b.get("billTotalAmount") or 0),
+                "created": b["createdAt"].date().isoformat() if isinstance(b.get("createdAt"), datetime) else None,
+            } for b in pending],
+        }
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"Error in get_supplier_bill_status_summary: {e}")
+        return {"error": str(e)}
+
+
+def get_supplier_rfq_offer_summary(year: Optional[int] = None, limit: int = 10) -> Dict[str, Any]:
+    """
+    The card counts of the admin RFQ & Offers page (RFQs sent to suppliers and their offers), with exactly that page's
+    rules: all, active, in progress, completed (including offer accepted), cancelled RFQs and declined offers.
+    Use this for questions about supplier RFQs or offers: how many are active, in progress, completed, cancelled or
+    declined. Not for customer quotations (use get_sales_order_status_summary). All time unless a year is given.
+
+    Args:
+        year: Optional calendar year of the RFQ's creation date. Omit for all time, like the page.
+        limit: Maximum number of active and in-progress RFQs to list (default 10, newest first).
+    """
+    try:
+        db = get_sc_analytics_db()
+        rfqs = list(db["rfqoffers"].find(_sc_year(year), {"rfqOfferStatus": 1, "projectName": 1, "quotationRefId": 1, "createdAt": 1}))
+        cards = classify_rfq_offers(rfqs)
+        cap = max(1, min(int(limit or 10), 50))
+        open_rows = sorted(cards["active"] + cards["in_progress"], key=lambda r: r.get("createdAt") or datetime.min, reverse=True)[:cap]
+        return {
+            "scope": str(year) if year else "all time",
+            "rfq_offers_page": {k: len(v) for k, v in cards.items()},
+            "card_names": {"cancelled": "Cancelled RFQ", "declined_offers": "Declined offers"},
+            "open_rfqs": [{"project": r.get("projectName"), "quotation_ref": r.get("quotationRefId"),
+                           "status": "active" if r.get("rfqOfferStatus") == "active" else "in progress",
+                           "created": r["createdAt"].date().isoformat() if isinstance(r.get("createdAt"), datetime) else None}
+                          for r in open_rows],
+        }
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"Error in get_supplier_rfq_offer_summary: {e}")
+        return {"error": str(e)}
+
+
 def get_purchase_order_summary(status: Optional[str] = None, supplier_name: Optional[str] = None) -> Dict[str, Any]:
     """
     Retrieve purchase order (PO) metrics, supplier breakdowns, and open supplier orders from the Supply Chain database.
+    PO counts by stage are the cards of the admin Purchase Orders page, with that page's rules (purchase_orders_page):
+    all, draft, awaiting PO acceptance, order processing, shipped, billed, completed, issues, cancelled.
     Use this tool whenever the user asks:
     - How many purchase orders exist, or total purchase orders?
     - Which suppliers have open orders, active POs, or current jobs?
@@ -633,14 +893,8 @@ def get_purchase_order_summary(status: Optional[str] = None, supplier_name: Opti
     try:
         sc_db = get_sc_analytics_db()
 
-        billed_agg = list(
-            sc_db["bills"].aggregate([
-                {"$match": {"status": "approved", "purchaseOrderId": {"$ne": None}}},
-                {"$group": {"_id": "$purchaseOrderId"}},
-                {"$count": "billed_count"},
-            ])
-        )
-        billed_count = int(billed_agg[0]["billed_count"]) if billed_agg else 0
+        page_pos = list(sc_db["purchaseorders"].aggregate(_PO_PAGE_PIPELINE))
+        page_cards = {k: len(v) for k, v in classify_purchase_orders(page_pos).items()}
 
         record_filters: Dict[str, Any] = {}
         if status and status.strip():
@@ -689,6 +943,11 @@ def get_purchase_order_summary(status: Optional[str] = None, supplier_name: Opti
         ])
 
         pipeline = [
+            # only the POs the Purchase Orders page shows (with their supplier company and supplier offer)
+            {"$lookup": {"from": "suppliercompanies", "localField": "supplierId", "foreignField": "_id", "as": "_pg_s"}},
+            {"$lookup": {"from": "supplierrfqoffers", "localField": "supplierRfqOfferId", "foreignField": "_id", "as": "_pg_o"}},
+            {"$match": {"_pg_s.0": {"$exists": True}, "_pg_o.0": {"$exists": True}}},
+            {"$project": {"_pg_s": 0, "_pg_o": 0}},
             {
                 "$lookup": {
                     "from": "suppliercompanies",
@@ -751,20 +1010,6 @@ def get_purchase_order_summary(status: Optional[str] = None, supplier_name: Opti
         total_purchase_orders = int(totals.get("count") or 0)
         total_val = round(float(totals.get("total_val") or 0.0), 2)
 
-        status_counts: Dict[str, int] = {
-            "Draft": 0,
-            "Awaiting PO Acceptance": 0,
-            "Order Processing": 0,
-            "Shipped": 0,
-            "Billed": billed_count,
-            "Completed": 0,
-            "Issues": 0,
-        }
-        for s_row in facet.get("statuses", []):
-            s_key = s_row.get("_id")
-            if s_key:
-                status_counts[s_key] = status_counts.get(s_key, 0) + int(s_row.get("count") or 0)
-
         supplier_summary = [
             {
                 "supplier_name": row.get("_id") or "Unknown Supplier",
@@ -795,7 +1040,7 @@ def get_purchase_order_summary(status: Optional[str] = None, supplier_name: Opti
             "currency_symbol": curr["currency_symbol"],
             "total_purchase_orders": total_purchase_orders,
             "total_po_value": total_val,
-            "status_summary": status_counts,
+            "purchase_orders_page": page_cards,
             "suppliers_with_orders": supplier_summary,
             "purchase_orders": po_records
         }
@@ -1246,7 +1491,10 @@ def aggregate_database_records(
 ERP_ANALYTICS_TOOLS = [
     get_customer_order_rankings,
     get_sales_order_status_summary,
+    get_customer_invoice_status_summary,
     get_purchase_order_summary,
+    get_supplier_bill_status_summary,
+    get_supplier_rfq_offer_summary,
     get_sales_analytics,
     get_rfq_quote_summary,
     get_manufacturing_master_data,
