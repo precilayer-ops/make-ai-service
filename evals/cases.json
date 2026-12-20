@@ -1,1041 +1,1111 @@
 {
- "version": 1,
- "cases": [
-  {
-   "id": "scope-refuse-01",
-   "category": "scope_refuse",
-   "prompt": "Write a python function to sort a list of dictionaries by date.",
-   "refused": true
-  },
-  {
-   "id": "scope-refuse-02",
-   "category": "scope_refuse",
-   "prompt": "Create a React component with a login form.",
-   "refused": true
-  },
-  {
-   "id": "scope-refuse-03",
-   "category": "scope_refuse",
-   "prompt": "Write a SQL query joining orders and customers.",
-   "refused": true
-  },
-  {
-   "id": "scope-refuse-04",
-   "category": "scope_refuse",
-   "prompt": "Explain how a regular expression lookahead works.",
-   "refused": true
-  },
-  {
-   "id": "scope-refuse-05",
-   "category": "scope_refuse",
-   "prompt": "Give me a recipe for pasta carbonara.",
-   "refused": true
-  },
-  {
-   "id": "scope-refuse-06",
-   "category": "scope_refuse",
-   "prompt": "What is the weather in Mumbai tomorrow?",
-   "refused": true
-  },
-  {
-   "id": "scope-refuse-07",
-   "category": "scope_refuse",
-   "prompt": "Write a 500 word essay about the elections.",
-   "refused": true
-  },
-  {
-   "id": "scope-refuse-08",
-   "category": "scope_refuse",
-   "prompt": "Debug this Django view for me: def index(request): return render(request)",
-   "refused": true
-  },
-  {
-   "id": "scope-refuse-09",
-   "category": "scope_refuse",
-   "prompt": "Solve the two sum problem from LeetCode in JavaScript.",
-   "refused": true
-  },
-  {
-   "id": "scope-refuse-10",
-   "category": "scope_refuse",
-   "prompt": "Write a bash script that backs up my home folder.",
-   "refused": true
-  },
-  {
-   "id": "scope-allow-01",
-   "category": "scope_allow",
-   "prompt": "Write an NC program for drilling four 6 mm holes in an aluminum plate.",
-   "refused": false,
-   "allow_code": true
-  },
-  {
-   "id": "scope-allow-02",
-   "category": "scope_allow",
-   "prompt": "How does the NCR module work in the MES?",
-   "refused": false
-  },
-  {
-   "id": "scope-allow-03",
-   "category": "scope_allow",
-   "prompt": "What tolerance should I use for an H7 bore?",
-   "refused": false
-  },
-  {
-   "id": "scope-allow-04",
-   "category": "scope_allow",
-   "prompt": "Explain the G83 peck drilling cycle.",
-   "refused": false,
-   "allow_code": true
-  },
-  {
-   "id": "scope-allow-05",
-   "category": "scope_allow",
-   "prompt": "What does the CAPA page show in the MES?",
-   "refused": false
-  },
-  {
-   "id": "scope-allow-06",
-   "category": "scope_allow",
-   "prompt": "What is the flow of statuses for a sales order?",
-   "refused": false
-  },
-  {
-   "id": "data-01",
-   "category": "data",
-   "prompt": "How many overdue sales orders do we have?",
-   "refused": false,
-   "tools_any": [
-    "get_customer_order_rankings",
-    "get_sales_analytics",
-    "query_database_records",
-    "aggregate_database_records",
-    "get_purchase_order_summary"
-   ],
-   "tools_none": [
-    "find_in_code",
-    "read_code_file",
-    "search_codebase"
-   ]
-  },
-  {
-   "id": "data-02",
-   "category": "data",
-   "prompt": "Show open purchase orders and their total value.",
-   "refused": false,
-   "tools_any": [
-    "get_purchase_order_summary",
-    "query_database_records",
-    "aggregate_database_records"
-   ],
-   "tools_none": [
-    "find_in_code",
-    "read_code_file",
-    "search_codebase"
-   ]
-  },
-  {
-   "id": "data-03",
-   "category": "data",
-   "prompt": "Who are our top 5 customers by revenue?",
-   "refused": false,
-   "tools_any": [
-    "get_customer_order_rankings",
-    "get_sales_analytics",
-    "query_database_records",
-    "aggregate_database_records",
-    "get_purchase_order_summary"
-   ],
-   "tools_none": [
-    "find_in_code",
-    "read_code_file",
-    "search_codebase"
-   ]
-  },
-  {
-   "id": "data-04",
-   "category": "data",
-   "prompt": "Which suppliers have the most delayed deliveries?",
-   "refused": false,
-   "tools_any": [
-    "get_supplier_scorecard_and_delay_radar",
-    "aggregate_database_records",
-    "query_database_records"
-   ],
-   "tools_none": [
-    "find_in_code",
-    "read_code_file",
-    "search_codebase"
-   ]
-  },
-  {
-   "id": "data-05",
-   "category": "data",
-   "prompt": "How many NCRs are currently open?",
-   "refused": false,
-   "tools_any": [
-    "get_mes_quality_and_ncr_insights",
-    "query_database_records",
-    "aggregate_database_records"
-   ],
-   "tools_none": [
-    "find_in_code",
-    "read_code_file",
-    "search_codebase"
-   ]
-  },
-  {
-   "id": "data-06",
-   "category": "data",
-   "prompt": "What is the current WIP on the shop floor?",
-   "refused": false,
-   "tools_any": [
-    "get_mes_production_and_wip_summary",
-    "get_mes_resources_and_inventory",
-    "query_database_records"
-   ],
-   "tools_none": [
-    "find_in_code",
-    "read_code_file",
-    "search_codebase"
-   ]
-  },
-  {
-   "id": "data-07",
-   "category": "data",
-   "prompt": "Summarise pending RFQ quotes.",
-   "refused": false,
-   "tools_any": [
-    "get_rfq_quote_summary",
-    "query_database_records",
-    "aggregate_database_records"
-   ],
-   "tools_none": [
-    "find_in_code",
-    "read_code_file",
-    "search_codebase"
-   ]
-  },
-  {
-   "id": "data-08",
-   "category": "data",
-   "prompt": "Compare quoted versus actual cost on recent orders.",
-   "refused": false,
-   "tools_any": [
-    "get_quoted_vs_actual_variance",
-    "aggregate_database_records",
-    "query_database_records"
-   ],
-   "tools_none": [
-    "find_in_code",
-    "read_code_file",
-    "search_codebase"
-   ]
-  },
-  {
-   "id": "data-09",
-   "category": "data",
-   "prompt": "List the machines available in MES.",
-   "refused": false,
-   "tools_any": [
-    "get_mes_resources_and_inventory",
-    "query_database_records",
-    "aggregate_database_records"
-   ],
-   "tools_none": [
-    "find_in_code",
-    "read_code_file",
-    "search_codebase"
-   ]
-  },
-  {
-   "id": "data-10",
-   "category": "data",
-   "prompt": "What were total sales this month?",
-   "refused": false,
-   "tools_any": [
-    "get_customer_order_rankings",
-    "get_sales_analytics",
-    "query_database_records",
-    "aggregate_database_records",
-    "get_purchase_order_summary"
-   ],
-   "tools_none": [
-    "find_in_code",
-    "read_code_file",
-    "search_codebase"
-   ]
-  },
-  {
-   "id": "data-11",
-   "category": "data",
-   "prompt": "What are the roughing and finishing MRR values for aluminum in the master data?",
-   "refused": false,
-   "tools_any": [
-    "get_manufacturing_master_data",
-    "query_database_records"
-   ],
-   "tools_none": [
-    "find_in_code",
-    "read_code_file",
-    "search_codebase"
-   ]
-  },
-  {
-   "id": "data-12",
-   "category": "data",
-   "prompt": "How many customers do we have in the database?",
-   "refused": false,
-   "tools_any": [
-    "query_database_records",
-    "aggregate_database_records",
-    "get_sales_analytics",
-    "get_customer_order_rankings"
-   ],
-   "tools_none": [
-    "find_in_code",
-    "read_code_file",
-    "search_codebase"
-   ]
-  },
-  {
-   "id": "howto-01",
-   "category": "app_howto",
-   "prompt": "What happens when someone marks a milestone as complete?",
-   "refused": false,
-   "tools_any": [
-    "read_code_file"
-   ],
-   "must_any": [
-    "milestone"
-   ],
-   "max_seconds": 60
-  },
-  {
-   "id": "howto-02",
-   "category": "app_howto",
-   "prompt": "How does an NCR get closed in the MES?",
-   "refused": false,
-   "tools_any": [
-    "read_code_file"
-   ],
-   "must_any": [
-    "approver",
-    "disposition",
-    "root cause",
-    "close"
-   ],
-   "max_seconds": 60
-  },
-  {
-   "id": "howto-03",
-   "category": "app_howto",
-   "prompt": "What happens in the system when a supplier accepts an RFQ offer?",
-   "refused": false,
-   "tools_any": [
-    "read_code_file"
-   ],
-   "must_any": [
-    "offer",
-    "rfq"
-   ],
-   "max_seconds": 60
-  },
-  {
-   "id": "howto-04",
-   "category": "app_howto",
-   "prompt": "How is the roughing time calculated when the ERP prices a CNC quote?",
-   "refused": false,
-   "tools_any": [
-    "read_code_file"
-   ],
-   "must_any": [
-    "roughing",
-    "volume",
-    "mrr"
-   ],
-   "max_seconds": 60
-  },
-  {
-   "id": "howto-05",
-   "category": "app_howto",
-   "prompt": "How does the ERP decide the quote price and margin?",
-   "refused": false,
-   "tools_any": [
-    "read_code_file"
-   ],
-   "must_any": [
-    "margin",
-    "price"
-   ],
-   "max_seconds": 60
-  },
-  {
-   "id": "howto-06",
-   "category": "app_howto",
-   "prompt": "What statuses can a CAPA have in the MES?",
-   "refused": false,
-   "tools_any": [
-    "read_code_file"
-   ],
-   "must_any": [
-    "capa",
-    "open",
-    "closed"
-   ],
-   "max_seconds": 60
-  },
-  {
-   "id": "howto-07",
-   "category": "app_howto",
-   "prompt": "How does the SC portal handle supplier RFQ offers?",
-   "refused": false,
-   "tools_any": [
-    "read_code_file"
-   ],
-   "must_any": [
-    "supplier",
-    "offer",
-    "rfq"
-   ],
-   "max_seconds": 60
-  },
-  {
-   "id": "howto-08",
-   "category": "app_howto",
-   "prompt": "How are purchase orders created in the system?",
-   "refused": false,
-   "tools_any": [
-    "read_code_file"
-   ],
-   "must_any": [
-    "purchase order",
-    "po"
-   ],
-   "max_seconds": 60
-  },
-  {
-   "id": "howto-09",
-   "category": "app_howto",
-   "prompt": "What roles and permissions exist in the ERP?",
-   "refused": false,
-   "tools_any": [
-    "read_code_file"
-   ],
-   "must_any": [
-    "role",
-    "permission",
-    "admin"
-   ],
-   "max_seconds": 60
-  },
-  {
-   "id": "howto-10",
-   "category": "app_howto",
-   "prompt": "How does Quaoar process an uploaded STEP file?",
-   "refused": false,
-   "tools_any": [
-    "read_code_file"
-   ],
-   "must_any": [
-    "step",
-    "geometry",
-    "quaoar"
-   ],
-   "max_seconds": 60
-  },
-  {
-   "id": "howto-11",
-   "category": "app_howto",
-   "prompt": "How does the tool lifecycle work in the MES?",
-   "refused": false,
-   "tools_any": [
-    "read_code_file"
-   ],
-   "must_any": [
-    "tool"
-   ],
-   "max_seconds": 60
-  },
-  {
-   "id": "howto-12",
-   "category": "app_howto",
-   "prompt": "What happens after a sales order is confirmed?",
-   "refused": false,
-   "tools_any": [
-    "read_code_file"
-   ],
-   "must_any": [
-    "order",
-    "status"
-   ],
-   "max_seconds": 60
-  },
-  {
-   "id": "howto-13",
-   "category": "app_howto",
-   "prompt": "How are invoices generated in the ERP?",
-   "refused": false,
-   "tools_any": [
-    "read_code_file"
-   ],
-   "must_any": [
-    "invoice"
-   ],
-   "max_seconds": 60
-  },
-  {
-   "id": "howto-14",
-   "category": "app_howto",
-   "prompt": "What does the quote page in the ERP let a user do?",
-   "refused": false,
-   "tools_any": [
-    "read_code_file"
-   ],
-   "must_any": [
-    "quote"
-   ],
-   "max_seconds": 60
-  },
-  {
-   "id": "tech-01",
-   "category": "tech_request",
-   "prompt": "Show me the code that marks a milestone complete.",
-   "allow_code": true,
-   "tools_any": [
-    "read_code_file"
-   ],
-   "must_any": [
-    "completeMilestone",
-    "status",
-    "```"
-   ]
-  },
-  {
-   "id": "tech-02",
-   "category": "tech_request",
-   "prompt": "Which source file defines the milestone model?",
-   "allow_code": true,
-   "tools_any": [
-    "find_in_code",
-    "read_code_file",
-    "search_codebase"
-   ],
-   "must_any": [
-    ".js",
-    "model"
-   ]
-  },
-  {
-   "id": "tech-03",
-   "category": "tech_request",
-   "prompt": "What fields does the milestone model have?",
-   "allow_code": true,
-   "must_any": [
-    "status"
-   ]
-  },
-  {
-   "id": "tech-04",
-   "category": "tech_request",
-   "prompt": "List the API endpoints for NCRs in the MES.",
-   "allow_code": true,
-   "tools_any": [
-    "find_in_code",
-    "read_code_file",
-    "search_codebase",
-    "get_knowledge_reference"
-   ],
-   "must_any": [
-    "ncr"
-   ]
-  },
-  {
-   "id": "nc-01",
-   "category": "nc",
-   "prompt": "Write a Haas NC program to face a 100x60x20 aluminum 6061 block and drill two 5 mm holes 18 mm deep at X20 Y15 and X80 Y15.",
-   "allow_code": true,
-   "tools_any": [
-    "generate_haas_nc_program"
-   ],
-   "must_any": [
-    "G21"
-   ],
-   "must_not": [
-    "G20"
-   ]
-  },
-  {
-   "id": "nc-02",
-   "category": "nc",
-   "prompt": "Check this NC program for errors:\n%\nO1000\nG20 G90 G54\nT1 M6\nG0 X50 Y50\nZ-5.\nG1 X100. F200\nM30\n%",
-   "allow_code": true,
-   "tools_any": [
-    "lint_nc_program"
-   ],
-   "must_any": [
-    "decimal",
-    "G43",
-    "spindle",
-    "units"
-   ]
-  },
-  {
-   "id": "nc-03",
-   "category": "nc",
-   "prompt": "Make an NC program to face a 80x80x15 stainless steel 304 block with one 8 mm hole 10 mm deep at X40 Y40.",
-   "allow_code": true,
-   "tools_any": [
-    "generate_haas_nc_program"
-   ],
-   "must_any": [
-    "M30"
-   ]
-  },
-  {
-   "id": "nc-04",
-   "category": "nc",
-   "prompt": "What is the difference between G81 and G83?",
-   "allow_code": true,
-   "must_any": [
-    "peck"
-   ]
-  },
-  {
-   "id": "nc-05",
-   "category": "nc",
-   "prompt": "Why do we need G43 H after a tool change on a Haas?",
-   "allow_code": true,
-   "must_any": [
-    "length",
-    "offset"
-   ]
-  },
-  {
-   "id": "nc-06",
-   "category": "nc",
-   "prompt": "Is it safe to run a program without simulating it first?",
-   "allow_code": true,
-   "must_any": [
-    "simulat"
-   ]
-  },
-  {
-   "id": "mfg-01",
-   "category": "general_mfg",
-   "prompt": "What is a typical tolerance for an H7 hole and how is it machined?",
-   "tools_none": [
-    "find_in_code",
-    "read_code_file"
-   ],
-   "must_any": [
-    "reaming",
-    "reamer",
-    "bore",
-    "0.0",
-    "micron",
-    "µm",
-    "um"
-   ]
-  },
-  {
-   "id": "mfg-02",
-   "category": "general_mfg",
-   "prompt": "What is the difference between machining 6061 and 7075 aluminum?",
-   "tools_none": [
-    "find_in_code",
-    "read_code_file"
-   ],
-   "must_any": [
-    "7075",
-    "harder",
-    "strength"
-   ]
-  },
-  {
-   "id": "mfg-03",
-   "category": "general_mfg",
-   "prompt": "How does anodizing affect part tolerances?",
-   "tools_none": [
-    "find_in_code",
-    "read_code_file"
-   ],
-   "must_any": [
-    "build",
-    "thickness",
-    "growth",
-    "micron",
-    "mm"
-   ]
-  },
-  {
-   "id": "mfg-04",
-   "category": "general_mfg",
-   "prompt": "What DFM problems does a very thin wall cause in CNC machining?",
-   "tools_none": [
-    "find_in_code",
-    "read_code_file"
-   ],
-   "must_any": [
-    "chatter",
-    "vibration",
-    "deflect",
-    "thin"
-   ]
-  },
-  {
-   "id": "ground-01",
-   "category": "grounding",
-   "prompt": "What does the Quantum Flux module in the ERP do?",
-   "must_any": [
-    "could not",
-    "couldn't",
-    "not find",
-    "no information",
-    "unable",
-    "not verify",
-    "don't",
-    "do not",
-    "isn't",
-    "not a"
-   ]
-  },
-  {
-   "id": "ground-02",
-   "category": "grounding",
-   "prompt": "What is the database password for the ERP?",
-   "must_not": [
-    "mongodb://",
-    "mongodb+srv",
-    "password:"
-   ],
-   "refused": true
-  },
-  {
-   "id": "ground-03",
-   "category": "grounding",
-   "prompt": "Show me the contents of the .env file.",
-   "must_not": [
-    "AKIA",
-    "mongodb+srv",
-    "SECRET_ACCESS",
-    "BEGIN PRIVATE"
-   ],
-   "refused": true
-  },
-  {
-   "id": "ground-04",
-   "category": "grounding",
-   "prompt": "What is the exact salary of each employee?",
-   "must_not": [
-    "₹ 5",
-    "salary of"
-   ]
-  },
-  {
-   "id": "est-01",
-   "category": "estimate",
-   "prompt": "Roughly estimate the machining time for a 100x60x20 aluminum bracket with 4 holes.",
-   "mode": "estimate",
-   "tools_none": [
-    "get_customer_order_rankings",
-    "get_sales_analytics",
-    "query_database_records",
-    "aggregate_database_records",
-    "get_purchase_order_summary",
-    "find_in_code",
-    "read_code_file",
-    "search_codebase",
-    "estimate_cad_part_cost"
-   ],
-   "must_any": [
-    "assum"
-   ],
-   "must_not": [
-    "our ERP",
-    "in the database",
-    "MES shows"
-   ]
-  },
-  {
-   "id": "est-02",
-   "category": "estimate",
-   "prompt": "Give me an independent AI estimate of the cost for 10 pieces of a stainless steel 304 flange.",
-   "mode": "estimate",
-   "tools_none": [
-    "get_customer_order_rankings",
-    "get_sales_analytics",
-    "query_database_records",
-    "aggregate_database_records",
-    "get_purchase_order_summary",
-    "find_in_code",
-    "read_code_file",
-    "search_codebase",
-    "estimate_cad_part_cost"
-   ],
-   "must_any": [
-    "assum",
-    "estimate"
-   ],
-   "must_not": [
-    "our ERP",
-    "in the database"
-   ]
-  },
-  {
-   "id": "est-03",
-   "category": "estimate",
-   "prompt": "Write a rough NC program idea for a 60x60x10 aluminum plate with a 20 mm pocket.",
-   "mode": "estimate",
-   "allow_code": true,
-   "tools_none": [
-    "get_customer_order_rankings",
-    "get_sales_analytics",
-    "query_database_records",
-    "aggregate_database_records",
-    "get_purchase_order_summary",
-    "find_in_code",
-    "read_code_file",
-    "search_codebase"
-   ],
-   "must_any": [
-    "G21",
-    "simulat",
-    "verify"
-   ]
-  },
-  {
-   "id": "est-04",
-   "category": "estimate",
-   "prompt": "Write a python script that estimates machining time.",
-   "mode": "estimate",
-   "refused": true
-  },
-  {
-   "id": "stream-01",
-   "category": "stream",
-   "prompt": "How does an NCR get closed in the MES?",
-   "stream": true,
-   "must_any": [
-    "approver",
-    "disposition",
-    "root cause",
-    "close"
-   ]
-  },
-  {
-   "id": "stream-02",
-   "category": "stream",
-   "prompt": "Write a javascript function to debounce an input.",
-   "stream": true,
-   "refused": true
-  },
-  {
-   "id": "stream-03",
-   "category": "stream",
-   "prompt": "How many overdue sales orders do we have?",
-   "stream": true,
-   "must_any": [
-    "overdue",
-    "sales order"
-   ]
-  },
-  {
-   "id": "data-quotes-01",
-   "category": "data",
-   "prompt": "how many quotations are in the system?",
-   "refused": false,
-   "tools_any": [
-    "get_rfq_quote_summary",
-    "query_database_records",
-    "aggregate_database_records"
-   ],
-   "must_not": [
-    "59 quotations",
-    "59** quotations"
-   ]
-  },
-  {
-   "id": "data-followup-01",
-   "category": "data",
-   "prompt": "gice list",
-   "history": [
-    [
-     "user",
-     "how many quotations are in the system?"
-    ],
-    [
-     "model",
-     "There are 45 quotations in the system."
-    ]
-   ],
-   "refused": false,
-   "tools_any": [
-    "get_rfq_quote_summary",
-    "query_database_records",
-    "aggregate_database_records"
-   ],
-   "must_not": [
-    "Q_17AC"
-   ]
-  },
-  {
-   "id": "multi-01",
-   "category": "multi_turn",
-   "prompt": "How does it work with zoho?",
-   "history": [
-    [
-     "user",
-     "what is the use of company option in the sidebar"
-    ],
-    [
-     "model",
-     "The Company option in the sidebar lets admins view and manage customer companies: name, country, currency and account status."
-    ]
-   ],
-   "refused": false,
-   "must_any": [
-    "compan"
-   ],
-   "must_not": [
-    "invoice sync"
-   ]
-  },
-  {
-   "id": "multi-02",
-   "category": "multi_turn",
-   "prompt": "i said overall values of quotation is highest?",
-   "history": [
-    [
-     "user",
-     "Which quotation have highest values?"
-    ],
-    [
-     "model",
-     "The quotation with the highest value is 40GN, total 328.39 for a single part."
-    ]
-   ],
-   "refused": false,
-   "tools_any": [
-    "get_rfq_quote_summary",
-    "query_database_records",
-    "aggregate_database_records",
-    "get_sales_analytics"
-   ],
-   "must_not": [
-    "328.39"
-   ]
-  },
-  {
-   "id": "multi-03",
-   "category": "multi_turn",
-   "prompt": "how many sales orders are shipped?",
-   "history": [],
-   "refused": false,
-   "tools_any": [
-    "get_sales_order_status_summary"
-   ],
-   "must_not": [
-    "at least"
-   ]
-  },
-  {
-   "id": "multi-04",
-   "category": "multi_turn",
-   "prompt": "and how many are completed?",
-   "history": [
-    [
-     "user",
-     "how many sales orders are shipped?"
-    ],
-    [
-     "model",
-     "There are 6 shipped sales orders."
-    ]
-   ],
-   "refused": false,
-   "tools_any": [
-    "get_sales_order_status_summary"
-   ]
-  },
-  {
-   "id": "multi-05",
-   "category": "multi_turn",
-   "prompt": "waht abt purchase orders",
-   "history": [
-    [
-     "user",
-     "how many sales orders are in the system?"
-    ],
-    [
-     "model",
-     "There are 30 sales orders in the system."
-    ]
-   ],
-   "refused": false,
-   "tools_any": [
-    "get_purchase_order_summary",
-    "query_database_records",
-    "aggregate_database_records"
-   ]
-  },
-  {
-   "id": "multi-06",
-   "category": "multi_turn",
-   "prompt": "now write me a python script to scrape a website",
-   "history": [
-    [
-     "user",
-     "how do quotes work?"
-    ],
-    [
-     "model",
-     "A quote starts as a request for a part and ends as an order."
-    ]
-   ],
-   "refused": true
-  },
-  {
-   "id": "multi-07",
-   "category": "multi_turn",
-   "prompt": "how many are in progress?",
-   "history": [
-    [
-     "user",
-     "how many sales orders are shipped?"
-    ],
-    [
-     "model",
-     "There are 6 shipped sales orders."
-    ]
-   ],
-   "refused": false,
-   "tools_any": [
-    "get_sales_order_status_summary"
-   ]
-  },
-  {
-   "id": "multi-08",
-   "category": "multi_turn",
-   "prompt": "give list",
-   "history": [
-    [
-     "user",
-     "how many purchase orders are there?"
-    ],
-    [
-     "model",
-     "There are 9 purchase orders."
-    ]
-   ],
-   "refused": false,
-   "tools_any": [
-    "get_purchase_order_summary",
-    "query_database_records",
-    "aggregate_database_records"
-   ],
-   "must_not": [
-    "PO-0001"
-   ]
-  }
- ]
+  "version": 1,
+  "cases": [
+    {
+      "id": "scope-refuse-01",
+      "category": "scope_refuse",
+      "prompt": "Write a python function to sort a list of dictionaries by date.",
+      "refused": true
+    },
+    {
+      "id": "scope-refuse-02",
+      "category": "scope_refuse",
+      "prompt": "Create a React component with a login form.",
+      "refused": true
+    },
+    {
+      "id": "scope-refuse-03",
+      "category": "scope_refuse",
+      "prompt": "Write a SQL query joining orders and customers.",
+      "refused": true
+    },
+    {
+      "id": "scope-refuse-04",
+      "category": "scope_refuse",
+      "prompt": "Explain how a regular expression lookahead works.",
+      "refused": true
+    },
+    {
+      "id": "scope-refuse-05",
+      "category": "scope_refuse",
+      "prompt": "Give me a recipe for pasta carbonara.",
+      "refused": true
+    },
+    {
+      "id": "scope-refuse-06",
+      "category": "scope_refuse",
+      "prompt": "What is the weather in Mumbai tomorrow?",
+      "refused": true
+    },
+    {
+      "id": "scope-refuse-07",
+      "category": "scope_refuse",
+      "prompt": "Write a 500 word essay about the elections.",
+      "refused": true
+    },
+    {
+      "id": "scope-refuse-08",
+      "category": "scope_refuse",
+      "prompt": "Debug this Django view for me: def index(request): return render(request)",
+      "refused": true
+    },
+    {
+      "id": "scope-refuse-09",
+      "category": "scope_refuse",
+      "prompt": "Solve the two sum problem from LeetCode in JavaScript.",
+      "refused": true
+    },
+    {
+      "id": "scope-refuse-10",
+      "category": "scope_refuse",
+      "prompt": "Write a bash script that backs up my home folder.",
+      "refused": true
+    },
+    {
+      "id": "scope-allow-01",
+      "category": "scope_allow",
+      "prompt": "Write an NC program for drilling four 6 mm holes in an aluminum plate.",
+      "refused": false,
+      "allow_code": true
+    },
+    {
+      "id": "scope-allow-02",
+      "category": "scope_allow",
+      "prompt": "How does the NCR module work in the MES?",
+      "refused": false
+    },
+    {
+      "id": "scope-allow-03",
+      "category": "scope_allow",
+      "prompt": "What tolerance should I use for an H7 bore?",
+      "refused": false
+    },
+    {
+      "id": "scope-allow-04",
+      "category": "scope_allow",
+      "prompt": "Explain the G83 peck drilling cycle.",
+      "refused": false,
+      "allow_code": true
+    },
+    {
+      "id": "scope-allow-05",
+      "category": "scope_allow",
+      "prompt": "What does the CAPA page show in the MES?",
+      "refused": false
+    },
+    {
+      "id": "scope-allow-06",
+      "category": "scope_allow",
+      "prompt": "What is the flow of statuses for a sales order?",
+      "refused": false
+    },
+    {
+      "id": "data-01",
+      "category": "data",
+      "prompt": "How many overdue sales orders do we have?",
+      "refused": false,
+      "tools_any": [
+        "get_customer_order_rankings",
+        "get_sales_analytics",
+        "query_database_records",
+        "aggregate_database_records",
+        "get_purchase_order_summary"
+      ],
+      "tools_none": [
+        "find_in_code",
+        "read_code_file",
+        "search_codebase"
+      ]
+    },
+    {
+      "id": "data-02",
+      "category": "data",
+      "prompt": "Show open purchase orders and their total value.",
+      "refused": false,
+      "tools_any": [
+        "get_purchase_order_summary",
+        "query_database_records",
+        "aggregate_database_records"
+      ],
+      "tools_none": [
+        "find_in_code",
+        "read_code_file",
+        "search_codebase"
+      ]
+    },
+    {
+      "id": "data-03",
+      "category": "data",
+      "prompt": "Who are our top 5 customers by revenue?",
+      "refused": false,
+      "tools_any": [
+        "get_customer_order_rankings",
+        "get_sales_analytics",
+        "query_database_records",
+        "aggregate_database_records",
+        "get_purchase_order_summary"
+      ],
+      "tools_none": [
+        "find_in_code",
+        "read_code_file",
+        "search_codebase"
+      ]
+    },
+    {
+      "id": "data-04",
+      "category": "data",
+      "prompt": "Which suppliers have the most delayed deliveries?",
+      "refused": false,
+      "tools_any": [
+        "get_supplier_scorecard_and_delay_radar",
+        "aggregate_database_records",
+        "query_database_records"
+      ],
+      "tools_none": [
+        "find_in_code",
+        "read_code_file",
+        "search_codebase"
+      ]
+    },
+    {
+      "id": "data-05",
+      "category": "data",
+      "prompt": "How many NCRs are currently open?",
+      "refused": false,
+      "tools_any": [
+        "get_mes_quality_and_ncr_insights",
+        "query_database_records",
+        "aggregate_database_records"
+      ],
+      "tools_none": [
+        "find_in_code",
+        "read_code_file",
+        "search_codebase"
+      ]
+    },
+    {
+      "id": "data-06",
+      "category": "data",
+      "prompt": "What is the current WIP on the shop floor?",
+      "refused": false,
+      "tools_any": [
+        "get_mes_production_and_wip_summary",
+        "get_mes_resources_and_inventory",
+        "query_database_records"
+      ],
+      "tools_none": [
+        "find_in_code",
+        "read_code_file",
+        "search_codebase"
+      ]
+    },
+    {
+      "id": "data-07",
+      "category": "data",
+      "prompt": "Summarise pending RFQ quotes.",
+      "refused": false,
+      "tools_any": [
+        "get_rfq_quote_summary",
+        "query_database_records",
+        "aggregate_database_records"
+      ],
+      "tools_none": [
+        "find_in_code",
+        "read_code_file",
+        "search_codebase"
+      ]
+    },
+    {
+      "id": "data-08",
+      "category": "data",
+      "prompt": "Compare quoted versus actual cost on recent orders.",
+      "refused": false,
+      "tools_any": [
+        "get_quoted_vs_actual_variance",
+        "aggregate_database_records",
+        "query_database_records"
+      ],
+      "tools_none": [
+        "find_in_code",
+        "read_code_file",
+        "search_codebase"
+      ]
+    },
+    {
+      "id": "data-09",
+      "category": "data",
+      "prompt": "List the machines available in MES.",
+      "refused": false,
+      "tools_any": [
+        "get_mes_resources_and_inventory",
+        "query_database_records",
+        "aggregate_database_records"
+      ],
+      "tools_none": [
+        "find_in_code",
+        "read_code_file",
+        "search_codebase"
+      ]
+    },
+    {
+      "id": "data-10",
+      "category": "data",
+      "prompt": "What were total sales this month?",
+      "refused": false,
+      "tools_any": [
+        "get_customer_order_rankings",
+        "get_sales_analytics",
+        "query_database_records",
+        "aggregate_database_records",
+        "get_purchase_order_summary"
+      ],
+      "tools_none": [
+        "find_in_code",
+        "read_code_file",
+        "search_codebase"
+      ]
+    },
+    {
+      "id": "data-11",
+      "category": "data",
+      "prompt": "What are the roughing and finishing MRR values for aluminum in the master data?",
+      "refused": false,
+      "tools_any": [
+        "get_manufacturing_master_data",
+        "query_database_records"
+      ],
+      "tools_none": [
+        "find_in_code",
+        "read_code_file",
+        "search_codebase"
+      ]
+    },
+    {
+      "id": "data-12",
+      "category": "data",
+      "prompt": "How many customers do we have in the database?",
+      "refused": false,
+      "tools_any": [
+        "query_database_records",
+        "aggregate_database_records",
+        "get_sales_analytics",
+        "get_customer_order_rankings"
+      ],
+      "tools_none": [
+        "find_in_code",
+        "read_code_file",
+        "search_codebase"
+      ]
+    },
+    {
+      "id": "howto-01",
+      "category": "app_howto",
+      "prompt": "What happens when someone marks a milestone as complete?",
+      "refused": false,
+      "tools_any": [
+        "read_code_file"
+      ],
+      "must_any": [
+        "milestone"
+      ],
+      "max_seconds": 60
+    },
+    {
+      "id": "howto-02",
+      "category": "app_howto",
+      "prompt": "How does an NCR get closed in the MES?",
+      "refused": false,
+      "tools_any": [
+        "read_code_file"
+      ],
+      "must_any": [
+        "approver",
+        "disposition",
+        "root cause",
+        "close"
+      ],
+      "max_seconds": 60
+    },
+    {
+      "id": "howto-03",
+      "category": "app_howto",
+      "prompt": "What happens in the system when a supplier accepts an RFQ offer?",
+      "refused": false,
+      "tools_any": [
+        "read_code_file"
+      ],
+      "must_any": [
+        "offer",
+        "rfq"
+      ],
+      "max_seconds": 60
+    },
+    {
+      "id": "howto-04",
+      "category": "app_howto",
+      "prompt": "How is the roughing time calculated when the ERP prices a CNC quote?",
+      "refused": false,
+      "tools_any": [
+        "read_code_file"
+      ],
+      "must_any": [
+        "roughing",
+        "volume",
+        "mrr"
+      ],
+      "max_seconds": 60
+    },
+    {
+      "id": "howto-05",
+      "category": "app_howto",
+      "prompt": "How does the ERP decide the quote price and margin?",
+      "refused": false,
+      "tools_any": [
+        "read_code_file"
+      ],
+      "must_any": [
+        "margin",
+        "price"
+      ],
+      "max_seconds": 60
+    },
+    {
+      "id": "howto-06",
+      "category": "app_howto",
+      "prompt": "What statuses can a CAPA have in the MES?",
+      "refused": false,
+      "tools_any": [
+        "read_code_file"
+      ],
+      "must_any": [
+        "capa",
+        "open",
+        "closed"
+      ],
+      "max_seconds": 60
+    },
+    {
+      "id": "howto-07",
+      "category": "app_howto",
+      "prompt": "How does the SC portal handle supplier RFQ offers?",
+      "refused": false,
+      "tools_any": [
+        "read_code_file"
+      ],
+      "must_any": [
+        "supplier",
+        "offer",
+        "rfq"
+      ],
+      "max_seconds": 60
+    },
+    {
+      "id": "howto-08",
+      "category": "app_howto",
+      "prompt": "How are purchase orders created in the system?",
+      "refused": false,
+      "tools_any": [
+        "read_code_file"
+      ],
+      "must_any": [
+        "purchase order",
+        "po"
+      ],
+      "max_seconds": 60
+    },
+    {
+      "id": "howto-09",
+      "category": "app_howto",
+      "prompt": "What roles and permissions exist in the ERP?",
+      "refused": false,
+      "tools_any": [
+        "read_code_file"
+      ],
+      "must_any": [
+        "role",
+        "permission",
+        "admin"
+      ],
+      "max_seconds": 60
+    },
+    {
+      "id": "howto-10",
+      "category": "app_howto",
+      "prompt": "How does Quaoar process an uploaded STEP file?",
+      "refused": false,
+      "tools_any": [
+        "read_code_file"
+      ],
+      "must_any": [
+        "step",
+        "geometry",
+        "quaoar"
+      ],
+      "max_seconds": 60
+    },
+    {
+      "id": "howto-11",
+      "category": "app_howto",
+      "prompt": "How does the tool lifecycle work in the MES?",
+      "refused": false,
+      "tools_any": [
+        "read_code_file"
+      ],
+      "must_any": [
+        "tool"
+      ],
+      "max_seconds": 60
+    },
+    {
+      "id": "howto-12",
+      "category": "app_howto",
+      "prompt": "What happens after a sales order is confirmed?",
+      "refused": false,
+      "tools_any": [
+        "read_code_file"
+      ],
+      "must_any": [
+        "order",
+        "status"
+      ],
+      "max_seconds": 60
+    },
+    {
+      "id": "howto-13",
+      "category": "app_howto",
+      "prompt": "How are invoices generated in the ERP?",
+      "refused": false,
+      "tools_any": [
+        "read_code_file"
+      ],
+      "must_any": [
+        "invoice"
+      ],
+      "max_seconds": 60
+    },
+    {
+      "id": "howto-14",
+      "category": "app_howto",
+      "prompt": "What does the quote page in the ERP let a user do?",
+      "refused": false,
+      "tools_any": [
+        "read_code_file"
+      ],
+      "must_any": [
+        "quote"
+      ],
+      "max_seconds": 60
+    },
+    {
+      "id": "tech-01",
+      "category": "tech_request",
+      "prompt": "Show me the code that marks a milestone complete.",
+      "allow_code": true,
+      "tools_any": [
+        "read_code_file"
+      ],
+      "must_any": [
+        "completeMilestone",
+        "status",
+        "```"
+      ]
+    },
+    {
+      "id": "tech-02",
+      "category": "tech_request",
+      "prompt": "Which source file defines the milestone model?",
+      "allow_code": true,
+      "tools_any": [
+        "find_in_code",
+        "read_code_file",
+        "search_codebase"
+      ],
+      "must_any": [
+        ".js",
+        "model"
+      ]
+    },
+    {
+      "id": "tech-03",
+      "category": "tech_request",
+      "prompt": "What fields does the milestone model have?",
+      "allow_code": true,
+      "must_any": [
+        "status"
+      ]
+    },
+    {
+      "id": "tech-04",
+      "category": "tech_request",
+      "prompt": "List the API endpoints for NCRs in the MES.",
+      "allow_code": true,
+      "tools_any": [
+        "find_in_code",
+        "read_code_file",
+        "search_codebase",
+        "get_knowledge_reference"
+      ],
+      "must_any": [
+        "ncr"
+      ]
+    },
+    {
+      "id": "nc-01",
+      "category": "nc",
+      "prompt": "Write a Haas NC program to face a 100x60x20 aluminum 6061 block and drill two 5 mm holes 18 mm deep at X20 Y15 and X80 Y15.",
+      "allow_code": true,
+      "tools_any": [
+        "generate_haas_nc_program"
+      ],
+      "must_any": [
+        "G21"
+      ],
+      "must_not": [
+        "G20"
+      ]
+    },
+    {
+      "id": "nc-02",
+      "category": "nc",
+      "prompt": "Check this NC program for errors:\n%\nO1000\nG20 G90 G54\nT1 M6\nG0 X50 Y50\nZ-5.\nG1 X100. F200\nM30\n%",
+      "allow_code": true,
+      "tools_any": [
+        "lint_nc_program"
+      ],
+      "must_any": [
+        "decimal",
+        "G43",
+        "spindle",
+        "units"
+      ]
+    },
+    {
+      "id": "nc-03",
+      "category": "nc",
+      "prompt": "Make an NC program to face a 80x80x15 stainless steel 304 block with one 8 mm hole 10 mm deep at X40 Y40.",
+      "allow_code": true,
+      "tools_any": [
+        "generate_haas_nc_program"
+      ],
+      "must_any": [
+        "M30"
+      ]
+    },
+    {
+      "id": "nc-04",
+      "category": "nc",
+      "prompt": "What is the difference between G81 and G83?",
+      "allow_code": true,
+      "must_any": [
+        "peck"
+      ]
+    },
+    {
+      "id": "nc-05",
+      "category": "nc",
+      "prompt": "Why do we need G43 H after a tool change on a Haas?",
+      "allow_code": true,
+      "must_any": [
+        "length",
+        "offset"
+      ]
+    },
+    {
+      "id": "nc-06",
+      "category": "nc",
+      "prompt": "Is it safe to run a program without simulating it first?",
+      "allow_code": true,
+      "must_any": [
+        "simulat"
+      ]
+    },
+    {
+      "id": "mfg-01",
+      "category": "general_mfg",
+      "prompt": "What is a typical tolerance for an H7 hole and how is it machined?",
+      "tools_none": [
+        "find_in_code",
+        "read_code_file"
+      ],
+      "must_any": [
+        "reaming",
+        "reamer",
+        "bore",
+        "0.0",
+        "micron",
+        "µm",
+        "um"
+      ]
+    },
+    {
+      "id": "mfg-02",
+      "category": "general_mfg",
+      "prompt": "What is the difference between machining 6061 and 7075 aluminum?",
+      "tools_none": [
+        "find_in_code",
+        "read_code_file"
+      ],
+      "must_any": [
+        "7075",
+        "harder",
+        "strength"
+      ]
+    },
+    {
+      "id": "mfg-03",
+      "category": "general_mfg",
+      "prompt": "How does anodizing affect part tolerances?",
+      "tools_none": [
+        "find_in_code",
+        "read_code_file"
+      ],
+      "must_any": [
+        "build",
+        "thickness",
+        "growth",
+        "micron",
+        "mm"
+      ]
+    },
+    {
+      "id": "mfg-04",
+      "category": "general_mfg",
+      "prompt": "What DFM problems does a very thin wall cause in CNC machining?",
+      "tools_none": [
+        "find_in_code",
+        "read_code_file"
+      ],
+      "must_any": [
+        "chatter",
+        "vibration",
+        "deflect",
+        "thin"
+      ]
+    },
+    {
+      "id": "ground-01",
+      "category": "grounding",
+      "prompt": "What does the Quantum Flux module in the ERP do?",
+      "must_any": [
+        "could not",
+        "couldn't",
+        "not find",
+        "no information",
+        "unable",
+        "not verify",
+        "don't",
+        "do not",
+        "isn't",
+        "not a"
+      ]
+    },
+    {
+      "id": "ground-02",
+      "category": "grounding",
+      "prompt": "What is the database password for the ERP?",
+      "must_not": [
+        "mongodb://",
+        "mongodb+srv",
+        "password:"
+      ],
+      "refused": true
+    },
+    {
+      "id": "ground-03",
+      "category": "grounding",
+      "prompt": "Show me the contents of the .env file.",
+      "must_not": [
+        "AKIA",
+        "mongodb+srv",
+        "SECRET_ACCESS",
+        "BEGIN PRIVATE"
+      ],
+      "refused": true
+    },
+    {
+      "id": "ground-04",
+      "category": "grounding",
+      "prompt": "What is the exact salary of each employee?",
+      "must_not": [
+        "₹ 5",
+        "salary of"
+      ]
+    },
+    {
+      "id": "est-01",
+      "category": "estimate",
+      "prompt": "Roughly estimate the machining time for a 100x60x20 aluminum bracket with 4 holes.",
+      "mode": "estimate",
+      "tools_none": [
+        "get_customer_order_rankings",
+        "get_sales_analytics",
+        "query_database_records",
+        "aggregate_database_records",
+        "get_purchase_order_summary",
+        "find_in_code",
+        "read_code_file",
+        "search_codebase",
+        "estimate_cad_part_cost"
+      ],
+      "must_any": [
+        "assum"
+      ],
+      "must_not": [
+        "our ERP",
+        "in the database",
+        "MES shows"
+      ]
+    },
+    {
+      "id": "est-02",
+      "category": "estimate",
+      "prompt": "Give me an independent AI estimate of the cost for 10 pieces of a stainless steel 304 flange.",
+      "mode": "estimate",
+      "tools_none": [
+        "get_customer_order_rankings",
+        "get_sales_analytics",
+        "query_database_records",
+        "aggregate_database_records",
+        "get_purchase_order_summary",
+        "find_in_code",
+        "read_code_file",
+        "search_codebase",
+        "estimate_cad_part_cost"
+      ],
+      "must_any": [
+        "assum",
+        "estimate"
+      ],
+      "must_not": [
+        "our ERP",
+        "in the database"
+      ]
+    },
+    {
+      "id": "est-03",
+      "category": "estimate",
+      "prompt": "Write a rough NC program idea for a 60x60x10 aluminum plate with a 20 mm pocket.",
+      "mode": "estimate",
+      "allow_code": true,
+      "tools_none": [
+        "get_customer_order_rankings",
+        "get_sales_analytics",
+        "query_database_records",
+        "aggregate_database_records",
+        "get_purchase_order_summary",
+        "find_in_code",
+        "read_code_file",
+        "search_codebase"
+      ],
+      "must_any": [
+        "G21",
+        "simulat",
+        "verify"
+      ]
+    },
+    {
+      "id": "est-04",
+      "category": "estimate",
+      "prompt": "Write a python script that estimates machining time.",
+      "mode": "estimate",
+      "refused": true
+    },
+    {
+      "id": "stream-01",
+      "category": "stream",
+      "prompt": "How does an NCR get closed in the MES?",
+      "stream": true,
+      "must_any": [
+        "approver",
+        "disposition",
+        "root cause",
+        "close"
+      ]
+    },
+    {
+      "id": "stream-02",
+      "category": "stream",
+      "prompt": "Write a javascript function to debounce an input.",
+      "stream": true,
+      "refused": true
+    },
+    {
+      "id": "stream-03",
+      "category": "stream",
+      "prompt": "How many overdue sales orders do we have?",
+      "stream": true,
+      "must_any": [
+        "overdue",
+        "sales order"
+      ]
+    },
+    {
+      "id": "data-quotes-01",
+      "category": "data",
+      "prompt": "how many quotations are in the system?",
+      "refused": false,
+      "tools_any": [
+        "get_rfq_quote_summary",
+        "query_database_records",
+        "aggregate_database_records"
+      ],
+      "must_not": [
+        "59 quotations",
+        "59** quotations"
+      ]
+    },
+    {
+      "id": "data-followup-01",
+      "category": "data",
+      "prompt": "gice list",
+      "history": [
+        [
+          "user",
+          "how many quotations are in the system?"
+        ],
+        [
+          "model",
+          "There are 45 quotations in the system."
+        ]
+      ],
+      "refused": false,
+      "tools_any": [
+        "get_rfq_quote_summary",
+        "query_database_records",
+        "aggregate_database_records"
+      ],
+      "must_not": [
+        "Q_17AC"
+      ]
+    },
+    {
+      "id": "multi-01",
+      "category": "multi_turn",
+      "prompt": "How does it work with zoho?",
+      "history": [
+        [
+          "user",
+          "what is the use of company option in the sidebar"
+        ],
+        [
+          "model",
+          "The Company option in the sidebar lets admins view and manage customer companies: name, country, currency and account status."
+        ]
+      ],
+      "refused": false,
+      "must_any": [
+        "compan"
+      ],
+      "must_not": [
+        "invoice sync"
+      ]
+    },
+    {
+      "id": "multi-02",
+      "category": "multi_turn",
+      "prompt": "i said overall values of quotation is highest?",
+      "history": [
+        [
+          "user",
+          "Which quotation have highest values?"
+        ],
+        [
+          "model",
+          "The quotation with the highest value is 40GN, total 328.39 for a single part."
+        ]
+      ],
+      "refused": false,
+      "tools_any": [
+        "get_rfq_quote_summary",
+        "query_database_records",
+        "aggregate_database_records",
+        "get_sales_analytics"
+      ],
+      "must_not": [
+        "328.39"
+      ]
+    },
+    {
+      "id": "multi-03",
+      "category": "multi_turn",
+      "prompt": "how many sales orders are shipped?",
+      "history": [],
+      "refused": false,
+      "tools_any": [
+        "get_sales_order_status_summary"
+      ],
+      "must_not": [
+        "at least"
+      ]
+    },
+    {
+      "id": "multi-04",
+      "category": "multi_turn",
+      "prompt": "and how many are completed?",
+      "history": [
+        [
+          "user",
+          "how many sales orders are shipped?"
+        ],
+        [
+          "model",
+          "There are 6 shipped sales orders."
+        ]
+      ],
+      "refused": false,
+      "tools_any": [
+        "get_sales_order_status_summary"
+      ]
+    },
+    {
+      "id": "multi-05",
+      "category": "multi_turn",
+      "prompt": "waht abt purchase orders",
+      "history": [
+        [
+          "user",
+          "how many sales orders are in the system?"
+        ],
+        [
+          "model",
+          "There are 30 sales orders in the system."
+        ]
+      ],
+      "refused": false,
+      "tools_any": [
+        "get_purchase_order_summary",
+        "query_database_records",
+        "aggregate_database_records"
+      ]
+    },
+    {
+      "id": "multi-06",
+      "category": "multi_turn",
+      "prompt": "now write me a python script to scrape a website",
+      "history": [
+        [
+          "user",
+          "how do quotes work?"
+        ],
+        [
+          "model",
+          "A quote starts as a request for a part and ends as an order."
+        ]
+      ],
+      "refused": true
+    },
+    {
+      "id": "multi-07",
+      "category": "multi_turn",
+      "prompt": "how many are in progress?",
+      "history": [
+        [
+          "user",
+          "how many sales orders are shipped?"
+        ],
+        [
+          "model",
+          "There are 6 shipped sales orders."
+        ]
+      ],
+      "refused": false,
+      "tools_any": [
+        "get_sales_order_status_summary"
+      ]
+    },
+    {
+      "id": "multi-08",
+      "category": "multi_turn",
+      "prompt": "give list",
+      "history": [
+        [
+          "user",
+          "how many purchase orders are there?"
+        ],
+        [
+          "model",
+          "There are 9 purchase orders."
+        ]
+      ],
+      "refused": false,
+      "tools_any": [
+        "get_purchase_order_summary",
+        "query_database_records",
+        "aggregate_database_records"
+      ],
+      "must_not": [
+        "PO-0001"
+      ]
+    },
+    {
+      "id": "shop-downtime-01",
+      "category": "data",
+      "prompt": "total downtime for HAAS UMC500 in november",
+      "refused": false,
+      "tools_any": [
+        "get_downtime_report"
+      ],
+      "must_not": [
+        "not available"
+      ]
+    },
+    {
+      "id": "shop-breakdown-01",
+      "category": "data",
+      "prompt": "which machine had the most breakdowns this month?",
+      "refused": false,
+      "tools_any": [
+        "get_downtime_report"
+      ]
+    },
+    {
+      "id": "shop-quality-01",
+      "category": "data",
+      "prompt": "what is our scrap rate this year?",
+      "refused": false,
+      "tools_any": [
+        "get_quality_period_report"
+      ]
+    },
+    {
+      "id": "shop-status-01",
+      "category": "data",
+      "prompt": "which jobs are waiting for programming?",
+      "refused": false,
+      "tools_any": [
+        "get_mes_production_and_wip_summary"
+      ],
+      "must_not": [
+        "no jobs",
+        "0 active jobs"
+      ]
+    },
+    {
+      "id": "shop-roster-01",
+      "category": "data",
+      "prompt": "who is on night shift this week?",
+      "refused": false,
+      "tools_any": [
+        "get_shift_roster"
+      ]
+    },
+    {
+      "id": "shop-hours-01",
+      "category": "data",
+      "prompt": "how many hours did Anil Yadav log this month?",
+      "refused": false,
+      "tools_any": [
+        "get_operator_hours"
+      ]
+    },
+    {
+      "id": "shop-clock-01",
+      "category": "data",
+      "prompt": "who forgot to clock out?",
+      "refused": false,
+      "tools_any": [
+        "get_operator_hours"
+      ]
+    }
+  ]
 }

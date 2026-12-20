@@ -10,10 +10,12 @@ from typing import Any, Callable, List
 _I = re.IGNORECASE
 
 _CAD = re.compile(r"\b(step file|\.step|\.stp|quote (this|the|my) part|estimate (the )?(cost|price)|machine time|cycle time of)\b", _I)
-_NC = re.compile(r"\b(nc program|nc code|g-?code|gcode|setup sheet|cam setup|post processor|haas|fanuc|mastercam|toolpath)\b", _I)
+_NC = re.compile(r"\b(nc program|nc code|g-?code|gcode|setup sheet|cam setup|post processor|mastercam|toolpath)\b", _I)
+# A controller or machine brand alone ("downtime on the HAAS UMC500") is a data question when it carries a data cue.
+_NC_BRAND = re.compile(r"\b(haas|fanuc)\b", _I)
 _DATA = re.compile(
     r"\b(how many|total|top \d+|count of|average|overdue|revenue|turnover|sales (by|in|for)|list (of )?(all |the )?|"
-    r"which (customers?|suppliers?|vendors?)|wip|downtime|open (pos?|orders?|ncrs?)|win rate|ranking)\b", _I)
+    r"which (customers?|suppliers?|vendors?)|wip|downtime|breakdowns?|my (next )?(job|jobs|shift|machine|hours|work|tasks?)|what should i (do|work)|scrap|roster|who (is|are|was|were) (on|working|absent|off)|clock(ed)?[- ]?(in|out)|hours (did|worked|logged)|overtime|reject(ion)? rate|first[- ]pass|pass rate|overdue (pm|maintenance|capas?)|pm (due|plan)|open (pos?|orders?|ncrs?)|win rate|ranking)\b", _I)
 _APP = re.compile(
     r"\b(what does [^?.]{0,60}\b(page|module|screen|portal|dashboard)\b|what is (the )?[\w ]{0,40}(module|page|screen|feature|workflow|dashboard)|how (does|do|can) [\w ]{0,60}(work|get|gets|become|happen)|"
     r"how (does|do|is|are|can) [\w ]{0,60}(decide|decides|generated|created|processed|process|stored|priced|validated|sent|updated|assigned)|"
@@ -44,6 +46,8 @@ def classify_intent(text: str) -> str:
         return "nc_cam"
     if _DATA.search(text):
         return "data"
+    if _NC_BRAND.search(text):
+        return "nc_cam"
     if _GENERAL.search(text):
         return "general_mfg"
     if _APP.search(text):
