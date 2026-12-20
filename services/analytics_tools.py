@@ -691,6 +691,8 @@ def query_database_records(
 ) -> Dict[str, Any]:
     """
     Execute a flexible, strictly read-only query on any MAKE (ERP), Supply Chain (SC), or MES collection.
+    NOT for NCRs or MES user accounts: use get_mes_quality_and_ncr_insights (NCR counts, owners, who raised them) and
+    get_mes_users_summary. This tool cannot see owner names and gives wrong NCR ownership answers.
     Use this tool when the user asks about specific records across the 3 connected read-only databases
     not covered by aggregate summary tools.
 
@@ -992,6 +994,8 @@ def aggregate_database_records(
 ) -> Dict[str, Any]:
     """
     Execute a strictly read-only MongoDB aggregation pipeline on any MAKE (ERP), Supply Chain (SC), or MES collection.
+    NOT for NCRs or MES user accounts: use get_mes_quality_and_ncr_insights (NCR counts, owners, who raised them) and
+    get_mes_users_summary. This tool cannot see owner names and gives wrong NCR ownership answers.
     Use this for grouped analytics, 'most used X per customer', averages, counts, or cross-collection $lookup joins
     (e.g., unwinding quotes.partsData and joining cnc_materials / users to find top material per customer).
 
