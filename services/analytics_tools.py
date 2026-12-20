@@ -244,6 +244,7 @@ def get_customer_order_rankings(
     year: Optional[int] = None,
     top_n: int = 10,
     overdue_only: bool = False,
+    sort_by: str = "count",
 ) -> Dict[str, Any]:
     """
     Retrieve customer order rankings (top clients by order count/spend) OR overdue sales orders (`overdue_only=True`).
@@ -251,6 +252,8 @@ def get_customer_order_rankings(
         year: Optional calendar year filter (e.g. 2026).
         top_n: Max records to return (default 10).
         overdue_only: Set True when asked specifically about overdue sales orders (SOs) / past-due invoices.
+        sort_by: "count" ranks by number of orders (default); "value" ranks by total order value. Use "value" when the
+            question says order value, spend, revenue or biggest customers by money.
     """
     try:
         db = get_analytics_db()
@@ -281,25 +284,30 @@ def get_customer_order_rankings(
                 "overdue_sales_orders": overdue_so_sample,
             })
 
-        match_filter: Dict[str, Any] = {"myorders": True}
+        # Sales orders as the dashboard counts them: refunded and cancelled orders are left out, and the amount is the
+        # quotation value in the organization currency (price1).
+        match_filter: Dict[str, Any] = {"status": {"$nin": ["refunded", "cancelled"]}}
         if year:
             start_date = datetime(year, 1, 1)
             end_date = datetime(year + 1, 1, 1)
             match_filter["createdAt"] = {"$gte": start_date, "$lt": end_date}
 
+        order_key = ("total_spent", "order_count") if (sort_by or "").strip().lower() == "value" else ("order_count", "total_spent")
         pipeline = [
             {"$match": match_filter},
+            {"$lookup": {"from": "quotes", "localField": "quoteId", "foreignField": "_id", "as": "quote"}},
+            {"$match": {"quote": {"$ne": []}}},
             {"$group": {
                 "_id": "$userId",
                 "order_count": {"$sum": 1},
-                "total_spent": {"$sum": "$price1"},
-                "avg_order_value": {"$avg": "$price1"}
+                "total_spent": {"$sum": {"$toDouble": {"$ifNull": [{"$arrayElemAt": ["$quote.price1", 0]}, 0]}}},
             }},
-            {"$sort": {"order_count": -1, "total_spent": -1}},
+            {"$addFields": {"avg_order_value": {"$divide": ["$total_spent", "$order_count"]}}},
+            {"$sort": {order_key[0]: -1, order_key[1]: -1}},
             {"$limit": min(top_n, 50)}
         ]
 
-        raw_ranks = list(db["quotes"].aggregate(pipeline))
+        raw_ranks = list(db["checkouts"].aggregate(pipeline))
         rankings = []
 
         for r in raw_ranks:
@@ -340,6 +348,8 @@ def get_customer_order_rankings(
             "currency": curr["currency"],
             "currency_symbol": curr["currency_symbol"],
             "year": year or "All Time / Current",
+            "ranked_by": "total order value" if order_key[0] == "total_spent" else "number of orders",
+            "counted_orders": "sales orders that are not refunded or cancelled; amounts in the organization currency",
             "top_customers": rankings,
             "total_active_ordering_customers": len(rankings),
             "overdue_sales_orders_count": overdue_so_count,

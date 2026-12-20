@@ -278,3 +278,21 @@ class TestFreeFormToolsSkipNcrs(unittest.TestCase):
         for res in (query_database_records("pl_ncrs", "{}"), aggregate_database_records("PL_NCRS", '[{"$match": {}}]')):
             self.assertIn("get_mes_quality_and_ncr_insights", res["error"])
 
+
+class TestCustomerRankings(unittest.TestCase):
+    def test_value_ranking_leaves_out_cancelled_orders_and_orders_by_money(self):
+        try:
+            from services.analytics_tools import get_analytics_db, get_customer_order_rankings
+            db = get_analytics_db()
+            by_count = get_customer_order_rankings(top_n=50)
+            by_value = get_customer_order_rankings(top_n=50, sort_by="value")
+            live = db["checkouts"].count_documents({"status": {"$nin": ["refunded", "cancelled"]}})
+        except Exception as exc:  # noqa: BLE001
+            self.skipTest(f"MAKE not reachable: {exc}")
+        self.assertEqual(by_value["ranked_by"], "total order value")
+        spend = [c["total_spent"] for c in by_value["top_customers"]]
+        self.assertEqual(spend, sorted(spend, reverse=True))
+        counts = [c["order_count"] for c in by_count["top_customers"]]
+        self.assertEqual(counts, sorted(counts, reverse=True))
+        self.assertLessEqual(sum(counts), live)
+
