@@ -156,7 +156,19 @@ def _keep_fence(lines: List[str]) -> bool:
     return not any(_CODE_MARKERS.search(ln) for ln in body)
 
 
+_BACKTICK_IDENT = re.compile(r"`([a-z][a-z0-9]*(?:[A-Z][a-z0-9]*)+|[a-z][a-z0-9]*(?:_[a-z0-9]+)+)`")
+
+
+def _humanize_identifier(m: "re.Match[str]") -> str:
+    """`shippedDate` -> shipped date, `pl_job_orders` -> job orders (field names are not business wording)."""
+    words = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", m.group(1)).replace("_", " ").lower().split()
+    if len(words) > 1 and words[0] in {"pl", "sc", "mes"}:
+        words = words[1:]
+    return " ".join(words)
+
+
 def _clean_inline(line: str) -> str:
+    line = _BACKTICK_IDENT.sub(_humanize_identifier, line)
     line = _ENDPOINT.sub("an API call", line)
     line = _FILE_PATH.sub("the relevant module", line)
     line = re.sub(r"(the relevant module)(,? (and )?the relevant module)+", r"\1", line)

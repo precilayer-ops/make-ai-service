@@ -7,9 +7,9 @@ import unittest
 
 try:
     from services.analytics_tools import (get_analytics_db, get_purchase_order_summary, get_rfq_quote_summary,
-                                          get_sc_analytics_db)
+                                          get_sales_order_status_summary, get_sc_analytics_db)
     _DB = get_analytics_db()
-    _erp()["quotes"].estimated_document_count()
+    _DB["quotes"].estimated_document_count()
 except Exception:  # noqa: BLE001
     _DB = None
 
@@ -45,6 +45,15 @@ class OtherRecordCounts(unittest.TestCase):
     def test_confirmed_sales_orders_equal_confirmed_quotations(self):
         # every confirmed quotation becomes exactly one sales order (checkout) with its own reference
         self.assertEqual(len(_erp()["checkouts"].distinct("RefId")), _erp()["checkouts"].count_documents({}))
+
+
+@unittest.skipIf(_DB is None, "database not reachable")
+class OrderStageCounts(unittest.TestCase):
+    def test_shipped_orders_follow_the_dashboard_rule(self):
+        r = get_sales_order_status_summary()
+        self.assertEqual(r["total_sales_orders"], _erp()["checkouts"].count_documents({}))
+        self.assertGreaterEqual(r["shipped_orders_count"], len(r["shipped_orders"]) if r["shipped_orders_count"] <= 25 else 25)
+        self.assertEqual(len(r["shipped_orders"]), min(r["shipped_orders_count"], 25))
 
 
 if __name__ == "__main__":

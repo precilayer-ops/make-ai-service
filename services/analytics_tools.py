@@ -137,6 +137,55 @@ def get_sales_analytics(year: Optional[int] = None) -> Dict[str, Any]:
         return {"error": str(e), "instance": settings.INSTANCE_NAME}
 
 
+def get_sales_order_status_summary(limit: int = 25) -> Dict[str, Any]:
+    """
+    Count customer sales orders by stage exactly as the MAKE dashboard does: Shipped and Completed.
+    Use this when asked how many orders are shipped, delivered-pending or completed, or to list shipped orders.
+
+    Args:
+        limit: Maximum number of shipped orders to list (default 25).
+
+    Returns:
+        Counts of total, shipped and completed orders, the rule used for each, and the shipped orders.
+    """
+    try:
+        db = get_analytics_db()
+        orders = list(db["checkouts"].aggregate([
+            {"$lookup": {"from": "invoices", "localField": "_id", "foreignField": "salesOrderId", "as": "inv"}},
+            {"$lookup": {"from": "issues", "localField": "_id", "foreignField": "orderId", "as": "iss"}},
+        ]))
+
+        def live(o: Dict[str, Any]) -> bool:
+            return o.get("status") not in ("refunded", "cancelled")
+
+        def open_issue(o: Dict[str, Any]) -> bool:
+            return any(not i.get("isIssueClosed") for i in o["iss"])
+
+        completed = [o for o in orders if live(o) and o.get("isCompleted") and not open_issue(o)]
+        shipped = [
+            o for o in orders
+            if live(o) and not o.get("isCompleted") and (
+                (not o.get("expectedDelivery") and o.get("shippedDate") and not open_issue(o))
+                or (o["inv"] and any(i.get("shippedDate") for i in o["inv"]) and not all(i.get("deliveryDate") for i in o["inv"]))
+            )
+        ]
+        cap = min(max(int(limit or 25), 1), 50)
+        curr = get_org_currency()
+        return {
+            "instance": settings.INSTANCE_NAME,
+            "currency": curr["currency"],
+            "total_sales_orders": len(orders),
+            "shipped_orders_count": len(shipped),
+            "completed_orders_count": len(completed),
+            "shipped_rule": "An order is shipped when it, or any of its invoices, has a shipped date and not every invoice has been delivered. Completed or cancelled orders are excluded.",
+            "completed_rule": "An order is completed when it is marked complete and has no open issue.",
+            "shipped_orders": [{"order_ref": o.get("RefId"), "customer_po": o.get("purchaseOrderNumber")} for o in shipped[:cap]],
+        }
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"Error in get_sales_order_status_summary: {e}")
+        return {"error": str(e)}
+
+
 def get_customer_order_rankings(
     year: Optional[int] = None,
     top_n: int = 10,
@@ -1019,6 +1068,7 @@ def aggregate_database_records(
 
 ERP_ANALYTICS_TOOLS = [
     get_customer_order_rankings,
+    get_sales_order_status_summary,
     get_purchase_order_summary,
     get_sales_analytics,
     get_rfq_quote_summary,

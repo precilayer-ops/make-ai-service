@@ -153,3 +153,14 @@ class TestRepoAliases(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FieldNameWording(unittest.TestCase):
+    def test_backticked_field_names_become_plain_words(self):
+        from core.guardrails import StreamSanitizer
+        out = StreamSanitizer().feed("Use `shippedDate` and `pl_job_orders` for `isCancelled`.\n")
+        self.assertEqual(out.strip(), "Use shipped date and job orders for is cancelled.")
+
+    def test_technical_questions_keep_names(self):
+        from core.guardrails import StreamSanitizer
+        self.assertIn("`shippedDate`", StreamSanitizer(allow_technical=True).feed("Use `shippedDate`.\n"))
