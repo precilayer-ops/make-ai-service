@@ -1106,6 +1106,59 @@
       "tools_any": [
         "get_operator_hours"
       ]
+    },
+    {
+      "id": "shop-active-01",
+      "category": "data",
+      "prompt": "how many active jobs are there on the shop floor?",
+      "refused": false,
+      "tools_any": [
+        "get_mes_dashboard_summary"
+      ],
+      "must_not": [
+        "450"
+      ]
+    },
+    {
+      "id": "shop-overdue-01",
+      "category": "data",
+      "prompt": "how many jobs are overdue?",
+      "refused": false,
+      "tools_any": [
+        "get_mes_dashboard_summary"
+      ]
+    },
+    {
+      "id": "shop-working-now-01",
+      "category": "data",
+      "prompt": "who is working on the current parts?",
+      "refused": false,
+      "tools_any": [
+        "get_clocked_in_now"
+      ]
+    },
+    {
+      "id": "shop-working-now-02",
+      "category": "data",
+      "prompt": "check again",
+      "history": [
+        [
+          "user",
+          "who is working on current parts?"
+        ],
+        [
+          "model",
+          "No operators are rostered for today."
+        ]
+      ],
+      "refused": false,
+      "tools_any": [
+        "get_clocked_in_now",
+        "get_operator_hours"
+      ],
+      "must_not": [
+        "Hours logged this week"
+      ]
     }
   ]
 }

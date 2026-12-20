@@ -562,6 +562,84 @@ def get_operator_hours(
         return _mes_error_response("get_operator_hours", e, db_name)
 
 
+def get_clocked_in_now(
+    machine: Optional[str] = None,
+    project: Optional[str] = None,
+    operator: Optional[str] = None,
+    running_hours: float = 24,
+) -> Dict[str, Any]:
+    """
+    Who is working right now: people clocked in on the kiosk with no clock-out yet, with the job, machine and activity
+    they started. Use for "who is working on the current parts", "who is on VMC-2 now", "who is clocked in",
+    "is anyone working on 1031BA-1492", "who is running jobs right now". The shift roster is a plan, not proof that
+    someone is working; use this tool for what is actually happening.
+
+    Args:
+        machine: Machine code or name.
+        project: MES project id or a MAKE order reference (S1003BA V-0 / 1003BA).
+        operator: Part of the person's name, or 'me' for the person asking.
+        running_hours: An open entry started within this many hours counts as working now (default 24, the same rule
+            as the MES production report). Older open entries are listed as likely forgotten clock-outs.
+
+    Returns:
+        working_now (open entries inside the window), likely_forgotten_clock_outs (older open entries), and, when a
+        project or machine is given, the last completed entries on it.
+    """
+    db_name = None
+    try:
+        db = get_mes_db()
+        db_name = db.name
+        if not operator:
+            operator = next((v for v in (project, machine) if is_me(v)), operator)
+        project, machine = (None if is_me(v) else v for v in (project, machine))
+        match: Dict[str, Any] = {}
+        op_rx, op_err = _operator_regex(db, operator)
+        if op_err:
+            return op_err
+        if op_rx:
+            match["operatorName"] = op_rx
+        if machine and machine.strip():
+            codes = resolve_machine_codes(db, machine)
+            match["machineCode"] = {"$in": codes} if codes else {"$regex": re.escape(machine.strip()), "$options": "i"}
+        if project and project.strip():
+            from services.mes_tools import project_query_clauses
+            ids = [p["projectId"] for p in db["pl_projects"].find({"$or": project_query_clauses(project)}, {"projectId": 1}).limit(200)]
+            match["projectId"] = {"$in": ids or ["__none__"]}
+        names = _machine_names(db)
+        now = datetime.utcnow()
+        window = float(running_hours or 24)
+        fields = {"_id": 0, "operatorName": 1, "clockInTime": 1, "activityType": 1, "machineCode": 1, "projectId": 1, "shiftType": 1}
+
+        def row(o: Dict[str, Any]) -> Dict[str, Any]:
+            age = (now - o["clockInTime"]).total_seconds() / 3600 if o.get("clockInTime") else None
+            return {"operator": _display_name(o.get("operatorName")), "project": o.get("projectId"), "activity": o.get("activityType"),
+                    "machine": o.get("machineCode"), "machine_name": names.get(o.get("machineCode")), "shift": o.get("shiftType"),
+                    "clocked_in_at": o.get("clockInTime"), "open_for_hours": round(age, 1) if age is not None else None}
+
+        open_rows = [row(o) for o in db["timelogs"].find({**match, "clockOutTime": None}, fields).sort("clockInTime", -1).limit(200)]
+        working = [r for r in open_rows if r["open_for_hours"] is not None and r["open_for_hours"] <= window]
+        forgotten = [r for r in open_rows if r not in working]
+        result: Dict[str, Any] = {
+            "instance": "MES", "source_database": "MES", "database": db_name,
+            "machine_filter": machine or None, "project_filter": project or None, "operator_filter": operator or None,
+            "working_now_count": len(working), "people_working_now": len({_person_key(r["operator"]) for r in working}),
+            "working_now": working[:50],
+            "likely_forgotten_clock_outs_count": len(forgotten), "people_with_forgotten_clock_outs": len({_person_key(r["operator"]) for r in forgotten}),
+            "likely_forgotten_clock_outs": forgotten[:50],
+            "rule": f"Working now = clocked in on the kiosk within the last {window:g} hours with no clock-out (the MES production report rule). "
+                    "Older open entries are probably missed clock-outs, not people working now. Counts are entries; one person can have several open entries.",
+        }
+        if match.get("projectId") or match.get("machineCode"):
+            closed = {**match, "clockOutTime": {"$ne": None}}
+            result["last_completed_entries"] = [
+                {**row(o), "clocked_out_at": o.get("clockOutTime"), "open_for_hours": None}
+                for o in db["timelogs"].find(closed, {**fields, "clockOutTime": 1}).sort("clockOutTime", -1).limit(5)
+            ]
+        return serialize_mongo(result)
+    except Exception as e:  # noqa: BLE001
+        return _mes_error_response("get_clocked_in_now", e, db_name)
+
+
 def get_my_work(days_ahead: int = 3) -> Dict[str, Any]:
     """
     The signed-in person's own shop-floor picture: their shift and machine assignments today and the next few days,
@@ -635,4 +713,89 @@ def get_my_work(days_ahead: int = 3) -> Dict[str, Any]:
         return _mes_error_response("get_my_work", e, db_name)
 
 
-SHOPFLOOR_TOOLS = [get_downtime_report, get_maintenance_report, get_quality_period_report, get_shift_roster, get_operator_hours, get_my_work]
+# ---- MES dashboard figures (rules copied from precilayer-mes-system: shared/jobOrderStatus.ts,
+# server/modules/preci/services/dashboardSummary.ts and dashboardAttention.ts)
+_TERMINAL = ["Dispatched", "Cancelled"]
+_EFFECTIVE_STATUS = {  # outsourced jobs show their supplier stage, not the production status
+    "$cond": [
+        {"$in": ["$status", _TERMINAL]}, "$status",
+        {"$cond": [
+            {"$eq": ["$manufacturingMode", "Outsourced"]},
+            {"$cond": [
+                {"$eq": [{"$ifNull": ["$externalStatus", ""]}, ""]},
+                {"$cond": [{"$eq": ["$status", "Ready to Dispatch"]}, "$status", "Planned"]},
+                "$externalStatus",
+            ]},
+            {"$cond": [{"$eq": [{"$ifNull": ["$status", ""]}, ""]}, "Unplanned", "$status"]},
+        ]},
+    ]
+}
+_POST_PRODUCTION = ["In QC", "QC", "QC Rejected", "Ready to Dispatch", "Dispatched", "Cancelled"]
+
+
+def get_mes_dashboard_summary() -> Dict[str, Any]:
+    """
+    The MES dashboard's headline numbers, computed with the dashboard's own rules: Active Jobs, In Production,
+    Overdue, Production Overdue, Open Quality jobs, jobs needing attention (overdue, unplanned past due, on hold),
+    and the job count per stage. Use for "how many active jobs", "how many jobs are overdue", "jobs in production",
+    "jobs on hold", "what needs attention", "open rework / remake jobs".
+
+    Returns:
+        The figures with the rule used for each. These match the numbers on the MES dashboard page.
+    """
+    db_name = None
+    try:
+        db = get_mes_db()
+        db_name = db.name
+        now = datetime.utcnow()
+        eff = _EFFECTIVE_STATUS
+        past_due = {"dueDate": {"$type": "date", "$lt": now}}
+        overdue = {**past_due, "$expr": {"$not": [{"$in": [eff, ["Unplanned", "On Hold", "Dispatched", "Cancelled"]]}]}}
+        unplanned = {**past_due, "$expr": {"$eq": [eff, "Unplanned"]}}
+        on_hold = {"$expr": {"$eq": [eff, "On Hold"]}}
+        facet = {
+            "statusCounts": [{"$group": {"_id": {"$ifNull": ["$s", "Unplanned"]}, "count": {"$sum": 1}}}],
+            "overdue": [{"$match": overdue}, {"$count": "n"}],
+            "unplanned_overdue": [{"$match": unplanned}, {"$count": "n"}],
+            "on_hold": [{"$match": on_hold}, {"$count": "n"}],
+            "attention": [{"$match": {"$or": [overdue, unplanned, on_hold]}}, {"$count": "n"}],
+            "quality": [{"$match": {"repeatType": {"$in": ["Rework", "Remake", "Repair"]}, "status": {"$nin": _TERMINAL}}},
+                        {"$group": {"_id": "$repeatType", "n": {"$sum": 1}}}],
+            "production_overdue": [
+                {"$match": {"productionDueDate": {"$type": "date"}, "prodCompleteDate": {"$in": [None]},
+                            "finalQtyCapturedAt": {"$in": [None]}, "status": {"$nin": _POST_PRODUCTION}}},
+                {"$match": {"$expr": {"$lte": [{"$add": ["$productionDueDate", 86_400_000]}, now]}}},
+                {"$count": "n"},
+            ],
+        }
+        res = list(db["pl_projects"].aggregate([{"$addFields": {"s": eff}}, {"$facet": facet}]))[0]
+        counts = {r["_id"]: r["count"] for r in res["statusCounts"]}
+        one = lambda k: (res[k][0]["n"] if res[k] else 0)  # noqa: E731
+        quality = {r["_id"]: r["n"] for r in res["quality"]}
+        return serialize_mongo({
+            "instance": "MES", "source_database": "MES", "database": db_name,
+            "active_jobs": sum(c for st, c in counts.items() if st not in ("Dispatched", "Cancelled", "Unplanned")),
+            "in_production": sum(counts.get(st, 0) for st in ("In Production", "In QC", "QC", "Incoming QC", "In External Processing")),
+            "overdue_jobs": one("overdue"),
+            "production_overdue_jobs": one("production_overdue"),
+            "open_quality_jobs": sum(quality.values()),
+            "open_quality_by_type": quality,
+            "on_hold_jobs": one("on_hold"),
+            "unplanned_past_due_jobs": one("unplanned_overdue"),
+            "needs_attention_jobs": one("attention"),
+            "jobs_per_stage": dict(sorted(counts.items(), key=lambda kv: -kv[1])),
+            "rules": {
+                "active_jobs": "Every job whose stage is not Dispatched, Cancelled or Unplanned. Outsourced jobs are counted by their supplier stage (for example In Transit).",
+                "in_production": "Jobs in the stages In Production, In QC, QC, Incoming QC or In External Processing.",
+                "overdue_jobs": "Due date has passed and the job is not Unplanned, On Hold, Dispatched or Cancelled.",
+                "production_overdue_jobs": "Production due date (whole day) has passed with no production completion or final count, and the job is not yet in QC, dispatch or cancelled.",
+                "open_quality_jobs": "Rework, remake or repair jobs not yet dispatched or cancelled.",
+                "needs_attention_jobs": "Overdue, unplanned past due, or on hold.",
+                "note": "This is not the same as 'projects in the production list'. The Project Tracker counts Unplanned jobs as active as well.",
+            },
+        })
+    except Exception as e:  # noqa: BLE001
+        return _mes_error_response("get_mes_dashboard_summary", e, db_name)
+
+
+SHOPFLOOR_TOOLS = [get_downtime_report, get_maintenance_report, get_quality_period_report, get_shift_roster, get_operator_hours, get_clocked_in_now, get_my_work, get_mes_dashboard_summary]
