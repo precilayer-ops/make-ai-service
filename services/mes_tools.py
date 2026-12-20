@@ -277,9 +277,18 @@ def get_mes_quality_and_ncr_insights(
                     "extPartNumber": 1, "extPartName": 1, "eventType": 1,
                     "defect": 1, "severity": 1, "status": 1, "disposition": 1,
                     "quantityAffected": 1, "rootCause": 1, "reportedDate": 1, "dueDate": 1,
+                    "ownerId": 1, "createdById": 1,
                 },
             ).sort("_id", -1).limit(capped)
         )
+        person_ids = {i for d in ncr_docs for i in (d.get("ownerId"), d.get("createdById")) if i}
+        people = {
+            u["_id"]: (f"{u.get('firstName') or ''} {u.get('lastName') or ''}".strip() or u.get("username"))
+            for u in db["users"].find({"_id": {"$in": list(person_ids)}}, {"username": 1, "firstName": 1, "lastName": 1})
+        } if person_ids else {}
+        for d in ncr_docs:  # names instead of ids; None when the record has no owner, so the model cannot guess one
+            d["owner"] = people.get(d.pop("ownerId", None))
+            d["raised_by"] = people.get(d.pop("createdById", None))
         capa_docs = list(
             db["pl_capas"].find(
                 capa_filter,
@@ -314,7 +323,8 @@ def get_mes_quality_and_ncr_insights(
             "average_days_to_close_ncr": round(sum(closed_days) / len(closed_days), 1) if closed_days else None,
             "closed_ncrs_measured": len(closed_days),
             "note": "all_ncrs_by_status counts the whole register and ignores the filters above; ncr_total_matching applies them. "
-                    "Never say there are no open NCRs because a filtered search matched nothing: use all_ncrs_by_status.",
+                    "Never say there are no open NCRs because a filtered search matched nothing: use all_ncrs_by_status. "
+                    "An NCR's owner and raised_by are given by name; when owner is null the NCR has no owner recorded: say so, never guess one.",
             "ncr_total_matching": db["pl_ncrs"].count_documents(ncr_filter),
             "ncrs": ncr_docs,
             "capa_total_matching": db["pl_capas"].count_documents(capa_filter),

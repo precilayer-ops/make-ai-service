@@ -40,6 +40,18 @@ TOOL_PAGES: Dict[str, Tuple[str, List[str]]] = {
 # Free-form database reads, source code and server logs: administrators only.
 ADMIN_ONLY = {"query_database_records", "aggregate_database_records", "search_codebase", "read_pm2_logs", "find_in_code", "read_code_file"}
 
+# A MES sign-in reads MES data only; the MAKE (ERP) admin chat reads MES, MAKE and Supply Chain. These tools read MAKE or
+# Supply Chain data (or compare it with MES), so MES sign-ins never get them, administrators included.
+MAKE_DATA_TOOLS = {
+    "get_customer_order_rankings", "get_sales_order_status_summary", "get_sales_analytics", "get_rfq_quote_summary",
+    "get_purchase_order_summary", "get_supplier_scorecard_and_delay_radar", "get_quoted_vs_actual_variance",
+    "get_manufacturing_master_data", "estimate_cad_part_cost",
+}
+GENERIC_DB_TOOLS = {"query_database_records", "aggregate_database_records"}  # for a MES sign-in they only ever read MES
+MES_ONLY_NOTE = ("\n\nDATA SCOPE: this chat is signed in from MES, so it answers from MES shop-floor data only. MAKE (ERP) data "
+                 "(sales orders, quotes, customers, invoices, purchase orders, suppliers, item masters and costs) is not available here. "
+                 "If asked, say it is available in the MAKE assistant; never answer it from memory or guess.")
+
 # Tools that may still answer about the person's own records ("my hours", "my shift") without the screen.
 PERSONAL_OK = {"get_shift_roster", "get_operator_hours", "get_clocked_in_now"}
 
@@ -110,11 +122,29 @@ def _guarded(fn: Callable[..., Any], topic: str, role: str, personal_only: bool,
     return wrapper
 
 
+def _mes_only(fn: Callable[..., Any]) -> Callable[..., Any]:
+    """The free-form query tools, locked to the MES database whatever the model asks for."""
+    @functools.wraps(fn)
+    def run(*args: Any, **kwargs: Any) -> Any:
+        kwargs["database"] = "mes"
+        return fn(*args, **kwargs)
+    return run
+
+
+def _is_mes_sign_in() -> bool:
+    user = current_user()
+    return bool(user) and user.get("source") == "mes"
+
+
 def filter_tools(tools: List[Callable[..., Any]]) -> Tuple[List[Callable[..., Any]], str]:
     """(tools this person may use, system-prompt note naming what is off limits)."""
+    scope_note = ""
+    if _is_mes_sign_in():
+        tools = [_mes_only(t) if t.__name__ in GENERIC_DB_TOOLS else t for t in tools if t.__name__ not in MAKE_DATA_TOOLS]
+        scope_note = MES_ONLY_NOTE
     user = restricted_user()
     if user is None:
-        return tools, ""
+        return tools, scope_note
     role = resolve_role(user.get("role"))
     try:
         perms = role_permissions(role)
@@ -152,11 +182,13 @@ def filter_tools(tools: List[Callable[..., Any]]) -> Tuple[List[Callable[..., An
                  "knowledge, memory or other tools, and do not guess.")
     if hide_costs:
         note += " Do not state machine hourly rates or other money figures."
-    return allowed, note
+    return allowed, note + scope_note
 
 
 def denied_tool_reply(name: str) -> Optional[Dict[str, Any]]:
     """Clear refusal when the model calls a tool this person's role does not allow (None if the tool is simply unknown)."""
+    if _is_mes_sign_in() and name in MAKE_DATA_TOOLS:
+        return {"access_denied": True, "error": "This chat reads MES data only. MAKE (ERP) sales, quotes, customers, purchasing and supplier data is available in the MAKE assistant, not here."}
     user = restricted_user()
     if user is None or (name not in TOOL_PAGES and name not in ADMIN_ONLY):
         return None
