@@ -18,6 +18,7 @@ from typing import Any, Dict, List, Optional
 
 from core.db import db_manager, serialize_mongo
 from services.analytics_tools import get_org_currency
+from services.mes_tools import project_query_clauses
 
 logger = logging.getLogger(__name__)
 
@@ -104,15 +105,8 @@ def get_quoted_vs_actual_variance(
         proj_filter: Dict[str, Any] = {}
         if project_query and project_query.strip():
             rx = re.compile(re.escape(project_query.strip()), re.IGNORECASE)
-            proj_filter = {
-                "$or": [
-                    {"projectId": rx},
-                    {"baseProjectId": rx},
-                    {"partNumber": rx},
-                    {"partName": rx},
-                    {"material": rx},
-                ]
-            }
+            # MES project id, part, or a MAKE order/project reference ("S1003BA V-0", "1003BA")
+            proj_filter = {"$or": project_query_clauses(project_query) + [{"material": rx}]}
 
         projects = list(
             mes_db["pl_projects"]

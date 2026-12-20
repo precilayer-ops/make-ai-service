@@ -982,6 +982,7 @@ from services.nc_tools import NC_TOOLS
 from services.codebase_tools import CODEBASE_TOOLS
 from services.cross_db_tools import CROSS_DB_TOOLS
 from services.mes_tools import MES_TOOLS
+from services.shopfloor_reports import SHOPFLOOR_TOOLS
 
 def aggregate_database_records(
     collection_name: str,
@@ -1124,6 +1125,7 @@ ERP_ANALYTICS_TOOLS = [
     aggregate_database_records,
     estimate_cad_part_cost,
     *MES_TOOLS,
+    *SHOPFLOOR_TOOLS,
     *CROSS_DB_TOOLS,
     *CAM_ADVISOR_TOOLS,
     *CODEBASE_TOOLS,
