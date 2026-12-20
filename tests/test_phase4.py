@@ -271,3 +271,10 @@ class TestTopicChanges(unittest.TestCase):
         self.assertEqual(resolve_intent("give list", ["How many active jobs are there?"]), "data")
         self.assertIn("G54", nc_context("make it for fanuc", ["Write an NC program with G54 for a bracket"]))
 
+
+class TestFreeFormToolsSkipNcrs(unittest.TestCase):
+    def test_both_free_form_tools_send_ncr_questions_to_the_ncr_tool(self):
+        from services.analytics_tools import aggregate_database_records, query_database_records
+        for res in (query_database_records("pl_ncrs", "{}"), aggregate_database_records("PL_NCRS", '[{"$match": {}}]')):
+            self.assertIn("get_mes_quality_and_ncr_insights", res["error"])
+
