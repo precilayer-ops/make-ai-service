@@ -29,9 +29,12 @@ TOOL_PAGES: Dict[str, Tuple[str, List[str]]] = {
     "estimate_cad_part_cost": ("costs", ["reports"]),
     "get_customer_order_rankings": ("sales, quotes and customers", ["customers"]),
     "get_sales_order_status_summary": ("sales, quotes and customers", ["customers"]),
+    "get_customer_invoice_status_summary": ("sales, quotes and customers", ["customers"]),
     "get_sales_analytics": ("sales, quotes and customers", ["customers"]),
     "get_rfq_quote_summary": ("sales, quotes and customers", ["customers"]),
     "get_purchase_order_summary": ("purchasing and suppliers", ["suppliers"]),
+    "get_supplier_bill_status_summary": ("purchasing and suppliers", ["suppliers"]),
+    "get_supplier_rfq_offer_summary": ("purchasing and suppliers", ["suppliers"]),
     "get_supplier_scorecard_and_delay_radar": ("purchasing and suppliers", ["suppliers"]),
     "get_manufacturing_master_data": ("item and process masters", ["items"]),
     "get_mes_users_summary": ("users and roles", ["user_management"]),
@@ -43,8 +46,8 @@ ADMIN_ONLY = {"query_database_records", "aggregate_database_records", "search_co
 # A MES sign-in reads MES data only; the MAKE (ERP) admin chat reads MES, MAKE and Supply Chain. These tools read MAKE or
 # Supply Chain data (or compare it with MES), so MES sign-ins never get them, administrators included.
 MAKE_DATA_TOOLS = {
-    "get_customer_order_rankings", "get_sales_order_status_summary", "get_sales_analytics", "get_rfq_quote_summary",
-    "get_purchase_order_summary", "get_supplier_scorecard_and_delay_radar", "get_quoted_vs_actual_variance",
+    "get_customer_order_rankings", "get_sales_order_status_summary", "get_customer_invoice_status_summary", "get_sales_analytics", "get_rfq_quote_summary",
+    "get_purchase_order_summary", "get_supplier_bill_status_summary", "get_supplier_rfq_offer_summary", "get_supplier_scorecard_and_delay_radar", "get_quoted_vs_actual_variance",
     "get_manufacturing_master_data", "estimate_cad_part_cost",
 }
 GENERIC_DB_TOOLS = {"query_database_records", "aggregate_database_records"}  # for a MES sign-in they only ever read MES
