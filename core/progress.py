@@ -10,7 +10,7 @@ import json
 
 TOOL_STATUS = {
     "get_customer_order_rankings": "Checking customer orders",
-    "get_sales_order_status_summary": "Checking shipped and completed orders",
+    "get_sales_order_status_summary": "Checking order stages and open quotations",
     "get_purchase_order_summary": "Checking purchase orders",
     "get_sales_analytics": "Checking sales figures",
     "get_rfq_quote_summary": "Checking quotes and RFQs",

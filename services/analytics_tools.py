@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 import json
 import logging
 import re
@@ -137,29 +137,49 @@ def get_sales_analytics(year: Optional[int] = None) -> Dict[str, Any]:
         return {"error": str(e), "instance": settings.INSTANCE_NAME}
 
 
-def get_sales_order_status_summary(limit: int = 25) -> Dict[str, Any]:
+def get_sales_order_status_summary(year: Optional[int] = None, limit: int = 25) -> Dict[str, Any]:
     """
-    Count customer sales orders by stage exactly as the MAKE dashboard does: Shipped and Completed.
-    Use this when asked how many orders are shipped, delivered-pending or completed, or to list shipped orders.
+    Dashboard figures for customer orders and open quotations, using exactly the MAKE dashboard's rules:
+    open quotations, orders in progress, shipped, completed and orders with an open issue.
+    Use this when asked how many orders are in progress, shipped, completed or have issues, how many quotations
+    are open on the dashboard, or to list shipped orders.
 
     Args:
+        year: Calendar year to count (orders by creation date, quotations by quotation date). Defaults to the current year, like the dashboard.
         limit: Maximum number of shipped orders to list (default 25).
 
     Returns:
-        Counts of total, shipped and completed orders, the rule used for each, and the shipped orders.
+        The counts, the rule behind each, and the shipped orders.
     """
     try:
         db = get_analytics_db()
+        yr = int(year) if year else datetime.now(timezone.utc).year
+        span = {"$gte": datetime(yr, 1, 1), "$lt": datetime(yr + 1, 1, 1)}
         orders = list(db["checkouts"].aggregate([
+            {"$match": {"createdAt": span}},
             {"$lookup": {"from": "invoices", "localField": "_id", "foreignField": "salesOrderId", "as": "inv"}},
             {"$lookup": {"from": "issues", "localField": "_id", "foreignField": "orderId", "as": "iss"}},
+            {"$lookup": {"from": "quotes", "localField": "quoteId", "foreignField": "_id", "as": "quote"}},
+            {"$lookup": {"from": "users", "localField": "userId", "foreignField": "_id", "as": "buyer"}},
         ]))
+        # Like the dashboard, an order only counts when its buyer and its quotation still exist
+        orders = [o for o in orders if o["buyer"] and o["quote"]]
 
         def live(o: Dict[str, Any]) -> bool:
             return o.get("status") not in ("refunded", "cancelled")
 
         def open_issue(o: Dict[str, Any]) -> bool:
             return any(not i.get("isIssueClosed") for i in o["iss"])
+
+        def fully_invoiced(o: Dict[str, Any]) -> bool:
+            qty: Dict[Any, float] = {}
+            for part in ((o["quote"][0].get("partsData") or []) if o["quote"] else []):
+                qty[str(part.get("_id"))] = part.get("Qty") or 0
+            for inv in o["inv"]:
+                for part in inv.get("partsData") or []:
+                    key = str(part.get("partItemId"))
+                    qty[key] = qty.get(key, 0) - (part.get("shippedQty") or 0)
+            return all(v == 0 for v in qty.values())
 
         completed = [o for o in orders if live(o) and o.get("isCompleted") and not open_issue(o)]
         shipped = [
@@ -169,14 +189,40 @@ def get_sales_order_status_summary(limit: int = 25) -> Dict[str, Any]:
                 or (o["inv"] and any(i.get("shippedDate") for i in o["inv"]) and not all(i.get("deliveryDate") for i in o["inv"]))
             )
         ]
+        in_progress = [
+            o for o in orders
+            if live(o) and not o.get("isCompleted") and not o.get("expectedDelivery") and not o.get("shippedDate")
+            and not open_issue(o)
+            and (not fully_invoiced(o) or any(not i.get("shippedDate") and not i.get("deliveryDate") for i in o["inv"]))
+        ]
+        with_issue = [o for o in orders if open_issue(o)]
+
+        # Open quotations: latest version of each quotation, logged, not ordered, not cancelled. (The dashboard code also
+        # tries a "last 45 days" check, but it reads a date that is not loaded, so in practice it never filters.)
+        latest: Dict[Any, Dict[str, Any]] = {}
+        for q in db["quotes"].find({"isLogged": True, "quoteCreatedAt": span}, {"RefId": 1, "version": 1, "myorders": 1, "isCancelled": 1, "updatedAt": 1}):
+            ref = q.get("RefId")
+            if ref not in latest or (q.get("version") or 0) > (latest[ref].get("version") or 0):
+                latest[ref] = q
+        open_quotes = 0
+        for q in latest.values():
+            if not q.get("myorders") and not q.get("isCancelled"):
+                open_quotes += 1
+
         cap = min(max(int(limit or 25), 1), 50)
         curr = get_org_currency()
         return {
             "instance": settings.INSTANCE_NAME,
             "currency": curr["currency"],
+            "year": yr,
             "total_sales_orders": len(orders),
+            "open_quotations_count": open_quotes,
+            "in_progress_orders_count": len(in_progress),
             "shipped_orders_count": len(shipped),
             "completed_orders_count": len(completed),
+            "orders_with_open_issue_count": len(with_issue),
+            "open_quotations_rule": "Latest version of each quotation that is logged, not ordered and not cancelled.",
+            "in_progress_rule": "Not completed, not cancelled or refunded, no shipped date, no open issue, and either part quantities are not fully invoiced or an invoice is neither shipped nor delivered.",
             "shipped_rule": "An order is shipped when it, or any of its invoices, has a shipped date and not every invoice has been delivered. Completed or cancelled orders are excluded.",
             "completed_rule": "An order is completed when it is marked complete and has no open issue.",
             "shipped_orders": [{"order_ref": o.get("RefId"), "customer_po": o.get("purchaseOrderNumber")} for o in shipped[:cap]],
