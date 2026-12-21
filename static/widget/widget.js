@@ -12,6 +12,7 @@
  *     texts: { ... },                              // optional wording overrides, see TEXTS
  *     storageKey: "precibot_pos",
  *     notify: (message, kind) => {},               // optional toast hook
+ *     shortcut: "Alt+Shift+P",                      // keyboard toggle; false switches it off
  *   });
  *   bot.open({ prompt }) / bot.close() / bot.setEnabled(bool) / bot.setDocked(bool) / bot.setPrompts([...]) / bot.destroy()
  */
@@ -19,8 +20,15 @@
   "use strict";
   if (window.PreciAssistant && window.PreciAssistant.version) return;
 
-  var VERSION = "1.0.0";
+  var VERSION = "1.1.0";
   var ICONS = {"bot":"<path d=\"M12 8V4H8\"/><rect width=\"16\" height=\"12\" x=\"4\" y=\"8\" rx=\"2\"/><path d=\"M2 14h2\"/><path d=\"M20 14h2\"/><path d=\"M15 13v2\"/><path d=\"M9 13v2\"/>","sparkles":"<path d=\"M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z\"/><path d=\"M20 2v4\"/><path d=\"M22 4h-4\"/><circle cx=\"4\" cy=\"20\" r=\"2\"/>","x":"<path d=\"M18 6 6 18\"/><path d=\"m6 6 12 12\"/>","maximize2":"<path d=\"M15 3h6v6\"/><path d=\"m21 3-7 7\"/><path d=\"m3 21 7-7\"/><path d=\"M9 21H3v-6\"/>","minimize2":"<path d=\"m14 10 7-7\"/><path d=\"M20 10h-6V4\"/><path d=\"m3 21 7-7\"/><path d=\"M4 14h6v6\"/>","plus":"<path d=\"M5 12h14\"/><path d=\"M12 5v14\"/>","message":"<path d=\"M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z\"/>","paperclip":"<path d=\"m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551\"/>","send":"<path d=\"M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z\"/><path d=\"m21.854 2.147-10.94 10.939\"/>","trash":"<path d=\"M10 11v6\"/><path d=\"M14 11v6\"/><path d=\"M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6\"/><path d=\"M3 6h18\"/><path d=\"M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2\"/>","edit":"<path d=\"M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z\"/>","check":"<path d=\"M20 6 9 17l-5-5\"/>","file":"<path d=\"M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z\"/><path d=\"M14 2v5a1 1 0 0 0 1 1h5\"/><path d=\"M10 9H8\"/><path d=\"M16 13H8\"/><path d=\"M16 17H8\"/>","refresh":"<path d=\"M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8\"/><path d=\"M21 3v5h-5\"/><path d=\"M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16\"/><path d=\"M8 16H3v5\"/>","cpu":"<path d=\"M12 20v2\"/><path d=\"M12 2v2\"/><path d=\"M17 20v2\"/><path d=\"M17 2v2\"/><path d=\"M2 12h2\"/><path d=\"M2 17h2\"/><path d=\"M2 7h2\"/><path d=\"M20 12h2\"/><path d=\"M20 17h2\"/><path d=\"M20 7h2\"/><path d=\"M7 20v2\"/><path d=\"M7 2v2\"/><rect x=\"4\" y=\"4\" width=\"16\" height=\"16\" rx=\"2\"/><rect x=\"8\" y=\"8\" width=\"8\" height=\"8\" rx=\"1\"/>","copy":"<rect width=\"14\" height=\"14\" x=\"8\" y=\"8\" rx=\"2\" ry=\"2\"/><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"/>","square":"<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/>","sheet":"<path d=\"M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z\"/><path d=\"M14 2v5a1 1 0 0 0 1 1h5\"/><path d=\"M8 13h2\"/><path d=\"M14 13h2\"/><path d=\"M8 17h2\"/><path d=\"M14 17h2\"/>"};
+  Object.assign(ICONS, {
+    "minus": '<path d="M5 12h14"/>',
+    "panelLeft": '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>',
+    "panelRight": '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/>',
+    "layout": '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/>',
+    "eye": '<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>',
+  });
   var SCRIPT = document.currentScript;
   var BASE = SCRIPT && SCRIPT.src ? SCRIPT.src.replace(/[^\/]*(\?.*)?$/, "") : "";
   var TEXTS = {
@@ -36,6 +44,7 @@
     launcherTitle: "Open AI Manufacturing Assistant",
     dockedLauncherTitle: "Open AI Copilot for this thread",
     dockTab: "Ask AI Copilot",
+    working: "Working…",
     estimateTitle: "Force Bedrock AI engineering costing instead of rigid CAD/ERP formulas",
     fetchError: "⚠️ I couldn't get an answer just now. Please check your connection and try again.",
   };
@@ -164,6 +173,7 @@
         USE_PROFILES: { html: true, mathMl: true, svg: true },
         ADD_ATTR: ["target", "rel", "class", "style", "aria-hidden", "xmlns", "encoding"],
       });
+      safe = safe.replace(/<table/g, '<div class="pai-table-wrap"><table').replace(/<\/table>/g, "</table></div>");
       return '<div class="pai-rendered-markdown">' + safe + "</div>";
     } catch (e) {
       return '<div class="pai-rendered-plain">' + escapeHtml(text) + "</div>";
@@ -195,11 +205,11 @@
     var S = {
       enabled: o.enabled !== false, open: false, expanded: false, sidebar: false, docked: false, loadedConvs: false,
       convs: [], activeId: null, messages: [], input: "", streaming: false, streamText: "", status: "",
-      pending: [], uploading: false, dragOver: false, estimate: false, editingId: null, editTitle: "", copied: null,
-      pos: null, abort: null, libsReady: false, prompts: null,
+      pending: [], uploads: [], uploading: false, dragOver: false, estimate: false, editingId: null, editTitle: "", copied: null,
+      geo: null, dock: null, min: false, opacity: 1, peek: false, menu: false, abort: null, libsReady: false, prompts: null,
     };
     var root = h("div", { class: "pai-assistant-root" });
-    var win = null, scroller = null, streamBody = null, inputEl = null, toastEl = null;
+    var win = null, scroller = null, streamBody = null, inputEl = null, toastEl = null, chipsEl = null, filesEl = null, statusEl = null, menuEl = null, ro = null;
     document.body.appendChild(root);
 
     function userId() { return typeof o.userId === "function" ? o.userId() : o.userId || "me"; }
@@ -225,30 +235,76 @@
       return (j && j.detail) || fallback + " (" + res.status + ")";
     }
 
-    /* position */
-    function chatW() { return S.expanded ? 720 : 450; }
-    function defaultPos() { return { x: Math.max(16, window.innerWidth - 480), y: Math.max(16, window.innerHeight - 660) }; }
-    function loadPos() {
-      try { var s = localStorage.getItem(storageKey); if (s) { var p = JSON.parse(s); if (p && isFinite(p.x) && isFinite(p.y)) return p; } } catch (e) { /* ignore */ }
-      return defaultPos();
+    /* layout: floating anywhere, docked left/right (pushes the page), bottom sheet on phones */
+    var MIN_W = 320, MIN_H = 300, SHEET_BP = 640, DRAWER_W = 540;
+    var html = document.documentElement, pushed = null;
+    function bound(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+    function isSheet() { return window.innerWidth < SHEET_BP; }
+    function maxW() { return Math.max(MIN_W, Math.min(1200, window.innerWidth - 16)); }
+    function defaultGeo() { var w = 440, hh = 620; return { w: w, h: hh, x: window.innerWidth - w - 40, y: window.innerHeight - hh - 30 }; }
+    // Keep the header reachable: at least 160px of it on screen sideways, and never below the last 44px of the screen.
+    function clampGeo(g) {
+      var W = window.innerWidth, H = window.innerHeight;
+      var w = Math.round(bound(isFinite(g.w) ? g.w : 440, MIN_W, maxW())), hh = Math.round(bound(isFinite(g.h) ? g.h : 620, Math.min(MIN_H, H - 16), Math.max(MIN_H, H - 16)));
+      return { w: w, h: hh, x: Math.round(bound(isFinite(g.x) ? g.x : 0, 160 - w, W - 160)), y: Math.round(bound(isFinite(g.y) ? g.y : 0, 0, H - 44)) };
     }
-    function applyPos() {
-      var st = root.style;
-      if (S.open) { st.left = S.pos.x + "px"; st.top = S.pos.y + "px"; st.right = ""; st.bottom = ""; }
-      else { st.left = ""; st.top = ""; st.right = S.docked ? "556px" : "28px"; st.bottom = "26px"; }
+    function loadState() {
+      var p = {};
+      try { var raw = localStorage.getItem(storageKey); if (raw) p = JSON.parse(raw) || {}; } catch (e) { p = {}; }
+      S.geo = clampGeo(Object.assign(defaultGeo(), isFinite(p.x) && isFinite(p.y) ? p : {}));
+      S.dock = p.dock === "left" || p.dock === "right" ? p.dock : null;
+      S.opacity = isFinite(p.opacity) ? bound(p.opacity, 0.35, 1) : 1;
+    }
+    function saveState() {
+      try { localStorage.setItem(storageKey, JSON.stringify(Object.assign({}, S.geo, { dock: S.dock, opacity: S.opacity }))); } catch (e) { /* storage unavailable */ }
+    }
+    // Docked: make room by narrowing the page (best effort: only layout that follows the document width moves over).
+    function setPush(side, px) {
+      if (!pushed && !side) return;
+      if (!pushed) pushed = { ml: html.style.marginLeft, mr: html.style.marginRight, tr: html.style.transition };
+      if (!side) { html.style.marginLeft = pushed.ml; html.style.marginRight = pushed.mr; html.style.transition = pushed.tr; pushed = null; return; }
+      html.style.transition = "margin 0.2s ease";
+      html.style.marginLeft = side === "left" ? px + "px" : pushed.ml;
+      html.style.marginRight = side === "right" ? px + "px" : pushed.mr;
+    }
+    function applyLayout() {
+      var st = root.style, g = S.geo, sheet = isSheet(), dock = !sheet && S.dock, side = dock || null;
+      var drawerOff = S.docked && dock === "right" ? DRAWER_W : 0;
+      if (!S.open) {
+        st.left = st.top = st.width = st.height = ""; st.right = S.docked ? "556px" : "28px"; st.bottom = "26px";
+        setPush(null); return;
+      }
+      root.classList.toggle("pai-sheet", sheet);
+      root.classList.toggle("pai-dock-left", dock === "left");
+      root.classList.toggle("pai-dock-right", dock === "right");
+      root.classList.toggle("pai-collapsed", S.min);
+      root.classList.toggle("pai-peek", S.peek);
+      root.classList.toggle("pai-full", sheet && S.expanded);
+      if (win) win.style.opacity = S.peek ? "" : (S.opacity < 1 ? String(S.opacity) : "");
+      st.left = st.top = st.right = st.bottom = st.width = st.height = "";
+      if (sheet) { setPush(null); return; }
+      var barW = Math.min(g.w, 320);
+      if (dock) {
+        var dw = Math.min(g.w, Math.round(window.innerWidth * 0.6)); // the page keeps at least 40%
+        st.width = (S.min ? barW : dw) + "px";
+        if (S.min) st.bottom = "16px"; else { st.top = "0"; st.bottom = "0"; }
+        st[dock] = S.min ? "16px" : (dock === "right" ? drawerOff + "px" : "0");
+        if (S.min) setPush(null); else setPush(dock, dw + drawerOff);
+        return;
+      }
+      setPush(null);
+      st.left = g.x + "px"; st.top = g.y + "px"; st.width = (S.min ? barW : g.w) + "px";
+      if (!S.min) st.height = g.h + "px";
     }
     function fitToViewport() {
       if (!S.open) return;
-      var vw = window.innerWidth, vh = window.innerHeight;
-      var w = Math.min(S.expanded ? 760 : 440, vw - 32), hgt = Math.min(S.expanded ? 780 : 620, vh - 32);
-      var narrow = vw <= w + 120;
-      S.pos = {
-        x: narrow ? Math.max(16, Math.round((vw - w) / 2)) : Math.max(16, Math.min(S.pos.x, vw - w - 16)),
-        y: Math.max(16, Math.min(S.pos.y, vh - hgt - 16)),
-      };
-      applyPos();
+      S.geo = clampGeo(S.geo); avoidDrawer(); applyLayout();
     }
-    function dockedPos() { return { x: Math.max(16, window.innerWidth - 540 - chatW() - 16), y: Math.max(16, window.innerHeight - 660) }; }
+    // The order comments drawer sits at the right edge: keep a floating window clear of it.
+    function avoidDrawer() {
+      if (S.docked && !S.dock && S.geo) S.geo = clampGeo(Object.assign({}, S.geo, { x: Math.min(S.geo.x, window.innerWidth - DRAWER_W - S.geo.w - 16) }));
+    }
+    function setGeo(patch, save) { S.geo = clampGeo(Object.assign({}, S.geo, patch)); applyLayout(); if (save !== false) saveState(); }
     window.addEventListener("resize", fitToViewport);
 
     /* conversations */
@@ -308,25 +364,43 @@
       renderSidebar();
     }
 
-    /* uploads */
-    async function uploadFile(file) {
-      if (!file) return;
-      var fd = new FormData();
-      fd.append("file", file);
-      try {
-        S.uploading = true; renderInput();
-        var res = await api("/api/v1/ai/conversations/upload", { method: "POST", body: fd });
-        if (!res.ok) throw new Error(await failText(res, "Upload failed"));
-        var d = await res.json();
-        S.pending.push({ name: d.original_name, url: d.url, s3_key: d.s3_key, s3_bucket: d.s3_bucket, size: d.size, type: d.content_type });
-      } catch (e) { notify("File upload failed: " + e.message); }
-      finally { S.uploading = false; renderInput(); }
+    /* uploads: any number of files at once (picker, drop, paste), each with its own progress */
+    var thumbs = {}; // preview image per uploaded file, kept apart from what is sent to the service
+    function uploadFiles(files) {
+      return Promise.all(Array.from(files || []).filter(Boolean).map(uploadOne));
+    }
+    function uploadOne(file) {
+      var item = { id: "up-" + Date.now() + "-" + Math.random().toString(36).slice(2, 7), name: file.name, pct: 0, error: null, xhr: null,
+        thumb: file.type && file.type.indexOf("image/") === 0 && window.URL ? URL.createObjectURL(file) : null };
+      S.uploads.push(item); S.uploading = true; renderInput();
+      function finish() { S.uploads = S.uploads.filter(function (u) { return u !== item; }); S.uploading = S.uploads.some(function (u) { return !u.error; }); renderInput(); }
+      function fail(msg) { item.error = msg; item.xhr = null; S.uploading = S.uploads.some(function (u) { return !u.error; }); renderFiles(); renderInput(); notify("File upload failed: " + msg); }
+      return new Promise(function (resolve) {
+        (async function attempt(retried) {
+          var tok = typeof o.getToken === "function" ? await o.getToken(retried) : "";
+          var xhr = new XMLHttpRequest(); item.xhr = xhr;
+          xhr.open("POST", base + "/api/v1/ai/conversations/upload");
+          if (tok) xhr.setRequestHeader("Authorization", "Bearer " + tok);
+          xhr.upload.onprogress = function (e) { if (e.lengthComputable) { item.pct = Math.round(e.loaded / e.total * 100); paintProgress(item); } };
+          xhr.onerror = function () { fail("network error"); resolve(); };
+          xhr.onabort = function () { finish(); resolve(); };
+          xhr.onload = function () {
+            if (xhr.status === 401 && !retried && typeof o.getToken === "function") return attempt(true);
+            var d = {}; try { d = JSON.parse(xhr.responseText); } catch (e) { /* not json */ }
+            if (xhr.status < 200 || xhr.status >= 300) { fail((d && d.detail) || "Upload failed (" + xhr.status + ")"); return resolve(); }
+            var rec = { name: d.original_name, url: d.url, s3_key: d.s3_key, s3_bucket: d.s3_bucket, size: d.size, type: d.content_type };
+            if (item.thumb) thumbs[rec.s3_key || rec.url] = item.thumb;
+            S.pending.push(rec); finish(); resolve();
+          };
+          var fd = new FormData(); fd.append("file", file); xhr.send(fd);
+        })(false);
+      });
     }
 
     /* sending */
     async function send(textToSend) {
       var content = String(textToSend != null ? textToSend : S.input).trim();
-      if ((!content && !S.pending.length) || S.streaming) return;
+      if ((!content && !S.pending.length) || S.streaming || S.uploading) return;
       if (!S.activeId) {
         try {
           var cr = await api("/api/v1/ai/conversations", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: content.slice(0, 30) || "New Conversation" }) });
@@ -337,7 +411,7 @@
       }
       var convId = S.activeId, files = S.pending.slice();
       S.input = ""; S.pending = [];
-      if (inputEl) { inputEl.value = ""; inputEl.style.height = "28px"; }
+      if (inputEl) { inputEl.value = ""; autosize(); }
       S.messages.push({ id: "user-" + Date.now(), role: "user", content: content, files: files, created_at: new Date().toISOString() });
       S.streaming = true; S.streamText = ""; S.status = "";
       var ctl = new AbortController(); S.abort = ctl;
@@ -349,7 +423,7 @@
         if (t.indexOf("data: ") !== 0) return;
         try {
           var p = JSON.parse(t.slice(6));
-          if (p.status) { S.status = p.status; paintStream(); }
+          if (p.status) { S.status = p.status; paintStream(); paintStatus(); }
           if (p.truncated) truncated = true;
           if (p.text) { full += p.text; S.streamText = full; paintStream(); }
           if (p.error) { full += "\n\n*[Error: " + p.error + "]*"; S.streamText = full; paintStream(); }
@@ -411,6 +485,21 @@
       return b;
     }
 
+    // Table cells that hold a figure copy on click (unless the person is selecting text).
+    function markFigures(node) {
+      node.querySelectorAll("td").forEach(function (td) {
+        var t = td.textContent.trim();
+        if (t && t.length <= 28 && /\d/.test(t) && !/[a-z]{4,}/i.test(t)) { td.classList.add("pai-num-cell"); td.title = "Click to copy"; }
+      });
+    }
+    function copyFigure(e) {
+      var td = e.target.closest && e.target.closest("td.pai-num-cell");
+      if (!td || String(window.getSelection && window.getSelection()).length) return;
+      try { navigator.clipboard.writeText(td.textContent.trim()); } catch (err) { return; }
+      td.classList.add("pai-copied");
+      setTimeout(function () { td.classList.remove("pai-copied"); }, 900);
+    }
+
     function messageNode(m, isLast) {
       var bubble = h("div", { class: "pai-msg-bubble" });
       if (m.role === "model") {
@@ -422,7 +511,7 @@
       }
       var content = h("div", { class: "pai-msg-content" });
       if (m.role === "user") content.appendChild(h("div", { class: "pai-user-text", text: m.content }));
-      else content.innerHTML = renderFormatted(m.content, F.math);
+      else { content.innerHTML = renderFormatted(m.content, F.math); markFigures(content); }
       bubble.appendChild(content);
       if (m.role === "model" && isLast && !S.streaming && (m.truncated || m.retryText)) {
         var fu = h("div", { class: "pai-msg-followup" });
@@ -445,7 +534,17 @@
       return node;
     }
 
+    function renderChips() {
+      if (!chipsEl) return;
+      chipsEl.innerHTML = "";
+      var list = promptsList();
+      chipsEl.style.display = S.messages.length && !S.streaming && list.length ? "" : "none";
+      list.forEach(function (qp) { chipsEl.appendChild(h("button", { type: "button", class: "pai-chip-mini", title: qp.prompt, text: qp.label, onclick: function () { send(qp.prompt); } })); });
+    }
+    function paintStatus() { if (statusEl) statusEl.textContent = S.streaming ? (S.status || T.working) : T.status; }
+
     function renderMessages(forceScroll) {
+      renderChips(); paintStatus();
       if (!scroller) return;
       scroller.innerHTML = ""; streamBody = null;
       if (!S.messages.length && !S.streaming) {
@@ -479,6 +578,7 @@
         var follow = nearBottom();
         streamBody.innerHTML = (!S.streamText && S.status ? '<div class="pai-status-line">' + escapeHtml(S.status) + "…</div>" : "") +
           renderFormatted(S.streamText, F.math) + '<span class="pai-cursor"></span>';
+        markFigures(streamBody);
         if (follow) scrollDown(true);
       };
       if (now) return go();
@@ -518,47 +618,76 @@
       sidebarEl.appendChild(list);
     }
 
+    // The box grows with the text up to about a third of the window, then scrolls inside itself.
+    function autosize() {
+      if (!inputEl) return;
+      var max = Math.max(72, Math.min(isSheet() ? 140 : 220, Math.round((win ? win.clientHeight : 600) * 0.35)));
+      inputEl.style.height = "auto";
+      inputEl.style.height = Math.min(inputEl.scrollHeight, max) + "px";
+      inputEl.style.overflowY = inputEl.scrollHeight > max ? "auto" : "hidden";
+    }
+    function paintProgress(item) {
+      var bar = filesEl && filesEl.querySelector('[data-up="' + item.id + '"] .pai-up-bar');
+      if (bar) bar.style.width = item.pct + "%";
+    }
+    function fileChip(name, thumb, extra, remove, cls) {
+      var lead = thumb ? h("img", { class: "pai-pending-thumb", src: thumb, alt: "" }) : icon("file", 14);
+      var chip = h("span", { class: "pai-pending-chip " + (cls || ""), title: name }, [lead, h("span", { class: "pai-pending-name", text: name })]);
+      if (extra) chip.appendChild(extra);
+      chip.appendChild(h("button", { type: "button", class: "pai-pending-chip-remove", title: "Remove", "aria-label": "Remove " + name, onclick: remove }, [icon("x", 12)]));
+      return chip;
+    }
+    function renderFiles() {
+      if (!filesEl) return;
+      filesEl.innerHTML = "";
+      S.pending.forEach(function (f, i) {
+        filesEl.appendChild(fileChip(f.name, thumbs[f.s3_key || f.url], null, function () { S.pending.splice(i, 1); renderFiles(); renderInput(); }));
+      });
+      S.uploads.forEach(function (u) {
+        var extra = u.error ? h("span", { class: "pai-up-err", text: u.error }) : h("span", { class: "pai-up-track" }, [h("span", { class: "pai-up-bar", style: { width: u.pct + "%" } })]);
+        var chip = fileChip(u.name, u.thumb, extra, function () { if (u.xhr) u.xhr.abort(); else { S.uploads = S.uploads.filter(function (x) { return x !== u; }); renderFiles(); } }, u.error ? "error" : "uploading");
+        chip.setAttribute("data-up", u.id);
+        filesEl.appendChild(chip);
+      });
+      filesEl.style.display = filesEl.childNodes.length ? "" : "none";
+    }
+
     var inputWrap = null, fileInput = null;
     function renderInput() {
       if (!inputWrap) return;
       inputWrap.innerHTML = "";
-      if (S.pending.length) {
-        var pf = h("div", { class: "pai-pending-files" });
-        S.pending.forEach(function (f, i) {
-          pf.appendChild(h("span", { class: "pai-pending-chip" }, [icon("file", 12), h("span", { text: f.name }),
-            h("button", { class: "pai-pending-chip-remove", onclick: function () { S.pending.splice(i, 1); renderInput(); } }, [icon("x", 12)])]));
-        });
-        inputWrap.appendChild(pf);
-      }
+      filesEl = h("div", { class: "pai-pending-files" });
+      inputWrap.appendChild(filesEl); renderFiles();
       inputEl = h("textarea", { class: "pai-textarea", placeholder: S.uploading ? T.uploading : T.placeholder, rows: "1" });
       inputEl.value = S.input; inputEl.disabled = S.streaming;
-      inputEl.style.height = S.input ? Math.min(inputEl.scrollHeight, 160) + "px" : "28px";
       inputEl.addEventListener("input", function () {
-        S.input = inputEl.value; inputEl.style.height = "auto"; inputEl.style.height = Math.min(inputEl.scrollHeight, 160) + "px";
-        if (sendBtn) sendBtn.disabled = !S.input.trim() && !S.pending.length;
+        S.input = inputEl.value; autosize();
+        if (sendBtn) sendBtn.disabled = (!S.input.trim() && !S.pending.length) || S.uploading;
       });
       inputEl.addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
-      if (F.upload) inputEl.addEventListener("paste", async function (e) {
-        var imgs = Array.from((e.clipboardData && e.clipboardData.items) || []).filter(function (i) { return i.kind === "file" && i.type.indexOf("image/") === 0; }).map(function (i) { return i.getAsFile(); }).filter(Boolean);
-        if (!imgs.length) return;
+      if (F.upload) inputEl.addEventListener("paste", function (e) {
+        var fs = Array.from((e.clipboardData && e.clipboardData.items) || []).filter(function (i) { return i.kind === "file"; }).map(function (i) { return i.getAsFile(); }).filter(Boolean);
+        if (!fs.length) return;
         e.preventDefault();
-        if (S.streaming || S.uploading) return;
-        for (var k = 0; k < imgs.length; k++) {
-          var ext = (imgs[k].type.split("/")[1] || "png").replace("jpeg", "jpg");
-          await uploadFile(new File([imgs[k]], "pasted-image-" + Date.now() + "." + ext, { type: imgs[k].type }));
-        }
+        if (S.streaming) return;
+        uploadFiles(fs.map(function (f, k) {
+          if (f.name && f.name !== "image.png") return f;
+          var ext = ((f.type || "image/png").split("/")[1] || "png").replace("jpeg", "jpg");
+          return new File([f], "pasted-" + Date.now() + (k ? "-" + k : "") + "." + ext, { type: f.type });
+        }));
       });
       var btns = h("div", { class: "pai-input-btns" });
       if (F.upload) {
-        fileInput = h("input", { type: "file", style: { display: "none" }, accept: ".pdf,.step,.stp,.nc,.gcode,.png,.jpg,.jpeg,.webp" });
-        fileInput.addEventListener("change", async function () { var f = fileInput.files && fileInput.files[0]; await uploadFile(f); fileInput.value = ""; });
+        fileInput = h("input", { type: "file", multiple: true, style: { display: "none" }, accept: ".pdf,.step,.stp,.nc,.gcode,.png,.jpg,.jpeg,.webp" });
+        fileInput.addEventListener("change", function () { var fs = Array.from(fileInput.files || []); fileInput.value = ""; uploadFiles(fs); });
         btns.appendChild(fileInput);
-        btns.appendChild(h("button", { class: "pai-attach-btn", title: T.attachTitle, disabled: S.streaming || S.uploading, onclick: function () { fileInput.click(); } }, [icon("paperclip", 16)]));
+        btns.appendChild(h("button", { class: "pai-attach-btn", title: T.attachTitle, disabled: S.streaming, onclick: function () { fileInput.click(); } }, [icon("paperclip", 16)]));
       }
       var sendBtn = null;
       if (S.streaming) btns.appendChild(h("button", { class: "pai-stop-btn", title: "Stop Generating", onclick: function () { if (S.abort) S.abort.abort(); } }, [icon("square", 14)]));
-      else { sendBtn = h("button", { class: "pai-send-btn", title: "Send Message", disabled: !S.input.trim() && !S.pending.length, onclick: function () { send(); } }, [icon("send", 15)]); btns.appendChild(sendBtn); }
+      else { sendBtn = h("button", { class: "pai-send-btn", title: S.uploading ? "Waiting for uploads" : "Send Message", disabled: (!S.input.trim() && !S.pending.length) || S.uploading, onclick: function () { send(); } }, [icon("send", 15)]); btns.appendChild(sendBtn); }
       inputWrap.appendChild(h("div", { class: "pai-input-box" }, [inputEl, btns]));
+      autosize();
       var hint = h("div", { class: "pai-input-hint", style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" } }, [h("span", { text: T.hint })]);
       if (F.estimateToggle) {
         var tg = h("button", { type: "button", class: "pai-mode-toggle" + (S.estimate ? " active" : ""), title: T.estimateTitle, text: "AI Estimate: " + (S.estimate ? "ON" : "OFF") });
@@ -570,58 +699,74 @@
 
     function buildWindow() {
       var keep = S.input;
+      if (ro) { ro.disconnect(); ro = null; }
       root.innerHTML = "";
       root.className = "pai-assistant-root" + (S.docked ? " with-drawer-docked" : "");
-      if (!S.enabled) { root.style.display = "none"; return; }
+      menuEl = null;
+      if (!S.enabled) { root.style.display = "none"; setPush(null); return; }
       root.style.display = "";
       if (!S.open) {
         var lb = h("div", {
-          class: "pai-launcher-btn" + (S.docked ? " docked-to-drawer" : ""), title: S.docked ? T.dockedLauncherTitle : T.launcherTitle,
+          class: "pai-launcher-btn" + (S.docked ? " docked-to-drawer" : ""), title: (S.docked ? T.dockedLauncherTitle : T.launcherTitle) + (shortcutLabel ? " (" + shortcutLabel + ")" : ""),
           onclick: function () { open(); },
         }, [icon("bot", 28), h("span", { class: "pai-launcher-badge", text: "AI" }), h("span", { class: "pai-launcher-sparkle" }, [icon("sparkles", 14)])]);
         if (S.docked) lb.appendChild(h("div", { class: "pai-drawer-dock-tab" }, [icon("sparkles", 12, "#60a5fa"), h("span", { text: T.dockTab })]));
         root.appendChild(lb);
-        applyPos();
+        applyLayout();
         return;
       }
-      win = h("div", { class: "pai-chat-window" + (S.expanded ? " expanded" : "") + (S.dragOver ? " drag-over" : "") });
+      win = h("div", { class: "pai-chat-window" + (S.dragOver ? " drag-over" : "") });
       if (F.upload) {
         win.addEventListener("dragover", function (e) { e.preventDefault(); e.stopPropagation(); if (!S.dragOver) { S.dragOver = true; win.classList.add("drag-over"); dropOverlay(true); } });
         win.addEventListener("dragleave", function (e) { e.preventDefault(); e.stopPropagation(); if (!win.contains(e.relatedTarget)) { S.dragOver = false; win.classList.remove("drag-over"); dropOverlay(false); } });
         win.addEventListener("drop", async function (e) {
           e.preventDefault(); e.stopPropagation(); S.dragOver = false; win.classList.remove("drag-over"); dropOverlay(false);
-          if (S.streaming || S.uploading) return;
-          var fs = Array.from((e.dataTransfer && e.dataTransfer.files) || []);
-          for (var i = 0; i < fs.length; i++) await uploadFile(fs[i]);
+          if (S.streaming) return;
+          await uploadFiles((e.dataTransfer && e.dataTransfer.files) || []);
         });
       }
-      var header = h("div", { class: "pai-header" }, [
+      statusEl = h("span", { text: S.streaming ? (S.status || T.working) : T.status });
+      var header = h("div", { class: "pai-header", title: "Drag to move · double-click to collapse" }, [
         h("div", { class: "pai-header-left" }, [
           h("div", { class: "pai-avatar" }, [icon("bot", 20)]),
-          h("div", { class: "pai-title-wrap" }, [h("div", { class: "pai-title" }, [h("span", { text: T.name })]), h("div", { class: "pai-status" }, [h("span", { class: "pai-status-dot" }), h("span", { text: T.status })])]),
+          h("div", { class: "pai-title-wrap" }, [h("div", { class: "pai-title" }, [h("span", { text: T.name })]), h("div", { class: "pai-status" }, [h("span", { class: "pai-status-dot" }), statusEl])]),
         ]),
       ]);
+      var menuBtn = h("button", { class: "pai-hdr-btn" + (S.menu ? " active" : ""), title: "Layout, size and see-through", "aria-label": "Layout and view options", onclick: function (e) { e.stopPropagation(); toggleMenu(); } }, [icon("layout", 15)]);
       var actions = h("div", { class: "pai-header-actions" }, [
-        h("button", { class: "pai-hdr-btn" + (S.sidebar ? " active" : ""), title: "Chat History", onclick: function () { S.sidebar = !S.sidebar; buildWindow(); } }, [icon("message", 16)]),
+        h("button", { class: "pai-hdr-btn pai-btn-history" + (S.sidebar ? " active" : ""), title: "Chat History", onclick: function () { S.sidebar = !S.sidebar; buildWindow(); } }, [icon("message", 16)]),
         h("button", { class: "pai-hdr-btn", title: "New Conversation", onclick: newChat }, [icon("plus", 16)]),
-        h("button", { class: "pai-hdr-btn", title: S.expanded ? "Restore Size" : "Expand", onclick: function () { S.expanded = !S.expanded; buildWindow(); fitToViewport(); } }, [icon(S.expanded ? "minimize2" : "maximize2", 15)]),
-        h("button", { class: "pai-hdr-btn", title: "Minimize", onclick: close }, [icon("x", 16)]),
+        menuBtn,
+        h("button", { class: "pai-hdr-btn", title: S.min ? "Restore" : "Collapse to a bar", onclick: toggleMin }, [icon(S.min ? "maximize2" : "minus", 15)]),
+        h("button", { class: "pai-hdr-btn", title: "Close to the launcher", onclick: close }, [icon("x", 16)]),
       ]);
-      actions.addEventListener("mousedown", function (e) { e.stopPropagation(); });
+      header.addEventListener("pointerdown", startDrag);
+      header.addEventListener("dblclick", function (e) { if (!e.target.closest("button")) toggleMin(); });
       header.appendChild(actions);
-      if (F.drag) header.addEventListener("mousedown", startDrag);
       win.appendChild(header);
 
       var body = h("div", { class: "pai-body-wrapper" });
       if (S.sidebar) { sidebarEl = h("div", { class: "pai-history-sidebar" }); body.appendChild(sidebarEl); renderSidebar(); } else sidebarEl = null;
       scroller = h("div", { class: "pai-messages-scroll" });
+      scroller.addEventListener("click", copyFigure);
+      chipsEl = h("div", { class: "pai-chip-strip" });
       inputWrap = h("div", { class: "pai-input-area" });
-      body.appendChild(h("div", { class: "pai-chat-main" }, [scroller, inputWrap]));
+      body.appendChild(h("div", { class: "pai-chat-main" }, [scroller, chipsEl, inputWrap]));
       win.appendChild(body);
+      ["n", "s", "e", "w", "ne", "nw", "se", "sw"].forEach(function (d) {
+        var hd = h("div", { class: "pai-rz " + d });
+        hd.addEventListener("pointerdown", function (e) { startResize(e, d); });
+        win.appendChild(hd);
+      });
       root.appendChild(win);
+      if (window.ResizeObserver) {
+        ro = new ResizeObserver(function () { win.classList.toggle("pai-narrow", win.clientWidth < 520); autosize(); });
+        ro.observe(win);
+      }
       S.input = keep;
       renderInput(); renderMessages(true);
-      applyPos();
+      if (S.menu) showMenu();
+      applyLayout();
     }
     function dropOverlay(on) {
       var ex = win && win.querySelector(".pai-drop-overlay");
@@ -629,59 +774,164 @@
       if (!on && ex) ex.remove();
     }
 
-    /* dragging */
-    var drag = null;
+    /* layout menu: position, size presets, see-through */
+    function toggleMenu() { S.menu = !S.menu; if (S.menu) showMenu(); else hideMenu(); }
+    function hideMenu() {
+      S.menu = false;
+      if (menuEl) { menuEl.remove(); menuEl = null; }
+      document.removeEventListener("pointerdown", outsideMenu, true);
+      var b = win && win.querySelector(".pai-hdr-btn.active:not(.pai-btn-history)"); if (b) b.classList.remove("active");
+    }
+    function outsideMenu(e) { if (menuEl && !menuEl.contains(e.target) && !e.target.closest(".pai-header-actions")) hideMenu(); }
+    function seg(label, ic, active, fn) {
+      return h("button", { type: "button", class: "pai-seg" + (active ? " active" : ""), onclick: function () { fn(); showMenu(); } }, [icon(ic, 14), h("span", { text: label })]);
+    }
+    function showMenu() {
+      if (!win) return;
+      if (menuEl) menuEl.remove();
+      S.menu = true;
+      var vh = window.innerHeight;
+      var slider = h("input", { type: "range", min: "35", max: "100", step: "5", value: String(Math.round(S.opacity * 100)), "aria-label": "Window opacity" });
+      var pct = h("span", { class: "pai-menu-pct", text: Math.round(S.opacity * 100) + "%" });
+      slider.addEventListener("input", function () { S.opacity = slider.value / 100; pct.textContent = slider.value + "%"; applyLayout(); });
+      slider.addEventListener("change", saveState);
+      menuEl = h("div", { class: "pai-menu", role: "dialog", "aria-label": "Layout options" }, [
+        h("div", { class: "pai-menu-layout" }, [
+          h("div", { class: "pai-menu-title", text: "Position" }),
+          h("div", { class: "pai-menu-row" }, [
+            seg("Float", "layout", !S.dock, function () { undock(); }),
+            seg("Dock left", "panelLeft", S.dock === "left", function () { dockTo("left"); }),
+            seg("Dock right", "panelRight", S.dock === "right", function () { dockTo("right"); }),
+          ]),
+          h("div", { class: "pai-menu-title", text: "Size" }),
+          h("div", { class: "pai-menu-row" }, [
+            seg("Compact", "minimize2", false, function () { preset(360, 520); }),
+            seg("Wide", "maximize2", false, function () { preset(Math.min(760, window.innerWidth - 32), Math.min(720, vh - 32)); }),
+            seg("Side panel", "panelRight", false, function () { S.geo = clampGeo(Object.assign({}, S.geo, { w: 440 })); dockTo("right"); }),
+          ]),
+        ]),
+        h("div", { class: "pai-menu-sheet" }, [seg(S.expanded ? "Bottom sheet" : "Full screen", S.expanded ? "minimize2" : "maximize2", false, function () { S.expanded = !S.expanded; applyLayout(); })]),
+        h("div", { class: "pai-menu-title", text: "See-through" }),
+        h("div", { class: "pai-menu-opacity" }, [icon("eye", 14), slider, pct]),
+        h("button", { type: "button", class: "pai-seg wide" + (S.peek ? " active" : ""), title: "Make the window faint and click-through so you can work on the page behind it; the header stays usable", onclick: function () { S.peek = !S.peek; applyLayout(); showMenu(); } }, [icon("eye", 14), h("span", { text: S.peek ? "Peek on: click to turn off" : "Peek: faint and click-through" })]),
+        h("button", { type: "button", class: "pai-seg wide", onclick: function () { S.dock = null; S.geo = clampGeo(defaultGeo()); S.opacity = 1; S.peek = false; S.min = false; applyLayout(); saveState(); showMenu(); } }, [icon("refresh", 14), h("span", { text: "Reset layout" })]),
+        shortcutLabel ? h("div", { class: "pai-menu-hint", text: "Show or hide: " + shortcutLabel }) : null,
+      ]);
+      win.appendChild(menuEl);
+      document.addEventListener("pointerdown", outsideMenu, true);
+      var b = win.querySelector(".pai-header-actions .pai-hdr-btn:nth-child(3)"); if (b) b.classList.add("active");
+    }
+    function undock() { S.dock = null; applyLayout(); saveState(); }
+    function dockTo(side) { S.dock = side; S.min = false; applyLayout(); saveState(); }
+    function preset(w, hh) {
+      S.dock = null; S.min = false;
+      var g = S.geo;
+      S.geo = clampGeo({ w: w, h: hh, x: Math.min(g.x, window.innerWidth - w - 16), y: Math.min(g.y, window.innerHeight - hh - 16) });
+      avoidDrawer(); applyLayout(); saveState();
+    }
+    function toggleMin() { S.min = !S.min; hideMenu(); buildWindow(); }
+
+    /* dragging: free movement; a docked panel is lifted out when you pull its header */
     function startDrag(e) {
+      if (isSheet() || (e.button != null && e.button !== 0)) return;
       if (e.target.closest("button") || e.target.closest("input") || e.target.closest("textarea")) return;
-      drag = { mx: e.clientX, my: e.clientY, sx: S.pos.x, sy: S.pos.y };
-      window.addEventListener("mousemove", onMove); window.addEventListener("mouseup", onUp);
+      var el = e.currentTarget, d = { mx: e.clientX, my: e.clientY, sx: S.geo.x, sy: S.geo.y, moved: false };
+      try { el.setPointerCapture(e.pointerId); } catch (err) { /* older browsers */ }
+      function move(ev) {
+        var dx = ev.clientX - d.mx, dy = ev.clientY - d.my;
+        if (!d.moved) {
+          if (Math.hypot(dx, dy) < 5) return;
+          d.moved = true;
+          if (S.dock) { // pulled out of the dock: float it with the pointer on its header
+            S.dock = null; d.sx = ev.clientX - S.geo.w / 2; d.sy = ev.clientY - 22; d.mx = ev.clientX; d.my = ev.clientY; dx = dy = 0;
+            root.classList.add("pai-dragging");
+          }
+          root.classList.add("pai-dragging");
+        }
+        S.geo = clampGeo(Object.assign({}, S.geo, { x: d.sx + dx, y: d.sy + dy }));
+        applyLayout();
+      }
+      function up() {
+        el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", up); el.removeEventListener("pointercancel", up);
+        root.classList.remove("pai-dragging");
+        if (d.moved) saveState();
+      }
+      el.addEventListener("pointermove", move); el.addEventListener("pointerup", up); el.addEventListener("pointercancel", up);
     }
-    function onMove(e) {
-      if (!drag) return;
-      var maxX = S.docked ? window.innerWidth - 540 - chatW() - 16 : window.innerWidth - (S.expanded ? 700 : 460);
-      var maxY = window.innerHeight - (S.expanded ? 800 : 640);
-      S.pos = { x: Math.min(Math.max(10, drag.sx + e.clientX - drag.mx), Math.max(10, maxX)), y: Math.min(Math.max(10, drag.sy + e.clientY - drag.my), Math.max(10, maxY)) };
-      applyPos();
-    }
-    function onUp() {
-      if (!drag) return;
-      drag = null;
-      window.removeEventListener("mousemove", onMove); window.removeEventListener("mouseup", onUp);
-      try { localStorage.setItem(storageKey, JSON.stringify(S.pos)); } catch (e) { /* storage unavailable */ }
+    /* resizing from every edge and corner (a docked panel only from its inner edge) */
+    function startResize(e, dir) {
+      if (isSheet() || S.min) return;
+      e.preventDefault(); e.stopPropagation();
+      var el = e.currentTarget, g0 = Object.assign({}, S.geo), dock = S.dock, mx = e.clientX, my = e.clientY;
+      try { el.setPointerCapture(e.pointerId); } catch (err) { /* older browsers */ }
+      root.classList.add("pai-dragging");
+      function move(ev) {
+        var dx = ev.clientX - mx, dy = ev.clientY - my, g = Object.assign({}, g0), H = window.innerHeight;
+        if (dir.indexOf("e") >= 0) g.w = g0.w + dx;
+        if (dir.indexOf("w") >= 0) g.w = g0.w - dx;
+        if (dir.indexOf("s") >= 0) g.h = g0.h + dy;
+        if (dir.indexOf("n") >= 0) g.h = g0.h - dy;
+        g.w = bound(g.w, MIN_W, maxW()); g.h = bound(g.h, Math.min(MIN_H, H - 16), Math.max(MIN_H, H - 16));
+        if (dock) { S.geo = Object.assign({}, g0, { w: g.w }); applyLayout(); return; }
+        if (dir.indexOf("w") >= 0) g.x = g0.x + g0.w - g.w;
+        if (dir.indexOf("n") >= 0) g.y = g0.y + g0.h - g.h;
+        S.geo = clampGeo(g); applyLayout();
+      }
+      function up() {
+        el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", up); el.removeEventListener("pointercancel", up);
+        root.classList.remove("pai-dragging"); saveState();
+      }
+      el.addEventListener("pointermove", move); el.addEventListener("pointerup", up); el.addEventListener("pointercancel", up);
     }
 
     /* public controls */
     async function open(opts) {
       if (!S.enabled) return;
-      if (!S.pos) S.pos = loadPos();
-      if (S.docked) S.pos = dockedPos();
-      S.open = true;
+      S.open = true; S.min = false;
+      avoidDrawer();
       if (opts && opts.prompt) S.input = opts.prompt;
-      buildWindow(); fitToViewport();
+      buildWindow();
       try { await ensureLibs(); S.libsReady = true; } catch (e) { console.warn(e.message); }
       renderMessages(true);
       if (!S.loadedConvs) await loadConversations();
-      if (inputEl && opts && opts.prompt) { inputEl.style.height = Math.min(inputEl.scrollHeight, 160) + "px"; inputEl.focus(); }
+      if (inputEl && opts && opts.prompt) { autosize(); inputEl.focus(); }
     }
-    function close() { S.open = false; buildWindow(); }
+    function close() { hideMenu(); S.open = false; buildWindow(); }
     function setEnabled(v) { S.enabled = Boolean(v); if (!S.enabled) S.open = false; buildWindow(); }
     function setDocked(v) {
       v = Boolean(v);
       if (v === S.docked) return;
       S.docked = v;
-      if (S.open && v && S.pos && S.pos.x > dockedPos().x) S.pos = Object.assign({}, S.pos, { x: Math.max(16, dockedPos().x) });
+      avoidDrawer();
       var keepScroll = scroller ? scroller.scrollTop : 0;
       buildWindow();
       if (scroller) scroller.scrollTop = keepScroll;
     }
+    /* keyboard: show or hide from anywhere on the page */
+    var shortcutSpec = o.shortcut === false ? null : String(o.shortcut || "Alt+Shift+P");
+    var shortcutLabel = shortcutSpec;
+    function onKey(e) {
+      if (!shortcutSpec || !S.enabled) return;
+      var parts = shortcutSpec.toLowerCase().split("+"), key = parts[parts.length - 1];
+      var mods = { alt: e.altKey, shift: e.shiftKey, ctrl: e.ctrlKey, meta: e.metaKey };
+      var want = { alt: parts.indexOf("alt") >= 0, shift: parts.indexOf("shift") >= 0, ctrl: parts.indexOf("ctrl") >= 0, meta: parts.indexOf("meta") >= 0 };
+      for (var m in want) if (want[m] !== mods[m]) return;
+      if ((e.code || "").toLowerCase() !== "key" + key && String(e.key).toLowerCase() !== key) return;
+      e.preventDefault();
+      if (S.open) close(); else open();
+    }
+    document.addEventListener("keydown", onKey);
     function destroy() {
       if (S.abort) S.abort.abort();
-      window.removeEventListener("resize", fitToViewport); onUp();
+      window.removeEventListener("resize", fitToViewport); document.removeEventListener("keydown", onKey);
+      document.removeEventListener("pointerdown", outsideMenu, true);
+      if (ro) ro.disconnect();
+      setPush(null);
       root.remove();
     }
 
     ensureLibs().then(function () { S.libsReady = true; }).catch(function (e) { console.warn(e.message); });
-    S.pos = loadPos();
+    loadState();
     buildWindow();
     return {
       open: open, close: close, toggle: function () { return S.open ? close() : open(); },

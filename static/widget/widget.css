@@ -6,6 +6,8 @@
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
   transition: right 0.35s cubic-bezier(0.16, 1, 0.3, 1), bottom 0.35s ease;
 }
+.pai-assistant-root.pai-dragging { transition: none; }
+.pai-assistant-root.pai-dragging * { user-select: none !important; }
 
 /* Enable text selection and copying across entire chat interface */
 .pai-assistant-root,
@@ -128,26 +130,17 @@
 /* Floating Chat Window */
 .pai-chat-window {
   position: relative;
-  width: 440px;
-  height: 620px;
-  max-width: calc(100vw - 32px);
-  max-height: calc(100vh - 32px);
+  width: 100%;
+  height: 100%;
   background: #ffffff;
   border-radius: 16px;
   box-shadow: 0 20px 40px -15px rgba(0, 0, 0, 0.2), 0 0 0 1px rgba(0, 0, 0, 0.08);
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  resize: both; /* drag the bottom-right corner to make the window smaller or larger */
-  min-width: 320px;
-  min-height: 320px;
   animation: pai-scale-in 0.22s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-.pai-chat-window.expanded {
-  width: min(760px, calc(100vw - 32px));
-  height: min(780px, calc(100vh - 32px));
-}
 
 .pai-chat-window.drag-over {
   box-shadow: 0 0 0 2px #2B96DC, 0 20px 40px -15px rgba(43, 150, 220, 0.35);
@@ -191,10 +184,13 @@
   align-items: center;
   justify-content: space-between;
   cursor: move;
+  touch-action: none;
+  gap: 8px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.14);
 }
 
 .pai-header-left {
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -252,6 +248,7 @@
   color: #ffffff;
   width: 30px;
   height: 30px;
+  flex: none;
   border-radius: 8px;
   display: flex;
   align-items: center;
@@ -473,6 +470,7 @@
 .pai-msg-bubble {
   word-break: break-word;
   position: relative;
+  min-width: 0;
 }
 
 .pai-msg.model .pai-msg-bubble {
@@ -482,7 +480,7 @@
   border-radius: 18px 18px 18px 4px;
   padding: 14px 18px;
   box-shadow: 0 4px 16px -4px rgba(15, 23, 42, 0.06), 0 1px 3px rgba(15, 23, 42, 0.04);
-  max-width: 88%;
+  max-width: calc(100% - 38px);
 }
 
 /* Markdown formatting inside model bubbles */
@@ -627,9 +625,9 @@
 
 /* Markdown Tables */
 .pai-rendered-markdown table {
-  width: 100%;
+  min-width: 100%;
   border-collapse: collapse;
-  margin: 10px 0;
+  margin: 0;
   font-size: 12px;
 }
 
@@ -818,8 +816,9 @@
   border: none;
   outline: none;
   resize: none;
-  max-height: 160px;
-  overflow-y: auto;
+  max-height: 220px;
+  min-height: 28px;
+  overflow-y: hidden;
   font-size: 13px;
   line-height: 1.4;
   color: #1e293b;
@@ -998,3 +997,104 @@
 .pai-toast { position: absolute; left: 12px; right: 12px; bottom: 96px; z-index: 5; padding: 8px 12px; border-radius: 8px; font-size: 12px; color: #fff; background: #dc2626; box-shadow: 0 6px 16px rgba(0,0,0,0.2); }
 .pai-toast.success { background: #16a34a; }
 .pai-ico svg { display: block; }
+
+/* ───────── layout: handles, docking, collapsed bar, bottom sheet ───────── */
+.pai-title-wrap { min-width: 0; }
+.pai-title span, .pai-status span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pai-header-actions { flex: none; gap: 4px; }
+
+.pai-rz { position: absolute; z-index: 20; touch-action: none; }
+.pai-rz.n, .pai-rz.s { left: 10px; right: 10px; height: 8px; cursor: ns-resize; }
+.pai-rz.e, .pai-rz.w { top: 10px; bottom: 10px; width: 8px; cursor: ew-resize; }
+.pai-rz.n { top: 0; } .pai-rz.s { bottom: 0; } .pai-rz.e { right: 0; } .pai-rz.w { left: 0; }
+.pai-rz.ne, .pai-rz.nw, .pai-rz.se, .pai-rz.sw { width: 16px; height: 16px; }
+.pai-rz.ne { top: 0; right: 0; cursor: nesw-resize; } .pai-rz.sw { bottom: 0; left: 0; cursor: nesw-resize; }
+.pai-rz.nw { top: 0; left: 0; cursor: nwse-resize; } .pai-rz.se { bottom: 0; right: 0; cursor: nwse-resize; }
+.pai-sheet .pai-rz, .pai-collapsed .pai-rz { display: none; }
+.pai-dock-right .pai-rz:not(.w), .pai-dock-left .pai-rz:not(.e) { display: none; }
+.pai-dock-right .pai-rz.w, .pai-dock-left .pai-rz.e { top: 0; bottom: 0; }
+
+.pai-dock-left .pai-chat-window, .pai-dock-right .pai-chat-window { border-radius: 0; }
+.pai-dock-left .pai-chat-window { box-shadow: 4px 0 24px -8px rgba(0,0,0,0.25), 0 0 0 1px rgba(0,0,0,0.08); }
+.pai-dock-right .pai-chat-window { box-shadow: -4px 0 24px -8px rgba(0,0,0,0.25), 0 0 0 1px rgba(0,0,0,0.08); }
+.pai-collapsed .pai-chat-window { height: auto; border-radius: 14px; }
+.pai-collapsed .pai-body-wrapper { display: none; }
+.pai-collapsed .pai-header { cursor: pointer; }
+.pai-collapsed .pai-btn-history { display: none; }
+
+/* peek: faint and click-through so the page behind stays usable; the header keeps working */
+.pai-peek .pai-chat-window { opacity: 0.28; transition: opacity 0.15s; }
+.pai-peek .pai-body-wrapper { pointer-events: none; }
+.pai-peek .pai-chat-window:hover { opacity: 0.6; }
+
+/* narrow window: history slides over the chat instead of squeezing it */
+.pai-narrow .pai-history-sidebar { position: absolute; z-index: 10; top: 0; bottom: 0; left: 0; box-shadow: 8px 0 20px -10px rgba(0,0,0,0.3); }
+.pai-narrow .pai-status { display: none; }
+.pai-narrow .pai-messages-scroll { padding: 12px; }
+.pai-narrow .pai-input-area { padding: 10px; }
+.pai-narrow .pai-input-hint { display: none; }
+
+/* bottom sheet on phones and small tablets */
+.pai-sheet { left: 0 !important; right: 0 !important; bottom: 0 !important; top: auto !important; width: 100% !important;
+  height: min(86vh, 720px); height: min(86dvh, 720px); }
+.pai-sheet.pai-full { height: 100vh; height: 100dvh; }
+.pai-sheet.pai-collapsed { height: auto; }
+.pai-sheet .pai-chat-window { border-radius: 16px 16px 0 0; animation: none; }
+.pai-sheet.pai-full .pai-chat-window { border-radius: 0; }
+.pai-sheet .pai-header { cursor: default; padding-top: 18px; position: relative; }
+.pai-sheet .pai-header::before { content: ""; position: absolute; top: 7px; left: 50%; width: 36px; height: 4px; margin-left: -18px; border-radius: 2px; background: rgba(255,255,255,0.35); }
+.pai-sheet .pai-input-area { padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }
+.pai-sheet .pai-textarea { font-size: 16px; } /* keeps iOS from zooming on focus */
+.pai-sheet .pai-hdr-btn { width: 36px; height: 36px; }
+.pai-sheet .pai-msg-actions { opacity: 1; }
+
+/* layout menu */
+.pai-menu { position: absolute; z-index: 40; top: 56px; right: 8px; width: min(268px, calc(100% - 16px)); max-height: calc(100% - 64px); overflow-y: auto;
+  background: #ffffff; color: #0f172a; border-radius: 12px; padding: 12px; font-size: 12px;
+  box-shadow: 0 14px 34px -8px rgba(15,23,42,0.35), 0 0 0 1px rgba(15,23,42,0.1); }
+.pai-collapsed .pai-menu { display: none; }
+.pai-menu-title { font-size: 10px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #64748b; margin: 8px 0 6px; }
+.pai-menu-title:first-child { margin-top: 0; }
+.pai-menu-row { display: flex; gap: 6px; }
+.pai-seg { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 7px 4px; font: inherit; font-size: 11px; color: #334155;
+  background: #f1f5f9; border: 1px solid transparent; border-radius: 8px; cursor: pointer; }
+.pai-seg:hover { background: #e2e8f0; }
+.pai-seg.active { background: #dbeafe; border-color: #3b82f6; color: #1d4ed8; }
+.pai-seg.wide { width: 100%; flex-direction: row; justify-content: center; gap: 6px; margin-top: 6px; }
+.pai-menu-opacity { display: flex; align-items: center; gap: 8px; color: #475569; }
+.pai-menu-opacity input { flex: 1; min-width: 0; }
+.pai-menu-pct { width: 34px; text-align: right; font-variant-numeric: tabular-nums; }
+.pai-menu-hint { margin-top: 10px; font-size: 11px; color: #94a3b8; text-align: center; }
+.pai-menu-sheet { display: none; }
+.pai-sheet .pai-menu-sheet { display: block; }
+.pai-sheet .pai-menu-layout { display: none; }
+
+/* tables: scroll sideways instead of overflowing; click a figure to copy it */
+.pai-table-wrap { overflow-x: auto; margin: 10px 0; max-width: 100%; border-radius: 6px; -webkit-overflow-scrolling: touch; }
+.pai-rendered-markdown td, .pai-rendered-markdown th { overflow-wrap: break-word; }
+.pai-rendered-markdown th { white-space: nowrap; }
+.pai-num-cell { white-space: nowrap; cursor: copy; font-variant-numeric: tabular-nums; }
+.pai-num-cell:hover { background: #dbeafe !important; }
+.pai-num-cell.pai-copied { background: #bbf7d0 !important; }
+
+/* quick prompts that stay within reach after the chat has started */
+.pai-chip-strip { display: flex; gap: 6px; padding: 8px 14px 0; overflow-x: auto; background: #ffffff; border-top: 1px solid #eef2f6; scrollbar-width: none; flex: none; }
+.pai-chip-strip::-webkit-scrollbar { display: none; }
+.pai-chip-mini { flex: none; font: inherit; font-size: 11.5px; padding: 4px 10px; border-radius: 999px; background: #f1f5f9; color: #334155; border: 1px solid #e2e8f0; cursor: pointer; white-space: nowrap; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+.pai-chip-mini:hover { background: #dbeafe; border-color: #93c5fd; color: #1d4ed8; }
+
+/* attachments: previews and progress */
+.pai-pending-files { max-height: 112px; overflow-y: auto; }
+.pai-pending-chip { max-width: 100%; position: relative; }
+.pai-pending-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 160px; }
+.pai-pending-thumb { width: 26px; height: 26px; border-radius: 4px; object-fit: cover; margin: -2px 0 -2px -4px; }
+.pai-pending-chip.uploading { background: #f8fafc; border-color: #e2e8f0; color: #475569; }
+.pai-pending-chip.error { background: #fef2f2; border-color: #fecaca; color: #b91c1c; }
+.pai-up-track { width: 44px; height: 4px; border-radius: 2px; background: #e2e8f0; overflow: hidden; }
+.pai-up-bar { display: block; height: 100%; background: #2563eb; transition: width 0.15s; }
+.pai-up-err { font-size: 10.5px; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pai-sheet .pai-pending-chip-remove { padding: 4px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .pai-assistant-root, .pai-chat-window, .pai-launcher-btn, .pai-launcher-sparkle { animation: none !important; transition: none !important; }
+}

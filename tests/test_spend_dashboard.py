@@ -238,9 +238,9 @@ class GrossProfitTotalsCarryEveryCostLine(unittest.TestCase):
 
         full = get_spend_and_margin_report(start_date="2000-01-01", end_date="2099-12-31", top_n=50)["gross_profit"]
         few = get_spend_and_margin_report(start_date="2000-01-01", end_date="2099-12-31", top_n=1)["gross_profit"]
-        rows = full["by_customer_ex_tax"]
+        rows = [dict(r["ex_tax"], company=r["company"]) for r in full["by_customer"]]
         self.assertGreater(len(rows), 1)
-        self.assertEqual(len(few["by_customer_ex_tax"]), 1)
+        self.assertEqual(len(few["by_customer"]), 1)
         for tot in (full["ex_tax"], few["ex_tax"]):
             for key, row_key in (("supplier_po_cost", "supplier_po_cost"), ("external_process_cost", "external_process_cost"),
                                  ("logistics_cost", "logistics_cost"), ("order_value", "order_value"), ("total_cost", "total_cost")):
@@ -289,8 +289,52 @@ class GrossProfitTotalsCarryEveryCostLine(unittest.TestCase):
             "supplierrfqoffers": _Coll([{"_id": o1, "partsData": [{"price": 30, "qty": 10}]}, {"_id": o2, "partsData": [{"price": 50, "qty": 10}]}])}
         with mock.patch.object(at, "get_analytics_db", return_value=erp), mock.patch.object(at, "get_sc_analytics_db", return_value=sc), mock.patch.object(at, "get_org_currency", return_value={"symbol": "x"}):
             r = at.get_spend_and_margin_report(start_date="2026-01-01", end_date="2026-12-31", top_n=1)
-        rows = r["gross_profit"]["by_customer_ex_tax"]
+        rows = [x["ex_tax"] for x in r["gross_profit"]["by_customer"]]
         self.assertEqual(len(rows), 1)  # only one customer listed
         self.assertEqual(r["gross_profit"]["ex_tax"]["supplier_po_cost"], 800)  # both customers' purchase orders, not the listed one's alone
         self.assertNotEqual(r["gross_profit"]["ex_tax"]["supplier_po_cost"], rows[0]["supplier_po_cost"])
         self.assertEqual(r["gross_profit"]["ex_tax"]["total_cost"], 800)
+
+
+class CustomerRowsCarryBothTaxViews(unittest.TestCase):
+    """Prod: the chat showed Addverb's ex-tax gross profit (42.04M) as inc-tax because the tool gave per-customer rows ex tax only."""
+
+    def _report(self):
+        from unittest import mock
+        from bson import ObjectId
+        import services.analytics_tools as at
+
+        co = ObjectId()
+        o = {"_id": ObjectId(), "createdAt": datetime(2026, 11, 10), "quoteSelectedShipMethod": 1, "shippingCharge": 0, "orderCertificationsCost": 0,
+             "companyInfo": {"_id": co, "companyName": "Acme", "taxes": 18}, "quoteId": {"partsData": [{"price1": 1000, "Qty": 1}]}}
+
+        class _C:
+            def __init__(self, docs):
+                self.docs = docs
+
+            def aggregate(self, p):
+                return [o]
+
+            def find(self, flt=None, proj=None):
+                return list(self.docs)
+
+            def find_one(self, *a, **k):
+                return None
+
+        exp = [{"salesOrderId": str(o["_id"]), "expenseCategory": "EXTERNAL_PROCESS", "amount": 100, "amountWithTax": 118}]
+        erp = {"checkouts": _C([o]), "sales_order_expenses": _C(exp), "companies": _C([])}
+        sc = {"purchaseorders": _C([]), "supplierrfqoffers": _C([])}
+        with mock.patch.object(at, "get_analytics_db", return_value=erp), mock.patch.object(at, "get_sc_analytics_db", return_value=sc), mock.patch.object(at, "get_org_currency", return_value={"symbol": "x"}):
+            return at.get_spend_and_margin_report(start_date="2026-01-01", end_date="2026-12-31")["gross_profit"]
+
+    def test_each_customer_has_ex_and_inc_tax_values_for_every_line(self):
+        gp = self._report()
+        row = gp["by_customer"][0]
+        for view in ("ex_tax", "inc_tax"):
+            for line in ("order_value", "supplier_po_cost", "external_process_cost", "logistics_cost", "total_cost", "gross_profit", "gross_profit_percent"):
+                self.assertIn(line, row[view], (view, line))
+        self.assertEqual(row["ex_tax"]["external_process_cost"], 100)
+        self.assertEqual(row["inc_tax"]["external_process_cost"], 118)       # the inc-tax view uses the amount with tax
+        self.assertNotEqual(row["ex_tax"]["gross_profit"], row["inc_tax"]["gross_profit"])
+        self.assertEqual(row["ex_tax"]["gross_profit"], gp["ex_tax"]["gross_profit"])    # one customer: row equals the total
+        self.assertEqual(row["inc_tax"]["gross_profit"], gp["inc_tax"]["gross_profit"])
