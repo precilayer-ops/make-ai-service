@@ -941,6 +941,10 @@ def machine_utilisation(machines: List[Dict[str, Any]], logs: List[Dict[str, Any
     }}
 
 
+# The Reports page opens with only jobs in these statuses selected, so its cards count time on those jobs alone.
+REPORTS_PAGE_DEFAULT_STATUSES = ["In QC", "QC", "In External Processing", "Ready to Dispatch", "Dispatched"]
+
+
 def get_machine_utilisation_report(period: Optional[str] = None, machine: Optional[str] = None, limit: int = 20) -> Dict[str, Any]:
     """
     Machine utilisation exactly as the MES Reports page (Time & Utilization, Resource Utilization) calculates it, per machine and
@@ -953,7 +957,7 @@ def get_machine_utilisation_report(period: Optional[str] = None, machine: Option
 
     Args:
         period: Plain words: 'this week', 'last week', 'this month', 'last month', 'last 30 days', 'november', '2026-11'.
-            Empty means the last 30 days, like the Reports page. A period that is still running counts up to now.
+            Empty or 'last 30 days' means exactly 30 days back from this moment until now, like the Reports page. A period that is still running counts up to now.
         machine: Optional machine code or name ('VMC-1', 'umc500').
         limit: Maximum machines to list (default 20, busiest first).
 
@@ -966,8 +970,10 @@ def get_machine_utilisation_report(period: Optional[str] = None, machine: Option
         db_name = db.name
         now = datetime.utcnow()
         start, end, label = parse_period(period)
-        if start is None or end is None:
-            start, end, label = _day(now) - timedelta(days=29), _day(now) + timedelta(days=1), "last 30 days"
+        if not (period or "").strip() or (period or "").strip().lower() in ("last 30 days", "30 days", "past 30 days"):
+            start, end, label = now - timedelta(days=30), now + timedelta(milliseconds=1), "last 30 days (from this time 30 days ago until now, as the Reports page counts it)"
+        elif start is None or end is None:
+            start, end, label = now - timedelta(days=30), now + timedelta(milliseconds=1), "last 30 days (from this time 30 days ago until now, as the Reports page counts it)"
         range_start, range_end = start, min(end - timedelta(milliseconds=1), now)
         if range_end < range_start:
             return {"period": label, "note": "That period has not started yet, so there is no utilisation to report."}
@@ -977,10 +983,12 @@ def get_machine_utilisation_report(period: Optional[str] = None, machine: Option
         days = count_working_days(range_start, range_end, working_days, holidays)
         machines = list(db["pl_machines"].find({}, {"code": 1, "name": 1, "category": 1, "status": 1, "capacityHoursPerDay": 1}))
         logs = list(db["timelogs"].find({"clockOutTime": {"$exists": True, "$gt": range_start}, "clockInTime": {"$lte": range_end},
-                                          "machineCode": {"$exists": True, "$ne": ""}}, {"machineCode": 1, "clockInTime": 1, "clockOutTime": 1}))
+                                          "machineCode": {"$exists": True, "$ne": ""}}, {"machineCode": 1, "clockInTime": 1, "clockOutTime": 1, "projectId": 1}))
         downtime = list(db["downtimelogs"].find({"date": {"$gte": range_start, "$lte": range_end}, "machineCode": {"$exists": True, "$ne": ""}},
                                                  {"machineCode": 1, "durationMinutes": 1}))
         result = machine_utilisation(machines, logs, downtime, range_start, range_end, days)
+        screen_ids = {p["projectId"] for p in db["pl_projects"].find({"status": {"$in": REPORTS_PAGE_DEFAULT_STATUSES}}, {"projectId": 1}) if p.get("projectId")}
+        screen = machine_utilisation(machines, [l for l in logs if l.get("projectId") in screen_ids], downtime, range_start, range_end, days)
         rows = result["machines"]
         note = None
         if machine and machine.strip():
@@ -994,6 +1002,13 @@ def get_machine_utilisation_report(period: Optional[str] = None, machine: Option
             "instance": "MES", "source_database": "MES", "database": db_name,
             "period": label, "window": f"{range_start:%Y-%m-%d} to {range_end:%Y-%m-%d}",
             "fleet": result["fleet"], "machines": rows,
+            "reports_page_default_view": {
+                "about": "The MES Reports page opens with only jobs in these statuses selected: " + ", ".join(REPORTS_PAGE_DEFAULT_STATUSES) + ". Its cards and table count time on those jobs only "
+                         "(jobs still In Production are left out), so they read lower than the whole shop above. Report the whole-shop figures as the answer and say what the Reports "
+                         "page shows by default when the user compares with it, or give these when they ask for what the Reports page shows.",
+                "fleet": screen["fleet"],
+                "machines": [{k: r[k] for k in ("code", "loggedHours", "utilizationPct", "effectiveUtilPct")} for r in screen["machines"] if not machine or r["code"] in {x["code"] for x in rows}],
+            },
             "definition": "Utilisation % = run hours (overlapping timers on one machine counted once) / capacity hours (the machine's hours per "
                           "day, 8 if not set, times working days). Effective % also takes off logged downtime. This is the MES Reports page's own figure. "
                           "It can be over 100% when a machine runs more hours than its daily capacity setting (for example two shifts on an 8 hour "
