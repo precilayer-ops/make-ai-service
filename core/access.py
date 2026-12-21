@@ -21,6 +21,7 @@ TOOL_PAGES: Dict[str, Tuple[str, List[str]]] = {
     "get_quality_period_report": ("quality", ["qc_inspections", "qms_ncrs", "quality_issues"]),
     "get_mes_resources_and_inventory": ("machines, material and tools", ["resources", "preventive_maintenance", "raw_materials", "tool_library"]),
     "get_downtime_report": ("machines and maintenance", ["resources", "preventive_maintenance"]),
+    "get_machine_utilisation_report": ("machines and maintenance", ["resources", "preventive_maintenance"]),
     "get_maintenance_report": ("machines and maintenance", ["resources", "preventive_maintenance"]),
     "get_shift_roster": ("the shift roster", ["shift_calendar"]),
     "get_operator_hours": ("hours and clock-ins", ["time_tracking"]),

@@ -25,6 +25,7 @@ TOOL_STATUS = {
     "estimate_cad_part_cost": "Estimating cost from the part geometry",
     "get_mes_production_and_wip_summary": "Checking shop-floor production",
     "get_downtime_report": "Checking machine downtime",
+    "get_machine_utilisation_report": "Checking machine utilisation",
     "get_maintenance_report": "Checking preventive maintenance",
     "get_quality_period_report": "Checking quality figures for the period",
     "get_shift_roster": "Checking the shift roster",
