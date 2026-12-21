@@ -122,3 +122,34 @@ class TraceOnLiveRecords(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ShippingQuestionsAboutOneOrder(unittest.TestCase):
+    """On prod, 'is 902ad shipped' was answered 'not shipped, no invoices' from the Shipped card list, while the order had two sent and
+    paid invoices with shipped dates. The shipped card leaves out orders whose invoice is sent, so one order's shipping must come
+    from its invoices."""
+
+    def test_every_invoice_with_a_shipped_date_is_reported_with_that_date_for_loose_spellings(self):
+        from services.analytics_tools import get_analytics_db, trace_reference
+
+        db = get_analytics_db()
+        checked = 0
+        for inv in db["invoices"].find({"shippedDate": {"$ne": None}}, {"invoiceNumber": 1, "salesOrderId": 1, "shippedDate": 1, "status": 1}):
+            order = db["checkouts"].find_one({"_id": inv["salesOrderId"]}, {"RefId": 1})
+            if not order:
+                continue
+            core = order["RefId"].split(" ")[0]
+            for spelling in (order["RefId"], core.lower(), core.lstrip("Ss").lower()):
+                with self.subTest(order=order["RefId"], spelling=spelling, status=inv.get("status")):
+                    rows = {i["invoice"]: i for i in trace_reference(spelling).get("invoices", [])}
+                    self.assertIn(inv["invoiceNumber"], rows)
+                    self.assertEqual(rows[inv["invoiceNumber"]]["shipped"], inv["shippedDate"].strftime("%Y-%m-%d"))
+            checked += 1
+        self.assertGreater(checked, 0)
+
+    def test_the_shipped_card_list_says_it_cannot_answer_for_one_order(self):
+        from services.analytics_tools import get_sales_order_status_summary
+
+        note = get_sales_order_status_summary()["shipped_orders_note"]
+        self.assertIn("trace_reference", note)
+        self.assertIn("no sent invoice", note)

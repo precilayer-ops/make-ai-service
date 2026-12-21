@@ -376,6 +376,9 @@ def get_sales_order_status_summary(year: Optional[int] = None, limit: int = 25) 
                 "quotations": "Latest version of each quotation reference. A quotation with no order and no update for 45 days counts as Cancelled. Completed means the quotation became an order.",
             },
             "shipped_orders": [{"order_ref": o.get("RefId"), "customer_po": o.get("purchaseOrderNumber")} for o in cards["shipped"][:cap]],
+            "shipped_orders_note": "shipped_orders is only the Shipped card: orders that have been shipped but have no sent invoice yet. An order whose invoice has been sent "
+                                   "(or paid) is on Invoiced or Completed instead, even though its goods were shipped. So never say a specific order is 'not shipped' "
+                                   "because it is not in this list: call trace_reference for that order and answer from each invoice's shipped and delivered dates.",
         }
     except Exception as e:  # noqa: BLE001
         logger.error(f"Error in get_sales_order_status_summary: {e}")
