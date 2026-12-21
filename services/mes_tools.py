@@ -65,8 +65,9 @@ def normalize_status(text: Optional[str]) -> List[str]:
 
 
 def resolve_machine_codes(db, text: str) -> List[str]:
-    """Machine codes for a code ("VMC-1") or a name ("HAAS UMC500", "umc500", "VF2-SS"); spaces and dashes are interchangeable."""
-    tokens = re.findall(r"[A-Za-z0-9]+", text or "")
+    """Machine codes for a code ("VMC-1") or a name ("HAAS UMC500", "umc500", "VF2-SS"); spaces and dashes are interchangeable,
+    and so is no separator at all: "vmc1" finds VMC-1 and "vf2ss" finds VF2-SS (letters and digits are matched as separate runs)."""
+    tokens = re.findall(r"[A-Za-z]+|[0-9]+", text or "")
     if not tokens:
         return []
     rx = {"$regex": r"[\s-]*".join(re.escape(t) for t in tokens), "$options": "i"}
@@ -301,6 +302,7 @@ def get_mes_quality_and_ncr_insights(
         )
         inspection_summary = list(
             db["qualityinspections"].aggregate([
+                {"$match": {"deletedAt": None}},
                 {"$group": {"_id": {"status": "$status", "result": "$overallResult"}, "count": {"$sum": 1}}},
                 {"$sort": {"count": -1}},
                 {"$limit": 15},
