@@ -26,6 +26,7 @@ _MODEL_PRICING_PER_1M: Dict[str, tuple] = {
     "kimi-k3": (3.30, 16.50),
     "kimi-k2": (0.72, 3.60),
     "deepseek": (0.74, 2.22),
+    "gpt-oss-120b": (0.18, 0.71),
     "nova-2-pro": (1.48, 11.80),
     "nova-2-lite": (0.35, 2.95),
     "nova-lite": (0.071, 0.284),
@@ -164,8 +165,8 @@ async def audited_sse_stream(
                         run_info["truncated"] = True
                     if payload.get("model"):
                         resolved_model = payload["model"]
-                    if isinstance(payload.get("usage"), dict):
-                        u = payload["usage"]
+                    if isinstance(payload.get("usage") or payload.get("usage_so_far"), dict):
+                        u = payload.get("usage") or payload["usage_so_far"]
                         usage_totals["input_tokens"] = int(u.get("input_tokens") or 0)
                         usage_totals["output_tokens"] = int(u.get("output_tokens") or 0)
                         usage_totals["total_tokens"] = int(u.get("total_tokens") or 0)
