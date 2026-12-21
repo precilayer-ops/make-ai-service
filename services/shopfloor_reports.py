@@ -1085,6 +1085,59 @@ def get_inspection_report(period: Optional[str] = None, status: Optional[str] = 
         return _mes_error_response("get_inspection_report", e, db_name)
 
 
+_RM_PAST = ("Fully Used", "Returned", "Rejected")
+
+
+def _rm_on_hold(i: Dict[str, Any]) -> bool:
+    return i.get("status") == "On Hold" or (i.get("inspection") or {}).get("decision") == "On Hold" or i.get("inheritedStockHold") is True
+
+
+def _rm_stock_available(i: Dict[str, Any]) -> bool:
+    return i.get("status") == "In Stock" and not _rm_on_hold(i) and not i.get("quarantineHold")
+
+
+def rm_held_ids(lots: List[Dict[str, Any]]) -> set:
+    """Stock on hold or quarantined, plus every split lot descended from it (the MES app's heldRmIds)."""
+    held = {str(l["_id"]) for l in lots if _rm_on_hold(l) or l.get("quarantineHold")}
+    by_stock = {l.get("stockId"): str(l["_id"]) for l in lots}
+    changed = True
+    while changed:
+        changed = False
+        for lot in lots:
+            parent = str(lot["splitFromId"]) if lot.get("splitFromId") else by_stock.get(lot.get("parentStockId"))
+            if parent and parent in held and str(lot["_id"]) not in held:
+                held.add(str(lot["_id"]))
+                changed = True
+    return held
+
+
+def raw_material_kpis(lots: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """The Raw Materials page's header cards: active items, ordered, pending inspection, in stock, partially used, quarantined,
+    past items and active stock value, over all stock (the MES app's buildRawMaterialsAux)."""
+    held = rm_held_ids(lots)
+    kpi = {"ordered": 0, "pendingInsp": 0, "inStock": 0, "partial": 0, "past": 0, "quarantined": 0, "totalValue": 0, "total": 0}
+    for row in lots:
+        i = {**row, "inheritedStockHold": True} if str(row["_id"]) in held and not _rm_on_hold(row) and not row.get("quarantineHold") else row
+        status = i.get("status")
+        if status == "Ordered":
+            kpi["ordered"] += 1
+        elif status == "Pending Inspection":
+            kpi["pendingInsp"] += 1
+        elif _rm_stock_available(i):
+            kpi["inStock"] += 1
+        elif status == "Partially Used":
+            kpi["partial"] += 1
+        if status in _RM_PAST:
+            kpi["past"] += 1
+        if i.get("quarantineHold"):
+            kpi["quarantined"] += 1
+        if _rm_stock_available(i) or (status == "Returned" and not _rm_on_hold(i) and not i.get("quarantineHold")):
+            kpi["totalValue"] += i.get("totalPrice") or 0
+        if status not in _RM_PAST:
+            kpi["total"] += 1
+    return kpi
+
+
 def get_raw_material_report(search: Optional[str] = None, job: Optional[str] = None, status: Optional[str] = None, limit: int = 15) -> Dict[str, Any]:
     """
     Raw material stock with its traceability: heat number, lot number, batch, material certificate number, test certificate
@@ -1118,6 +1171,8 @@ def get_raw_material_report(search: Optional[str] = None, job: Optional[str] = N
         if and_:
             match = {"$and": and_}
         counts = {str(r["_id"]): r["n"] for r in db["pl_raw_materials"].aggregate([{"$match": match}, {"$group": {"_id": "$status", "n": {"$sum": 1}}}])}
+        lots = list(db["pl_raw_materials"].find({}, {"stockId": 1, "parentStockId": 1, "splitFromId": 1, "status": 1, "inspection.decision": 1, "quarantineHold": 1, "totalPrice": 1}))
+        page = raw_material_kpis(lots)
         rows = list(db["pl_raw_materials"].find(match).sort("createdAt", -1).limit(cap))
         stock = [{
             "stock_id": r.get("stockId"), "material": r.get("material"), "grade": r.get("grade"), "type": r.get("stockType"), "dimensions": r.get("dimensions"),
@@ -1129,6 +1184,10 @@ def get_raw_material_report(search: Optional[str] = None, job: Optional[str] = N
         } for r in rows]
         return serialize_mongo({
             "instance": "MES", "source_database": "MES", "database": db_name, "matching_stock_records": sum(counts.values()), "by_status": counts,
+            "page_summary": {"active_items": page["total"], "ordered": page["ordered"], "pending_inspection": page["pendingInsp"], "in_stock": page["inStock"],
+                             "partially_used": page["partial"], "quarantined": page["quarantined"], "past_items": page["past"],
+                             "active_stock_value": round(page["totalValue"], 2),
+                             "about": "These are the Raw Materials page's header cards over ALL stock, whatever the search or filter. Active items exclude Fully Used, Returned and Rejected. Active stock value is the total price of stock that is available (In Stock and not on hold or quarantined; split lots of held stock are excluded too) plus returned stock. MES does hold this value: give it when asked and never say it is unavailable. Use this for any whole-stock count or value instead of adding up by_status."},
             "stock": stock,
             "note": "Heat, lot, batch and certificate numbers are shown as recorded; a blank means it was not entered for that stock. Never say a job has no material unless linked_jobs search returned nothing.",
         })

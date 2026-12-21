@@ -80,3 +80,73 @@ class RawMaterialReport(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+import json
+import os
+import random
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+from services.shopfloor_reports import raw_material_kpis
+
+_RM_HARNESS = Path(__file__).parent / "page_parity" / "raw_material_kpis.js"
+_NODE = shutil.which("node")
+
+
+def _page_kpis(lots):
+    with tempfile.TemporaryDirectory() as tmp:
+        f = Path(tmp) / "in.json"
+        f.write_text(json.dumps({"lots": lots}, default=str), encoding="utf-8")
+        out = subprocess.run([_NODE, str(_RM_HARNESS), str(f)], capture_output=True, text=True, timeout=60)
+    if out.returncode != 0:
+        raise RuntimeError(out.stderr[-500:])
+    return json.loads(out.stdout.strip().splitlines()[-1])
+
+
+def _same(case, lots):
+    want, got = _page_kpis(lots), raw_material_kpis(lots)
+    for k, v in want.items():
+        case.assertAlmostEqual(got[k], v, places=6, msg=k)
+
+
+@unittest.skipUnless(_NODE, "node is needed to run the MES page rules")
+class RawMaterialPageCards(unittest.TestCase):
+    """The Raw Materials page's header cards (active items, in stock, quarantined, active stock value...) from the MES app's own code."""
+
+    STATUSES = ["Ordered", "Pending Inspection", "In Stock", "Partially Used", "Fully Used", "Returned", "Rejected", "On Hold"]
+
+    def test_random_stock_with_holds_and_split_lots_matches_the_page(self):
+        rnd = random.Random(7)
+        for case in range(150):
+            lots = []
+            for n in range(rnd.randint(0, 25)):
+                lot = {"_id": f"id{n}", "stockId": f"S{n}", "status": rnd.choice(self.STATUSES), "totalPrice": rnd.choice([None, 0, 100, 250.5, 1234.56])}
+                if rnd.random() < 0.2:
+                    lot["quarantineHold"] = True
+                if rnd.random() < 0.15:
+                    lot["inspection"] = {"decision": rnd.choice(["On Hold", "Accepted"])}
+                if n and rnd.random() < 0.35:
+                    parent = rnd.randrange(n)
+                    if rnd.random() < 0.5:
+                        lot["parentStockId"] = f"S{parent}"
+                    else:
+                        lot["splitFromId"] = f"id{parent}"
+                lots.append(lot)
+            with self.subTest(case=case):
+                _same(self, lots)
+
+    def test_live_records_match_the_page(self):
+        lots = list(_db()["pl_raw_materials"].find({}, {"stockId": 1, "parentStockId": 1, "splitFromId": 1, "status": 1, "inspection.decision": 1, "quarantineHold": 1, "totalPrice": 1}))
+        _same(self, lots)
+
+    def test_the_tool_reports_the_page_cards_and_the_stock_value(self):
+        lots = list(_db()["pl_raw_materials"].find({}, {"stockId": 1, "parentStockId": 1, "splitFromId": 1, "status": 1, "inspection.decision": 1, "quarantineHold": 1, "totalPrice": 1}))
+        want = raw_material_kpis(lots)
+        for kwargs in ({}, {"search": "aluminum"}, {"status": "In Stock"}):  # the cards cover all stock, whatever is searched
+            s = get_raw_material_report(**kwargs)["page_summary"]
+            self.assertEqual(s["active_items"], want["total"])
+            self.assertEqual(s["in_stock"], want["inStock"])
+            self.assertEqual(s["active_stock_value"], round(want["totalValue"], 2))
