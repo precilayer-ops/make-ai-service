@@ -192,7 +192,8 @@ def repair_notice(refs: List[str], amounts: List[str]) -> str:
     items = ", ".join((refs + amounts)[:8])
     return (f"[Verification] These items in your draft are not in the data the tools returned: {items}. "
             "Do not state anything you did not retrieve. If you can look them up, call the tool; otherwise remove or "
-            "replace them and say what could not be found. Then give the corrected final answer in plain business wording.")
+            "replace them and say what could not be found. Then give the corrected final answer in plain business wording, written as the "
+            "first and only reply to the user's question: do not mention this check, a correction, a mistake or an earlier draft.")
 
 
 def closing_note(refs: List[str], amounts: List[str] = ()) -> str:
