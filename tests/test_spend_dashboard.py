@@ -124,6 +124,53 @@ class SpendMatchesDashboardCode(unittest.TestCase):
                 _compare(self, rows, prev, expenses, pos, offers)
 
 
+class PurchaseOrdersAreFoundByStringId(unittest.TestCase):
+    """Supply Chain stores a purchase order's salesOrderId as a String. On dev the first version asked with ObjectIds, found no
+    purchase orders and reported a zero cost, so this runs the tool against stand-in databases that behave like that data."""
+
+    def test_the_tool_asks_for_purchase_orders_with_string_ids_and_counts_their_cost(self):
+        from unittest import mock
+
+        from bson import ObjectId
+
+        import services.analytics_tools as at
+
+        oid = ObjectId()
+        order = {"_id": oid, "createdAt": datetime(2026, 11, 10), "quoteSelectedShipMethod": 1, "shippingCharge": 20, "orderCertificationsCost": 0,
+                 "companyInfo": {"_id": ObjectId(), "companyName": "Acme", "taxes": 0}, "quoteId": {"partsData": [{"price1": 100, "Qty": 2}]}}
+
+        class _Cursor(list):
+            pass
+
+        class _Coll:
+            def __init__(self, docs, strict_key=None):
+                self.docs, self.strict_key = docs, strict_key
+
+            def aggregate(self, pipeline):
+                return [order]
+
+            def find(self, flt=None, proj=None):
+                flt = flt or {}
+                if self.strict_key and self.strict_key in flt:  # a string-typed field only matches strings, like the real data
+                    wanted = set(flt[self.strict_key]["$in"])
+                    return _Cursor(d for d in self.docs if d.get(self.strict_key) in wanted)
+                if "_id" in flt:
+                    return _Cursor(d for d in self.docs if d["_id"] in set(flt["_id"]["$in"]))
+                return _Cursor(self.docs)
+
+            def find_one(self, *a, **k):
+                return None
+
+        erp = {"checkouts": _Coll([order]), "sales_order_expenses": _Coll([]), "companies": _Coll([])}
+        offer_id = ObjectId()
+        sc = {"purchaseorders": _Coll([{"_id": ObjectId(), "salesOrderId": str(oid), "totalAmount": 150, "adjustmentValue": 0, "supplierRfqOfferId": offer_id}], "salesOrderId"),
+              "supplierrfqoffers": _Coll([{"_id": offer_id, "partsData": [{"price": 10, "qty": 5}]}])}
+        with mock.patch.object(at, "get_analytics_db", return_value=erp), mock.patch.object(at, "get_sc_analytics_db", return_value=sc), mock.patch.object(at, "get_org_currency", return_value={"symbol": "x"}):
+            r = at.get_spend_and_margin_report(start_date="2026-01-01", end_date="2026-12-31")
+        self.assertEqual(r["gross_profit"]["ex_tax"]["total_cost"], 50)   # the 5 x 10 selected parts, below the PO total of 150
+        self.assertEqual(r["gross_profit"]["ex_tax"]["gross_profit"], 220 - 50)
+
+
 class SpendQueryMatchesTheErpPipeline(unittest.TestCase):
     """The database query is the one part the copied code cannot test, so it is checked against the ERP's own pipeline shape."""
 
@@ -159,7 +206,7 @@ class SpendOnLiveRecords(unittest.TestCase):
         ids = [r["_id"] for r in rows]
         expenses = list(db["sales_order_expenses"].find({"salesOrderId": {"$in": ids}}, {"salesOrderId": 1, "expenseCategory": 1, "amount": 1, "amountWithTax": 1}))
         sc = get_sc_analytics_db()
-        pos = list(sc["purchaseorders"].find({"salesOrderId": {"$in": ids}}, {"salesOrderId": 1, "totalAmount": 1, "adjustmentValue": 1, "supplierRfqOfferId": 1}))
+        pos = list(sc["purchaseorders"].find({"salesOrderId": {"$in": [str(i) for i in ids]}}, {"salesOrderId": 1, "totalAmount": 1, "adjustmentValue": 1, "supplierRfqOfferId": 1}))
         offers = {str(o["_id"]): o for o in sc["supplierrfqoffers"].find({"_id": {"$in": [p.get("supplierRfqOfferId") for p in pos]}}, {"partsData": 1})}
         _compare(self, rows, prev, expenses, pos, offers)
 
