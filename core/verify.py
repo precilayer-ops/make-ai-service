@@ -41,8 +41,8 @@ _NUM_RE = re.compile(r"\d[\d,]*\.?\d*")
 _BARE_RE = re.compile(r"(?<![\w.,])(\d{1,3}(?:,\d{2,3})+(?:\.\d+)?|\d{4,}\.\d{2,})(?![\w,]|\.\d)")
 _PCT_RE = re.compile(r"(?<![\w.])(\d{1,3}\.\d+)\s?%")
 _APPROX = re.compile(r"\b(approx\w*|about|roughly|around|estimate\w*|nearly|almost)\b", re.I)
-_CALC = re.compile(r"\b(total|sum|combined|altogether|together|average|avg|calculated|difference|per unit|each|"
-                   r"margin|saving\w*|increase|decrease)\b", re.I)
+_CALC = re.compile(r"\b(total\w*|sum\w*|add\w*|combin\w*|altogether|together|average\w*|avg|calculat\w*|differ\w*|per unit|each|"
+                   r"margin\w*|saving\w*|increas\w*|decreas\w*|less|minus|net|remain\w*|outstanding|balance)\b", re.I)
 _MIN_PARTNER = 100.0  # the two figures of a sum or difference must be money-sized, not counts
 
 
@@ -95,7 +95,7 @@ def _shown(num_text: str, scale: float = 1.0) -> Tuple[float, float]:
 def _sum_or_difference(sorted_vals: List[float], x: float, tol: float) -> bool:
     """x equals the sum or difference of two returned money-sized figures."""
     vals = [v for v in sorted_vals if v >= _MIN_PARTNER][:50000]
-    t = 2 * tol + 0.01
+    t = tol
     for a in vals:
         if a <= x and (x - a) >= _MIN_PARTNER and _close(vals, x - a, t):
             return True
