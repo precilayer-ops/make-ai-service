@@ -7,6 +7,7 @@ Answers questions like "downtime for UMC500 in November", "breakdowns this month
 
 import calendar
 import logging
+import math
 import re
 from collections import defaultdict
 from datetime import datetime, timedelta
@@ -862,4 +863,149 @@ def get_mes_users_summary(role: Optional[str] = None, not_signed_in_days: Option
         return _mes_error_response("get_mes_users_summary", e, db_name)
 
 
-SHOPFLOOR_TOOLS = [get_mes_users_summary, get_downtime_report, get_maintenance_report, get_quality_period_report, get_shift_roster, get_operator_hours, get_clocked_in_now, get_my_work, get_mes_dashboard_summary]
+def _js_round2(x: float) -> float:
+    """Math.round(x * 100) / 100 as JavaScript rounds it (halves go up), so the figures equal the MES Reports page."""
+    return math.floor(x * 100 + 0.5) / 100
+
+
+def machine_run_hours(logs: List[Dict[str, Any]], window_start: datetime, window_end: datetime) -> Dict[str, float]:
+    """Hours each machine had a timer running in the window. The MES Reports page merges overlapping timers on one machine
+    (shift handover, crew members, a timer left running) and clips them to the window, so every hour counts once."""
+    by_machine: Dict[str, List[List[datetime]]] = defaultdict(list)
+    for log in logs:
+        code, start, end = log.get("machineCode"), log.get("clockInTime"), log.get("clockOutTime")
+        if not code or not isinstance(start, datetime) or not isinstance(end, datetime):
+            continue
+        s, e = max(start, window_start), min(end, window_end)
+        if e <= s:
+            continue
+        by_machine[code].append([s, e])
+    out: Dict[str, float] = {}
+    for code, spans in by_machine.items():
+        spans.sort(key=lambda x: x[0])
+        total = timedelta(0)
+        cur_s, cur_e = spans[0]
+        for s, e in spans[1:]:
+            if s > cur_e:
+                total += cur_e - cur_s
+                cur_s, cur_e = s, e
+            elif e > cur_e:
+                cur_e = e
+        total += cur_e - cur_s
+        out[code] = total.total_seconds() / 3600
+    return out
+
+
+def count_working_days(range_start: datetime, range_end: datetime, working_days: List[int], holidays: set) -> int:
+    """Days from range_start's date to range_end's date (both included) that are working days and not holidays.
+    working_days uses the MES setting's numbers (Sunday 0 ... Saturday 6); holidays are 'YYYY-MM-DD' strings."""
+    count = 0
+    day = datetime(range_start.year, range_start.month, range_start.day)
+    last = datetime(range_end.year, range_end.month, range_end.day)
+    while day <= last:
+        if (day.weekday() + 1) % 7 in working_days and day.date().isoformat() not in holidays:
+            count += 1
+        day += timedelta(days=1)
+    return count
+
+
+def machine_utilisation(machines: List[Dict[str, Any]], logs: List[Dict[str, Any]], downtime: List[Dict[str, Any]],
+                        range_start: datetime, range_end: datetime, working_day_count: int) -> Dict[str, Any]:
+    """Per machine and fleet utilisation by the MES Reports page's rules (resource-utilization): logged run hours (overlaps once)
+    over capacity hours (the machine's hours per day, 8 if unset, times working days); effective also takes off logged downtime."""
+    run = machine_run_hours(logs, range_start, range_end)
+    down_min: Dict[str, float] = defaultdict(float)
+    for d in downtime:
+        if d.get("machineCode"):
+            down_min[d["machineCode"]] += d.get("durationMinutes") or 0
+    rows = []
+    for m in machines:
+        code = m.get("code")
+        logged = run.get(code, 0)
+        downtime_h = _js_round2(down_min.get(code, 0) / 60)
+        capacity = _js_round2((m.get("capacityHoursPerDay") or 8) * working_day_count)
+        effective = max(logged - downtime_h, 0)
+        rows.append({
+            "code": code, "name": m.get("name"), "category": m.get("category"), "status": m.get("status"),
+            "loggedHours": _js_round2(logged), "downtimeHours": downtime_h, "capacityHours": capacity, "workingDays": working_day_count,
+            "utilizationPct": _js_round2(logged / capacity * 100) if capacity > 0 else 0,
+            "effectiveUtilPct": _js_round2(effective / capacity * 100) if capacity > 0 else 0,
+        })
+    active = [r for r in rows if str(r.get("status") or "").lower() != "retired"]
+    fleet_logged = sum(r["loggedHours"] for r in active)
+    fleet_capacity = sum(r["capacityHours"] for r in active)
+    return {"machines": rows, "fleet": {
+        "activeMachineCount": len(active), "totalMachineCount": len(rows), "workingDays": working_day_count,
+        "loggedHours": _js_round2(fleet_logged), "capacityHours": _js_round2(fleet_capacity),
+        "utilizationPct": _js_round2(fleet_logged / fleet_capacity * 100) if fleet_capacity > 0 else 0,
+    }}
+
+
+def get_machine_utilisation_report(period: Optional[str] = None, machine: Optional[str] = None, limit: int = 20) -> Dict[str, Any]:
+    """
+    Machine utilisation exactly as the MES Reports page (Time & Utilization, Resource Utilization) calculates it, per machine and
+    for the whole fleet: run hours (overlapping timers on one machine counted once), capacity hours (the machine's hours per
+    day times the working days, after weekends and holidays), utilisation %, downtime hours and effective utilisation %.
+    Use for "machine utilisation", "how busy is each machine", "idle capacity", "which machine is least used", "fleet
+    utilisation this month". Never work utilisation out from operator hours or logged hours yourself.
+    OEE is not tracked in MES (it has no ideal cycle time per part); say so and give utilisation, downtime and the quality
+    figures instead of calculating an OEE.
+
+    Args:
+        period: Plain words: 'this week', 'last week', 'this month', 'last month', 'last 30 days', 'november', '2026-11'.
+            Empty means the last 30 days, like the Reports page. A period that is still running counts up to now.
+        machine: Optional machine code or name ('VMC-1', 'umc500').
+        limit: Maximum machines to list (default 20, busiest first).
+
+    Returns:
+        fleet totals and per-machine logged hours, capacity hours, utilisation %, downtime and effective utilisation %.
+    """
+    db_name = None
+    try:
+        db = get_mes_db()
+        db_name = db.name
+        now = datetime.utcnow()
+        start, end, label = parse_period(period)
+        if start is None or end is None:
+            start, end, label = _day(now) - timedelta(days=29), _day(now) + timedelta(days=1), "last 30 days"
+        range_start, range_end = start, min(end - timedelta(milliseconds=1), now)
+        if range_end < range_start:
+            return {"period": label, "note": "That period has not started yet, so there is no utilisation to report."}
+        settings = db["pl_settings"].find_one({}, {"workingDays": 1}) or {}
+        working_days = settings.get("workingDays") or [1, 2, 3, 4, 5, 6]
+        holidays = {h["date"].date().isoformat() for h in db["pl_holidays"].find({}, {"date": 1}) if isinstance(h.get("date"), datetime)}
+        days = count_working_days(range_start, range_end, working_days, holidays)
+        machines = list(db["pl_machines"].find({}, {"code": 1, "name": 1, "category": 1, "status": 1, "capacityHoursPerDay": 1}))
+        logs = list(db["timelogs"].find({"clockOutTime": {"$exists": True, "$gt": range_start}, "clockInTime": {"$lte": range_end},
+                                          "machineCode": {"$exists": True, "$ne": ""}}, {"machineCode": 1, "clockInTime": 1, "clockOutTime": 1}))
+        downtime = list(db["downtimelogs"].find({"date": {"$gte": range_start, "$lte": range_end}, "machineCode": {"$exists": True, "$ne": ""}},
+                                                 {"machineCode": 1, "durationMinutes": 1}))
+        result = machine_utilisation(machines, logs, downtime, range_start, range_end, days)
+        rows = result["machines"]
+        note = None
+        if machine and machine.strip():
+            codes = set(resolve_machine_codes(db, machine))
+            rows = [r for r in rows if r["code"] in codes]
+            if not codes:
+                note = f"No machine called '{machine}' was found in the machine list."
+        cap = max(1, min(int(limit or 20), 50))
+        rows = sorted(rows, key=lambda r: r["utilizationPct"], reverse=True)[:cap]
+        out = {
+            "instance": "MES", "source_database": "MES", "database": db_name,
+            "period": label, "window": f"{range_start:%Y-%m-%d} to {range_end:%Y-%m-%d}",
+            "fleet": result["fleet"], "machines": rows,
+            "definition": "Utilisation % = run hours (overlapping timers on one machine counted once) / capacity hours (the machine's hours per "
+                          "day, 8 if not set, times working days). Effective % also takes off logged downtime. This is the MES Reports page's own figure. "
+                          "It can be over 100% when a machine runs more hours than its daily capacity setting (for example two shifts on an 8 hour "
+                          "setting): say so and suggest checking the machine's capacity hours per day; do not change the number. "
+                          "fleet covers all machines even when one machine is asked for.",
+            "oee_note": "MES does not track OEE. Do not calculate it; report utilisation, downtime and quality instead.",
+        }
+        if note:
+            out["machine_note"] = note
+        return serialize_mongo(out)
+    except Exception as e:  # noqa: BLE001
+        return _mes_error_response("get_machine_utilisation_report", e, db_name)
+
+
+SHOPFLOOR_TOOLS = [get_mes_users_summary, get_downtime_report, get_machine_utilisation_report, get_maintenance_report, get_quality_period_report, get_shift_roster, get_operator_hours, get_clocked_in_now, get_my_work, get_mes_dashboard_summary]
