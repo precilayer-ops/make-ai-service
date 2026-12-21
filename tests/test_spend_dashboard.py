@@ -228,3 +228,69 @@ class SpendOnLiveRecords(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GrossProfitTotalsCarryEveryCostLine(unittest.TestCase):
+    """A dev answer gave one customer's supplier purchase order cost as the total because the totals block had no such line."""
+
+    def test_totals_are_the_sum_over_all_customers_even_when_few_are_listed(self):
+        from services.analytics_tools import get_spend_and_margin_report
+
+        full = get_spend_and_margin_report(start_date="2000-01-01", end_date="2099-12-31", top_n=50)["gross_profit"]
+        few = get_spend_and_margin_report(start_date="2000-01-01", end_date="2099-12-31", top_n=1)["gross_profit"]
+        rows = full["by_customer_ex_tax"]
+        self.assertGreater(len(rows), 1)
+        self.assertEqual(len(few["by_customer_ex_tax"]), 1)
+        for tot in (full["ex_tax"], few["ex_tax"]):
+            for key, row_key in (("supplier_po_cost", "supplier_po_cost"), ("external_process_cost", "external_process_cost"),
+                                 ("logistics_cost", "logistics_cost"), ("order_value", "order_value"), ("total_cost", "total_cost")):
+                self.assertAlmostEqual(tot[key], sum(r[row_key] for r in rows), delta=0.05 * len(rows), msg=key)
+            self.assertAlmostEqual(tot["supplier_po_cost"] + tot["external_process_cost"] + tot["logistics_cost"], tot["total_cost"], delta=0.05)
+        self.assertIn("inc_tax", full)
+        self.assertIn("supplier_po_cost", full["inc_tax"])
+
+    def test_total_purchase_order_cost_adds_every_customers_purchase_orders(self):
+        from unittest import mock
+
+        from bson import ObjectId
+
+        import services.analytics_tools as at
+
+        def order(name, price):
+            return {"_id": ObjectId(), "createdAt": datetime(2026, 11, 10), "quoteSelectedShipMethod": 1, "shippingCharge": 0, "orderCertificationsCost": 0,
+                    "companyInfo": {"_id": ObjectId(), "companyName": name, "taxes": 0}, "quoteId": {"partsData": [{"price1": price, "Qty": 1}]}}
+
+        a, b = order("Acme", 1000), order("Bolt", 2000)
+
+        class _Coll:
+            def __init__(self, docs, strict_key=None):
+                self.docs, self.strict_key = docs, strict_key
+
+            def aggregate(self, pipeline):
+                return [a, b]
+
+            def find(self, flt=None, proj=None):
+                flt = flt or {}
+                if self.strict_key and self.strict_key in flt:
+                    wanted = set(flt[self.strict_key]["$in"])
+                    return [d for d in self.docs if d.get(self.strict_key) in wanted]
+                if "_id" in flt:
+                    return [d for d in self.docs if d["_id"] in set(flt["_id"]["$in"])]
+                return list(self.docs)
+
+            def find_one(self, *a, **k):
+                return None
+
+        erp = {"checkouts": _Coll([a, b]), "sales_order_expenses": _Coll([]), "companies": _Coll([])}
+        o1, o2 = ObjectId(), ObjectId()
+        sc = {"purchaseorders": _Coll([
+            {"_id": ObjectId(), "salesOrderId": str(a["_id"]), "totalAmount": 300, "adjustmentValue": 0, "supplierRfqOfferId": o1},
+            {"_id": ObjectId(), "salesOrderId": str(b["_id"]), "totalAmount": 500, "adjustmentValue": 0, "supplierRfqOfferId": o2}], "salesOrderId"),
+            "supplierrfqoffers": _Coll([{"_id": o1, "partsData": [{"price": 30, "qty": 10}]}, {"_id": o2, "partsData": [{"price": 50, "qty": 10}]}])}
+        with mock.patch.object(at, "get_analytics_db", return_value=erp), mock.patch.object(at, "get_sc_analytics_db", return_value=sc), mock.patch.object(at, "get_org_currency", return_value={"symbol": "x"}):
+            r = at.get_spend_and_margin_report(start_date="2026-01-01", end_date="2026-12-31", top_n=1)
+        rows = r["gross_profit"]["by_customer_ex_tax"]
+        self.assertEqual(len(rows), 1)  # only one customer listed
+        self.assertEqual(r["gross_profit"]["ex_tax"]["supplier_po_cost"], 800)  # both customers' purchase orders, not the listed one's alone
+        self.assertNotEqual(r["gross_profit"]["ex_tax"]["supplier_po_cost"], rows[0]["supplier_po_cost"])
+        self.assertEqual(r["gross_profit"]["ex_tax"]["total_cost"], 800)
