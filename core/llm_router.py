@@ -553,8 +553,8 @@ class LLMRouter:
                     _add_user_text(working_msgs, repair_notice(refs, amounts))
                     force_next = not usage_totals["tool_names"]  # nothing was looked up: make the model look it up
                     continue
-                if refs:
-                    clean_text += closing_note(refs)
+                if refs or amounts:
+                    clean_text += closing_note(refs, amounts)
                 if stop_reason == "max_tokens":
                     clean_text += _TRUNCATION_NOTICE
                 if not clean_text.strip() or clean_text.strip() == "(no content)":
@@ -798,6 +798,7 @@ class LLMRouter:
                             continue
 
                         refs: List[str] = []
+                        amounts: List[str] = []
                         if stop_reason != "tool_use" and verify_on:
                             refs, amounts = check_answer("".join(held), working_msgs, len(converse_msgs), usage_totals["tool_names"], intent)
                             if (refs or amounts) and not repaired and round_idx < _MAX_TOOL_ROUNDS - 1:
@@ -819,8 +820,8 @@ class LLMRouter:
                             tail = sanitizer.flush()
                             if tail:
                                 yield f"data: {json.dumps({'text': tail, 'done': False})}\n\n"
-                            if refs:
-                                yield f"data: {json.dumps({'text': closing_note(refs), 'done': False})}\n\n"
+                            if refs or amounts:
+                                yield f"data: {json.dumps({'text': closing_note(refs, amounts), 'done': False})}\n\n"
                             if stop_reason == "max_tokens":
                                 yield f"data: {json.dumps({'text': _TRUNCATION_NOTICE, 'done': False})}\n\n"
                             yield f"data: {json.dumps({'text': '', 'done': True, 'model': m_id, 'usage': usage_totals, 'truncated': stop_reason == 'max_tokens'})}\n\n"
