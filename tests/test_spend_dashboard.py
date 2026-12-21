@@ -216,14 +216,14 @@ class SpendOnLiveRecords(unittest.TestCase):
         r = get_spend_and_margin_report(start_date="2026-01-01", end_date="2026-12-31")
         want = db["checkouts"].count_documents({"status": {"$nin": ["cancelled", "refunded"]}, "createdAt": {"$gte": datetime(2026, 1, 1), "$lte": datetime(2026, 12, 31)}})
         self.assertLessEqual(r["spend"]["orders"], want)  # orders without a user or quote do not count, as on the dashboard
-        self.assertGreater(r["gross_profit"]["orders"], 0)
+        self.assertGreater(r["gross_profit"]["orders_in_gross_profit_table"], 0)
         self.assertIn("note", get_spend_and_margin_report(company="no-such-customer-zz"))
         # the end date is excluded from spend but included in gross profit, as on the dashboard
         end = db["checkouts"].find_one({"status": {"$nin": ["cancelled", "refunded"]}}, sort=[("createdAt", -1)])["createdAt"]
         day = end.strftime("%Y-%m-%d")
         both = get_spend_and_margin_report(start_date=day, end_date=day)
         self.assertEqual(both["spend"]["orders"], 0)
-        self.assertGreaterEqual(both["gross_profit"]["orders"], 1)
+        self.assertGreaterEqual(both["gross_profit"]["orders_in_gross_profit_table"], 1)
 
 
 if __name__ == "__main__":
@@ -338,3 +338,50 @@ class CustomerRowsCarryBothTaxViews(unittest.TestCase):
         self.assertNotEqual(row["ex_tax"]["gross_profit"], row["inc_tax"]["gross_profit"])
         self.assertEqual(row["ex_tax"]["gross_profit"], gp["ex_tax"]["gross_profit"])    # one customer: row equals the total
         self.assertEqual(row["inc_tax"]["gross_profit"], gp["inc_tax"]["gross_profit"])
+
+
+class HeadlineFiguresAreNotTakenFromTheGrossProfitTable(unittest.TestCase):
+    """Prod: the chat gave 257 orders and Rs 15,98,45,100.77 as total sales; the dashboard cards say 256 and Rs 15,96,55,871.57. The gross
+    profit table also counts orders created on the end date, so its figures are slightly higher and were taken for the headline."""
+
+    def test_the_tool_names_the_gross_profit_count_as_such_and_tells_the_model_which_to_quote(self):
+        import services.analytics_tools as at
+
+        src = open(at.__file__, encoding="utf-8").read()
+        self.assertIn("orders_in_gross_profit_table", src)
+        self.assertNotIn('"orders": len(gp_orders)', src)
+        # the definition the model reads names the headline source
+        self.assertIn("HEADLINE FIGURES", src)
+        self.assertIn("quote the `spend` block", src)
+        self.assertIn("includes orders created on the end date", src)
+
+    def test_the_gross_profit_block_has_no_bare_orders_count_to_mistake_for_the_headline(self):
+        from unittest import mock
+        from bson import ObjectId
+        import services.analytics_tools as at
+
+        def order(day, price):
+            return {"_id": ObjectId(), "createdAt": datetime(2026, 11, day), "quoteSelectedShipMethod": 1, "shippingCharge": 0, "orderCertificationsCost": 0,
+                    "companyInfo": {"_id": ObjectId(), "companyName": "Acme", "taxes": 0}, "quoteId": {"partsData": [{"price1": price, "Qty": 1}]}}
+
+        early, on_end = order(10, 1000), order(30, 500)
+
+        class _C:
+            def __init__(self, docs):
+                self.docs = docs
+
+            def aggregate(self, p):
+                return list(self.docs)
+
+            def find(self, flt=None, proj=None):
+                return list(self.docs)
+
+            def find_one(self, *a, **k):
+                return None
+
+        erp = {"checkouts": _C([early, on_end]), "sales_order_expenses": _C([]), "companies": _C([])}
+        sc = {"purchaseorders": _C([]), "supplierrfqoffers": _C([])}
+        with mock.patch.object(at, "get_analytics_db", return_value=erp), mock.patch.object(at, "get_sc_analytics_db", return_value=sc), mock.patch.object(at, "get_org_currency", return_value={"symbol": "x"}):
+            r = at.get_spend_and_margin_report(start_date="2026-11-01", end_date="2026-11-30")
+        self.assertIn("orders_in_gross_profit_table", r["gross_profit"])
+        self.assertNotIn("orders", r["gross_profit"])
