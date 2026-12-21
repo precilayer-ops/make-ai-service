@@ -26,6 +26,7 @@ from core.guardrails import (
 )
 from core.intent import followup_note, nc_context, resolve_intent, select_tools
 from core.progress import BACKUP_MODEL, CORRECTING, READING, START, StatusTracker, tool_status
+from core.numfmt import indian_grouping
 from core.verify import VERIFY_INTENTS, check_answer, closing_note, repair_notice
 from core.prompts import UPLOAD_DIR, get_system_instruction_async, today_note
 from schemas.chat import ChatMessage, ChatResponse
@@ -553,6 +554,7 @@ class LLMRouter:
                     _add_user_text(working_msgs, repair_notice(refs, amounts))
                     force_next = not usage_totals["tool_names"]  # nothing was looked up: make the model look it up
                     continue
+                clean_text = indian_grouping(clean_text)
                 if refs or amounts:
                     clean_text += closing_note(refs, amounts)
                 if stop_reason == "max_tokens":
@@ -812,7 +814,7 @@ class LLMRouter:
                                 continue
 
                         if stop_reason != "tool_use":
-                            for txt in held:
+                            for txt in ([indian_grouping("".join(held))] if held else []):
                                 safe = sanitizer.feed(txt)
                                 if safe:
                                     yielded_any = True
