@@ -2,15 +2,22 @@
 dashboard's rules (a milestone counts only if its order exists; overdue = Active and past its end date)."""
 import re
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from services.analytics_tools import get_analytics_db, get_milestone_summary
 
 
-def _joined():
+def _joined(window=True):
+    """Milestones whose order exists; by default only those created in the dashboard's default window (the last 180 days)."""
     db = get_analytics_db()
     orders = {o["_id"]: o for o in db["checkouts"].find({}, {"RefId": 1, "purchaseOrderNumber": 1})}
-    return [{**m, "order": orders[m["salesOrderId"]]} for m in db["milestones"].find({}) if m.get("salesOrderId") in orders]
+    ms = [{**m, "order": orders[m["salesOrderId"]]} for m in db["milestones"].find({}) if m.get("salesOrderId") in orders]
+    if window:
+        now = datetime.utcnow()
+        lo = (now - timedelta(days=180)).replace(hour=0, minute=0, second=0, microsecond=0)
+        hi = now.replace(hour=23, minute=59, second=59, microsecond=999000)
+        ms = [m for m in ms if lo <= m["createdAt"] <= hi]
+    return ms
 
 
 def _summary(ms, now):
@@ -64,8 +71,15 @@ class MilestoneSummary(unittest.TestCase):
     def test_milestones_without_an_order_are_not_counted(self):
         db = get_analytics_db()
         all_ms = db["milestones"].count_documents({})
-        self.assertEqual(get_milestone_summary()["summary"]["total"], len(_joined()))
-        self.assertLessEqual(len(_joined()), all_ms)
+        self.assertEqual(get_milestone_summary(start_date="2000-01-01")["summary"]["total"], len(_joined(window=False)))
+        self.assertLessEqual(len(_joined(window=False)), all_ms)
+
+    def test_the_default_window_is_the_dashboards_last_180_days_and_is_stated(self):
+        """On dev the chat gave all-time figures (12 milestones) while the dashboard showed 8 for its default 180 days."""
+        r = get_milestone_summary()
+        self.assertIn("last 180 days", r["created_between"])
+        self.assertEqual(r["summary"]["total"], len(_joined()))
+        self.assertNotIn("last 180 days", get_milestone_summary(start_date="2000-01-01")["created_between"])
 
 
 if __name__ == "__main__":

@@ -847,7 +847,8 @@ def get_spend_and_margin_report(start_date: Optional[str] = None, end_date: Opti
         ids = [r["_id"] for r in gp_orders]
         expenses = list(db["sales_order_expenses"].find({"salesOrderId": {"$in": ids}}, {"salesOrderId": 1, "expenseCategory": 1, "amount": 1, "amountWithTax": 1}))
         sc = get_sc_analytics_db()
-        pos = list(sc["purchaseorders"].find({"salesOrderId": {"$in": ids}}, {"salesOrderId": 1, "totalAmount": 1, "adjustmentValue": 1, "supplierRfqOfferId": 1})) if ids else []
+        # Supply Chain stores a purchase order's salesOrderId as a string (its model says String), so ask with strings.
+        pos = list(sc["purchaseorders"].find({"salesOrderId": {"$in": [str(i) for i in ids]}}, {"salesOrderId": 1, "totalAmount": 1, "adjustmentValue": 1, "supplierRfqOfferId": 1})) if ids else []
         offers = {str(o["_id"]): o for o in sc["supplierrfqoffers"].find({"_id": {"$in": [p.get("supplierRfqOfferId") for p in pos if p.get("supplierRfqOfferId")]}}, {"partsData": 1})} if pos else {}
         gp_ex = gross_profit_rows(gp_orders, expenses, pos, offers, True)
         gp_inc = gross_profit_rows(gp_orders, expenses, pos, offers, False)
@@ -949,7 +950,8 @@ def get_milestone_summary(status: Optional[str] = None, criticality: Optional[st
         order_ref: Part of the sales order reference (the order's RefId, such as 'S8GN').
         customer_po: Part of the customer's purchase order number.
         assigned_email: The assignee's email address.
-        start_date / end_date: 'YYYY-MM-DD' filter on when the milestone was created.
+        start_date / end_date: 'YYYY-MM-DD' filter on when the milestone was created. With neither given the tool uses the dashboard's
+            default, the last 180 days up to today (the figures then match the screen); for all time pass start_date='2000-01-01'.
         bucket: 'completed', 'active', 'overdue', 'critical' or 'cancelled' to list that group's milestones, earliest end date first.
             'active' includes the overdue ones, so never use it for "due next": the default call's next_due list is the upcoming ones.
         limit: Milestones to list for a bucket (default 10, at most 50).
@@ -958,6 +960,10 @@ def get_milestone_summary(status: Optional[str] = None, criticality: Optional[st
         db = get_analytics_db()
         now = datetime.utcnow()
         cap = max(1, min(int(limit or 10), 50))
+        defaulted = not start_date and not end_date
+        if defaulted:  # the dashboard opens on the last 180 days (created date), so its cards cover only those
+            start_date, end_date = (now - timedelta(days=180)).strftime("%Y-%m-%d"), now.strftime("%Y-%m-%d")
+        window = f"{start_date or 'the beginning'} to {end_date or 'today'}" + (" (the dashboard's default: the last 180 days by created date)" if defaulted else "")
         pipeline = milestone_pipeline(now, status, criticality, order_ref, customer_po, assigned_email, start_date, end_date, bucket, 1, cap)
         res = list(db["milestones"].aggregate(pipeline))
         first = res[0] if res else {}
@@ -968,11 +974,11 @@ def get_milestone_summary(status: Optional[str] = None, criticality: Optional[st
         note = "Overdue = status Active and end date before now. Counts are of milestones on orders that still exist."
         if bucket:
             total = (first.get("metadata") or [{}])[0].get("total", 0) if first else 0
-            return serialize_mongo({"instance": "MAKE", "source_database": "MAKE", "bucket": bucket, "total": total, "milestones": [row(m) for m in first.get("data", [])], "note": note})
+            return serialize_mongo({"instance": "MAKE", "source_database": "MAKE", "created_between": window, "bucket": bucket, "total": total, "milestones": [row(m) for m in first.get("data", [])], "note": note})
         summary = (first.get("summary") or [{}])[0] if first else {}
         zero = {"total": 0, "completed": 0, "active": 0, "cancelled": 0, "critical": 0, "overdue": 0}
         return serialize_mongo({
-            "instance": "MAKE", "source_database": "MAKE", "summary": {**zero, **{k: v for k, v in summary.items() if k != "_id"}},
+            "instance": "MAKE", "source_database": "MAKE", "created_between": window, "summary": {**zero, **{k: v for k, v in summary.items() if k != "_id"}},
             "next_due": [row(m) for m in first.get("upcomingDeliverables", [])], "next_due_count": len(first.get("upcomingDeliverables", [])),
             "overdue": [row(m) for m in first.get("overdueMilestones", [])],
             "completed_per_month": [{"month": t["_id"], "completed": t["count"]} for t in first.get("trends", [])],
