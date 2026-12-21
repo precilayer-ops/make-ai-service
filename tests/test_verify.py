@@ -168,7 +168,7 @@ _SPEND_EVIDENCE = json.dumps({"gross_profit": {
     "ex_tax": {"order_value": 1415721485.43, "supplier_po_cost": 11269093.17, "external_process_cost": 1400004000.0, "logistics_cost": 1283766.95,
                "total_cost": 1412556860.12, "gross_profit": 3164625.31, "gross_profit_percent": 0.22},
     "inc_tax": {"external_process_cost": 1470005300.0, "supplier_po_cost": 11281018.41},
-    "by_customer_ex_tax": [{"company": "Generic Company", "supplier_po_cost": 11202426.51, "gross_profit_percent": 0.23}]}})
+    "by_customer": [{"company": "Generic Company", "ex_tax": {"supplier_po_cost": 11202426.51, "gross_profit_percent": 0.23}, "inc_tax": {}}]}})
 
 
 def _flagged(answer, evidence=_SPEND_EVIDENCE, tools_used=True):
@@ -274,3 +274,28 @@ class TestCalculationWordsInAnyForm(unittest.TestCase):
 
     def test_but_a_wrong_sum_is_still_flagged(self):
         self.assertEqual(find_unsupported("Outstanding bills totaling ₹1,945.67.", self.EV)[1], ["₹1,945.67"])
+
+
+class TestRepairAndNumberFormatWording(unittest.TestCase):
+    def test_repair_notice_tells_the_model_not_to_mention_the_correction(self):
+        from core.verify import repair_notice
+        text = repair_notice([], ["₹1,00"])
+        self.assertIn("do not mention this check", text)
+        self.assertIn("earlier draft", text)
+
+    def test_inr_prompt_asks_for_indian_grouping_and_never_million(self):
+        from unittest.mock import patch
+        import core.prompts as prompts
+        with patch("services.analytics_tools.get_org_currency", return_value={"currency": "INR", "currency_symbol": "₹"}):
+            p = prompts.get_system_instruction()
+        self.assertIn("Indian digit grouping", p)
+        self.assertIn("1,47,00,05,300.00", p)
+        self.assertIn("NEVER million", p)
+        with patch("services.analytics_tools.get_org_currency", return_value={"currency": "USD", "currency_symbol": "$"}):
+            self.assertNotIn("Indian digit grouping", prompts.get_system_instruction())
+
+    def test_indian_grouped_and_crore_figures_match_what_the_tool_returned(self):
+        ev = json.dumps({"external_process_cost": 1470005300.0})
+        self.assertEqual(find_unsupported("External process: ₹1,47,00,05,300.00", ev, True)[1], [])
+        self.assertEqual(find_unsupported("External process: ₹147.00 crore", ev, True)[1], [])
+        self.assertEqual(find_unsupported("External process: ₹1,47,00,00,530.00", ev, True)[1], ["₹1,47,00,00,530.00"])
