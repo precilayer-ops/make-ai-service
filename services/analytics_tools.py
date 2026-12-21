@@ -875,13 +875,17 @@ def get_spend_and_margin_report(start_date: Optional[str] = None, end_date: Opti
             "monthly_trend": [{"month": t["month"], "orders": t["orders"], "spend_ex_tax": r2(t["spend_ex_tax"]), "spend_inc_tax": r2(t["spend_inc_tax"])} for t in spend["trend"]],
             "gross_profit": {"ex_tax": {k: r2(v) for k, v in totals(gp_ex).items()}, "inc_tax": {k: r2(v) for k, v in totals(gp_inc).items()},
                              "orders": len(gp_orders),
-                             "by_customer_ex_tax": [{k: (r2(v) if isinstance(v, float) else v) for k, v in r.items()} for r in gp_ex[:cap]]},
+                             "by_customer": [{"company": a["company"], "orders": a["orders"],
+                                              "ex_tax": {k: r2(v) for k, v in a.items() if k not in ("company", "orders")},
+                                              "inc_tax": {k: r2(v) for k, v in b.items() if k not in ("company", "orders")}}
+                                             for a, b in zip(gp_ex[:cap], gp_inc[:cap])]},
             "definition": "Order value = parts at the chosen ship method price x quantity + shipping + certification cost (+ each tax for the inc-tax figure), not the quote price. "
                           "Spend figures stop at the end date's midnight (the dashboard's own rule, so orders created on the end date are not in them); the gross profit table includes the "
                           "end date's whole day. Gross profit = order value - supplier purchase orders linked to the order (any status) - external process and logistics expenses; the "
                           "percentage is of order value. Cancelled and refunded orders are left out. The gross_profit ex_tax and inc_tax blocks are the totals over ALL customers, with each "
-                          "cost line (supplier_po_cost, external_process_cost, logistics_cost): quote those for any total. by_customer_ex_tax lists only the top customers, so a value in "
-                          "one of its rows is that customer's alone and must never be given as a total.",
+                          "cost line (supplier_po_cost, external_process_cost, logistics_cost): quote those for any total. by_customer lists only the top customers, each with BOTH an ex_tax and an inc_tax "
+                          "set of the same lines (like the dashboard's two views): a value in one of its rows is that customer's alone and must never be given as a total, and an ex_tax "
+                          "value must never be shown as inc_tax or the other way round. supplier_po_cost is only the purchase orders; total_cost adds the external process and logistics lines to it.",
         })
     except Exception as e:  # noqa: BLE001
         logger.error(f"Error in get_spend_and_margin_report: {e}")

@@ -54,6 +54,12 @@ def get_system_instruction() -> str:
         f"(e.g. '{curr_sym}18,088.89', '{curr_sym}325,985.16', '{curr_sym}22,000.00', '{curr_sym}23.45/pc'). "
         f"Never use '$' unless the user explicitly requests USD."
     )
+    if curr_code == "INR":
+        currency_rule += (
+            " NUMBER FORMAT (Indian company): write every rupee amount as the complete figure in Indian digit grouping, exactly as the tool returned it "
+            "(1,47,00,05,300.00 and 3,25,985.16, not 1,470,005,300.00 or 325,985.16). If a short form is really needed, use lakh or crore "
+            "(1.47 crore, 3.26 lakh), and NEVER million, billion or K. Do not round a figure the user may compare with a screen."
+        )
 
     base = BASE_SYSTEM_INSTRUCTION + currency_rule
     try:
