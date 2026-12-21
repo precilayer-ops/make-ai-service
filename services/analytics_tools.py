@@ -1,9 +1,10 @@
-from datetime import datetime, timezone
+from collections import defaultdict
+from datetime import datetime, timedelta, timezone
 import json
 import logging
 import re
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from bson import ObjectId
 from config import settings
 from core.db import db_manager, serialize_mongo
@@ -611,6 +612,376 @@ def trace_reference(reference: str, limit: int = 10) -> Dict[str, Any]:
     except Exception as e:  # noqa: BLE001
         logger.error(f"Error in trace_reference: {e}")
         return {"found": False, "error": str(e)}
+
+
+def _js_num(v: Any) -> float:
+    """JavaScript's Number(v) || 0 for the values these records hold (numbers, numeric strings, None, missing)."""
+    if v is None or isinstance(v, bool):
+        return float(v or 0)
+    if isinstance(v, (int, float)):
+        return 0.0 if v != v else float(v)
+    if isinstance(v, str):
+        try:
+            x = float(v.strip()) if v.strip() else 0.0
+        except ValueError:
+            return 0.0
+        return 0.0 if x != x else x
+    try:
+        return float(v)  # Decimal128, Int64 and the like
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _js_truthy(v: Any) -> bool:
+    return not (v is None or v is False or v == 0 or v == "" or v != v)
+
+
+def _nullish(*vals: Any) -> Any:
+    """JavaScript's a ?? b ?? c: the first value that is not null or missing."""
+    for v in vals:
+        if v is not None:
+            return v
+    return None
+
+
+def _js_tax_amount(price: Any, pct: Any) -> float:
+    """The ERP's calculateTaxAmount."""
+    if not _js_truthy(price) or not _js_truthy(pct):
+        return 0.0
+    return _js_num(price) * _js_num(pct) / 100
+
+
+def _js_total_tax(quote: Dict[str, Any], price_index: Any, tax_index: int, cert: Any, shipping: Any) -> float:
+    """The ERP's calculateTotalTaxByTaxIndex: tax on the parts, the certification cost and the shipping."""
+    if not quote or not _js_truthy(price_index) or not tax_index:
+        return 0.0
+    parts_tax = sum(_js_tax_amount(_js_num(p.get(f"price{price_index}")), _js_num(p.get(f"tax{tax_index}"))) * _js_num(p.get("Qty"))
+                    for p in (quote.get("partsData") or []))
+    cert_base = _nullish(cert, quote.get("orderCertificationsCost"), 0)
+    ship_base = _nullish(shipping, quote.get(f"shippingCharge{price_index}"), 0)
+    return (parts_tax + _js_tax_amount(cert_base, _js_num(quote.get(f"certificationTax{tax_index}")))
+            + _js_tax_amount(ship_base, _js_num(quote.get(f"shippingTax{tax_index}"))))
+
+
+def erp_order_total(quote: Dict[str, Any], ship_method: Any, tax_count: int, cert: Any, shipping: Any) -> float:
+    """An order's value the way the ERP Spend Dashboard counts it (calculateQuoteTotalByShipMethodByPercentageValue): parts at the
+    chosen ship method price times quantity, plus shipping, certification cost and, when tax_count > 0, each tax applied to
+    parts, certification and shipping. tax_count is how many of the company's taxes are above zero (0 for the ex-tax value)."""
+    quote = quote or {}
+    certification = _nullish(cert, quote.get("orderCertificationsCost"), 0)
+    ship = _nullish(shipping, quote.get(f"shippingCharge{ship_method}"), 0)
+    parts = quote.get("partsData")
+    if parts is not None:
+        price = sum(_js_num(p.get(f"price{ship_method}")) * _js_num(p.get("Qty")) for p in parts)
+    else:
+        price = _nullish(quote.get(f"price{ship_method}"), 0)
+    if not _js_truthy(price):
+        return 0.0
+    total_tax = sum(_js_total_tax(quote, ship_method, i + 1, certification, ship) for i in range(tax_count))
+    return _js_num(price) + _js_num(ship) + _js_num(certification) + total_tax
+
+
+def _order_values(row: Dict[str, Any]) -> Tuple[float, float]:
+    """(value including tax, value excluding tax) of one joined order row."""
+    co = row.get("companyInfo") or {}
+    tax_count = sum(1 for t in (co.get("taxes"), co.get("taxes2")) if _js_num(t) > 0)
+    method = row.get("quoteSelectedShipMethod")
+    args = (row.get("quoteId"), method)
+    return (erp_order_total(*args, tax_count, row.get("orderCertificationsCost"), row.get("shippingCharge")),
+            erp_order_total(*args, 0, row.get("orderCertificationsCost"), row.get("shippingCharge")))
+
+
+def _po_cost(po: Dict[str, Any], offer: Optional[Dict[str, Any]], ex_tax: bool) -> float:
+    """The Spend Dashboard's calculatePoAmount: the PO total, or the selected parts' total plus adjustment when that is not larger."""
+    parts = [p for p in ((offer or {}).get("partsData") or []) if p.get("isPartSelected") is not False and not p.get("isDeleted")]
+    base = _js_num(po.get("totalAmount"))
+    if parts:
+        calc = sum(_js_num(p.get("price")) * _js_num(p.get("qty")) for p in parts) + _js_num(po.get("adjustmentValue"))
+        if 0 < calc <= base:
+            base = calc
+    return base if ex_tax else _js_num(po.get("totalAmount"))
+
+
+def spend_summary(rows: List[Dict[str, Any]], prev_rows: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+    """Spend by customer, monthly trend and totals from joined order rows, as getYtdSpendData builds them."""
+    customers: Dict[str, Dict[str, Any]] = {}
+    trend: Dict[str, Dict[str, Any]] = {}
+    for row in rows:
+        inc, ex = _order_values(row)
+        co = row.get("companyInfo") or {}
+        key = str(co["_id"]) if co.get("_id") else "individual"
+        c = customers.setdefault(key, {"company": co.get("companyName") or "Individual Customer", "has_company": bool(co.get("_id")),
+                                       "spend_ex_tax": 0.0, "spend_inc_tax": 0.0, "orders": 0})
+        c["spend_ex_tax"] += ex
+        c["spend_inc_tax"] += inc
+        c["orders"] += 1
+        d = row["createdAt"]
+        t = trend.setdefault(f"{d.year}-{d.month:02d}", {"month": f"{d.year}-{d.month:02d}", "spend_ex_tax": 0.0, "spend_inc_tax": 0.0, "orders": 0})
+        t["spend_ex_tax"] += ex
+        t["spend_inc_tax"] += inc
+        t["orders"] += 1
+    ordered = sorted(customers.values(), key=lambda c: -c["spend_ex_tax"])
+    ex_total = sum(c["spend_ex_tax"] for c in ordered)
+    inc_total = sum(c["spend_inc_tax"] for c in ordered)
+    out = {"spend_ex_tax": ex_total, "spend_inc_tax": inc_total, "orders": sum(c["orders"] for c in ordered),
+           "active_customers": sum(1 for c in ordered if c["has_company"]), "by_customer": ordered,
+           "trend": sorted(trend.values(), key=lambda t: t["month"])}
+    if prev_rows is not None:
+        pe = sum(_order_values(r)[1] for r in prev_rows)
+        pi = sum(_order_values(r)[0] for r in prev_rows)
+        out["change_percent_ex_tax"] = (ex_total - pe) / pe * 100 if pe > 0 else (100.0 if ex_total > 0 else 0.0)
+        out["change_percent_inc_tax"] = (inc_total - pi) / pi * 100 if pi > 0 else (100.0 if inc_total > 0 else 0.0)
+    return out
+
+
+def gross_profit_rows(rows: List[Dict[str, Any]], expenses: List[Dict[str, Any]], pos: List[Dict[str, Any]],
+                      offers: Dict[str, Dict[str, Any]], ex_tax: bool = True) -> List[Dict[str, Any]]:
+    """Gross profit per customer as the Spend Dashboard shows it: order value less supplier purchase orders, external process
+    and logistics expenses. Percentage is of order value."""
+    by_so: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+    for e in expenses:
+        by_so[str(e.get("salesOrderId"))].append(e)
+    po_by_so: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+    for p in pos:
+        if p.get("salesOrderId"):
+            po_by_so[str(p["salesOrderId"])].append(p)
+    customers: Dict[str, Dict[str, Any]] = {}
+    for row in rows:
+        inc, ex = _order_values(row)
+        co = row.get("companyInfo") or {}
+        key = str(co["_id"]) if co.get("_id") else "individual"
+        c = customers.setdefault(key, {"company": co.get("companyName") or "Individual Customer", "orders": 0, "so_ex": 0.0, "so_inc": 0.0,
+                                       "ep_ex": 0.0, "ep_inc": 0.0, "log_ex": 0.0, "log_inc": 0.0, "po": 0.0, "so_ids": []})
+        so = str(row["_id"])
+        for e in by_so.get(so, []):
+            amt = _js_num(e.get("amount"))
+            amt_tax = _js_num(e.get("amountWithTax")) or amt
+            if e.get("expenseCategory") == "EXTERNAL_PROCESS":
+                c["ep_ex"] += amt
+                c["ep_inc"] += amt_tax
+            elif e.get("expenseCategory") == "LOGISTICS":
+                c["log_ex"] += amt
+                c["log_inc"] += amt_tax
+        for p in po_by_so.get(so, []):
+            c["po"] += _po_cost(p, offers.get(str(p.get("supplierRfqOfferId"))), ex_tax)
+        c["so_ex"] += ex
+        c["so_inc"] += inc
+        c["orders"] += 1
+    out = []
+    for c in sorted(customers.values(), key=lambda c: -c["so_ex"]):
+        so_v, ep, lg = (c["so_ex"], c["ep_ex"], c["log_ex"]) if ex_tax else (c["so_inc"], c["ep_inc"], c["log_inc"])
+        cost = c["po"] + ep + lg
+        out.append({"company": c["company"], "orders": c["orders"], "order_value": so_v, "supplier_po_cost": c["po"], "external_process_cost": ep,
+                    "logistics_cost": lg, "total_cost": cost, "gross_profit": so_v - cost, "gross_profit_percent": (so_v - cost) / so_v * 100 if so_v > 0 else 0.0})
+    return out
+
+
+_SPEND_JOINS = [
+    {"$lookup": {"from": "users", "localField": "userId", "foreignField": "_id", "as": "userId"}}, {"$unwind": "$userId"},
+    {"$lookup": {"from": "companies", "localField": "userId.companySiteId", "foreignField": "_id", "as": "companyInfo"}},
+    {"$unwind": {"path": "$companyInfo", "preserveNullAndEmptyArrays": True}},
+    {"$lookup": {"from": "quotes", "localField": "quoteId", "foreignField": "_id", "as": "quoteId"}}, {"$unwind": "$quoteId"},
+]
+
+
+def _spend_rows(db, date_cond: Dict[str, Any], company_id: Any, process: Optional[int]) -> List[Dict[str, Any]]:
+    match: Dict[str, Any] = {"status": {"$nin": ["cancelled", "refunded"]}}
+    if date_cond:
+        match["createdAt"] = date_cond
+    pipeline: List[Dict[str, Any]] = [{"$match": match}, *_SPEND_JOINS]
+    post: Dict[str, Any] = {}
+    if company_id is not None:
+        post["companyInfo._id"] = company_id
+    if process is not None:
+        post["quoteId.selectedProcess"] = process
+    if post:
+        pipeline.append({"$match": post})
+    return list(db["checkouts"].aggregate(pipeline))
+
+
+def _day_start(s: Optional[str]) -> Optional[datetime]:
+    return datetime.strptime(s.strip()[:10], "%Y-%m-%d") if s and s.strip() else None
+
+
+def get_spend_and_margin_report(start_date: Optional[str] = None, end_date: Optional[str] = None, company: Optional[str] = None,
+                                process: Optional[int] = None, compare: str = "previous", top_n: int = 10) -> Dict[str, Any]:
+    """
+    The ERP Spend Dashboard: customer spend (order value, with and without tax), the monthly trend, the change against the previous
+    period, and gross profit per customer (order value less supplier purchase orders, external process and logistics expenses).
+    Use for "total sales / spend this year", "customer spend", "top customers by order value", "how much did <customer> spend",
+    "gross profit", "margin", "GP %", "which customer is least profitable", "logistics cost", "external process cost". An order's value
+    is the full total (parts, shipping, certification and tax) like the dashboard, not the quote price. Never work these out yourself.
+
+    Args:
+        start_date: 'YYYY-MM-DD'. Default is 1 January of this year (the dashboard's default).
+        end_date: 'YYYY-MM-DD'. Default is today.
+        company: Part of a customer company name.
+        process: The manufacturing process number the quote was made for (the dashboard's process filter).
+        compare: 'previous' (the period just before) or 'year' (the same dates a year earlier) for the change figure.
+        top_n: Customers to list (default 10).
+    """
+    try:
+        db = get_analytics_db()
+        curr = get_org_currency()
+        today = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+        start, end = _day_start(start_date) or datetime(today.year, 1, 1), _day_start(end_date) or today
+        company_id, note = None, None
+        if company and company.strip():
+            hit = db["companies"].find_one({"companyName": {"$regex": re.escape(company.strip()), "$options": "i"}}, {"_id": 1, "companyName": 1})
+            if hit:
+                company_id = hit["_id"]
+            else:
+                note = f"No customer company matches '{company}'."
+        if note:
+            return {"note": note, "period": f"{start:%Y-%m-%d} to {end:%Y-%m-%d}"}
+        # The dashboard's spend figures stop at the end date's midnight; its gross profit table includes the end date's whole day.
+        spend_rows = _spend_rows(db, {"$gte": start, "$lte": end}, company_id, process)
+        span = end - start
+        if compare == "year":
+            prev_start, prev_end = start.replace(year=start.year - 1, day=min(start.day, 28)), end.replace(year=end.year - 1, day=min(end.day, 28))
+        else:
+            prev_start, prev_end = start - span, start
+        prev_rows = _spend_rows(db, {"$gte": prev_start, "$lte": prev_end}, company_id, process)
+        spend = spend_summary(spend_rows, prev_rows)
+        gp_orders = _spend_rows(db, {"$gte": start, "$lt": end + timedelta(days=1)}, company_id, process)
+        ids = [r["_id"] for r in gp_orders]
+        expenses = list(db["sales_order_expenses"].find({"salesOrderId": {"$in": ids}}, {"salesOrderId": 1, "expenseCategory": 1, "amount": 1, "amountWithTax": 1}))
+        sc = get_sc_analytics_db()
+        pos = list(sc["purchaseorders"].find({"salesOrderId": {"$in": ids}}, {"salesOrderId": 1, "totalAmount": 1, "adjustmentValue": 1, "supplierRfqOfferId": 1})) if ids else []
+        offers = {str(o["_id"]): o for o in sc["supplierrfqoffers"].find({"_id": {"$in": [p.get("supplierRfqOfferId") for p in pos if p.get("supplierRfqOfferId")]}}, {"partsData": 1})} if pos else {}
+        gp_ex = gross_profit_rows(gp_orders, expenses, pos, offers, True)
+        gp_inc = gross_profit_rows(gp_orders, expenses, pos, offers, False)
+
+        def totals(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+            v, c = sum(r["order_value"] for r in rows), sum(r["total_cost"] for r in rows)
+            return {"order_value": v, "total_cost": c, "gross_profit": v - c, "gross_profit_percent": (v - c) / v * 100 if v > 0 else 0.0}
+
+        r2 = lambda x: round(x, 2)  # noqa: E731
+        cap = max(1, min(int(top_n or 10), 50))
+        return serialize_mongo({
+            "instance": "MAKE", "source_database": "MAKE", "currency": curr, "period": f"{start:%Y-%m-%d} to {end:%Y-%m-%d}", "compared_with": f"{prev_start:%Y-%m-%d} to {prev_end:%Y-%m-%d}",
+            "spend": {"orders": spend["orders"], "active_customers": spend["active_customers"], "spend_ex_tax": r2(spend["spend_ex_tax"]), "spend_inc_tax": r2(spend["spend_inc_tax"]),
+                      "average_order_ex_tax": r2(spend["spend_ex_tax"] / spend["orders"]) if spend["orders"] else 0,
+                      "change_percent_ex_tax": r2(spend["change_percent_ex_tax"]), "change_percent_inc_tax": r2(spend["change_percent_inc_tax"]),
+                      "previous_period_orders": len(prev_rows), "previous_period_spend_ex_tax": r2(sum(_order_values(r)[1] for r in prev_rows)),
+                      "change_note": ("The previous period had no spend, so the dashboard shows 100%; that is not real growth, say there is nothing to compare with."
+                                      if not sum(_order_values(r)[1] for r in prev_rows) and spend["spend_ex_tax"] > 0 else None)},
+            "top_customers": [{"company": c["company"], "orders": c["orders"], "spend_ex_tax": r2(c["spend_ex_tax"]), "spend_inc_tax": r2(c["spend_inc_tax"])} for c in spend["by_customer"][:cap]],
+            "monthly_trend": [{"month": t["month"], "orders": t["orders"], "spend_ex_tax": r2(t["spend_ex_tax"]), "spend_inc_tax": r2(t["spend_inc_tax"])} for t in spend["trend"]],
+            "gross_profit": {"ex_tax": {k: r2(v) for k, v in totals(gp_ex).items()}, "inc_tax": {k: r2(v) for k, v in totals(gp_inc).items()},
+                             "orders": len(gp_orders),
+                             "by_customer_ex_tax": [{k: (r2(v) if isinstance(v, float) else v) for k, v in r.items()} for r in gp_ex[:cap]]},
+            "definition": "Order value = parts at the chosen ship method price x quantity + shipping + certification cost (+ each tax for the inc-tax figure), not the quote price. "
+                          "Spend figures stop at the end date's midnight (the dashboard's own rule, so orders created on the end date are not in them); the gross profit table includes the "
+                          "end date's whole day. Gross profit = order value - supplier purchase orders linked to the order (any status) - external process and logistics expenses; the "
+                          "percentage is of order value. Cancelled and refunded orders are left out.",
+        })
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"Error in get_spend_and_margin_report: {e}")
+        return {"error": str(e)}
+
+
+_MILESTONE_FIELDS = {"deliverable": 1, "startDate": 1, "endDate": 1, "status": 1, "criticality": 1, "completionDate": 1, "refId": "$orderData.RefId", "assignedEmail": 1}
+
+
+def milestone_pipeline(now: datetime, status: Optional[str] = None, criticality: Optional[str] = None, order_ref: Optional[str] = None,
+                       customer_po: Optional[str] = None, assigned_email: Optional[str] = None, start_date: Optional[str] = None,
+                       end_date: Optional[str] = None, bucket: Optional[str] = None, page: int = 1, limit: int = 8) -> List[Dict[str, Any]]:
+    """The ERP's getMilestoneAnalytics aggregation (helpers/milestoneHelper.js) as it runs for the Milestone Analytics dashboard."""
+    match: Dict[str, Any] = {}
+    if status:
+        match["status"] = status
+    if criticality:
+        match["criticality"] = criticality
+    if assigned_email:
+        match["assignedEmail"] = assigned_email.strip().lower()
+    if start_date or end_date:
+        match["createdAt"] = {}
+        if start_date:
+            match["createdAt"]["$gte"] = datetime.strptime(start_date[:10], "%Y-%m-%d")
+        if end_date:
+            match["createdAt"]["$lte"] = datetime.strptime(end_date[:10], "%Y-%m-%d").replace(hour=23, minute=59, second=59, microsecond=999000)
+    join = [{"$lookup": {"from": "checkouts", "localField": "salesOrderId", "foreignField": "_id", "as": "orderData"}}, {"$unwind": "$orderData"}]
+    if order_ref:
+        join.append({"$match": {"orderData.RefId": {"$regex": re.escape(order_ref), "$options": "i"}}})
+    if customer_po:
+        join.append({"$match": {"orderData.purchaseOrderNumber": {"$regex": re.escape(customer_po), "$options": "i"}}})
+    if bucket:
+        bm = dict(match)
+        if bucket == "completed":
+            bm["status"] = "Completed"
+        elif bucket == "active":
+            bm["status"] = "Active"
+        elif bucket == "overdue":
+            bm["status"] = "Active"
+            bm["endDate"] = {"$lt": now}
+        elif bucket == "critical":
+            bm["criticality"] = "Critical"
+        elif bucket == "cancelled":
+            bm["status"] = "Cancelled"
+        return [{"$match": bm}, *join, {"$facet": {"metadata": [{"$count": "total"}], "data": [
+            {"$sort": {"endDate": 1}}, {"$skip": (page - 1) * limit}, {"$limit": limit}, {"$project": _MILESTONE_FIELDS}]}}]
+    yes = lambda cond: {"$sum": {"$cond": [cond, 1, 0]}}  # noqa: E731
+    return [{"$match": match}, *join, {"$facet": {
+        "summary": [{"$group": {"_id": None, "total": {"$sum": 1}, "completed": yes({"$eq": ["$status", "Completed"]}), "active": yes({"$eq": ["$status", "Active"]}),
+                                "cancelled": yes({"$eq": ["$status", "Cancelled"]}), "critical": yes({"$eq": ["$criticality", "Critical"]}),
+                                "overdue": yes({"$and": [{"$eq": ["$status", "Active"]}, {"$lt": ["$endDate", now]}]})}}],
+        "upcomingDeliverables": [{"$match": {"status": "Active", "endDate": {"$gte": now}}}, {"$sort": {"endDate": 1}}, {"$limit": 10}, {"$project": _MILESTONE_FIELDS}],
+        "overdueMilestones": [{"$match": {"status": "Active", "endDate": {"$lt": now}}}, {"$sort": {"endDate": 1}}, {"$limit": 10}, {"$project": _MILESTONE_FIELDS}],
+        "trends": [{"$match": {"status": "Completed"}}, {"$group": {"_id": {"$dateToString": {"format": "%Y-%m", "date": "$completionDate"}}, "count": {"$sum": 1}}},
+                   {"$sort": {"_id": 1}}, {"$limit": 12}],
+        "criticalityBreakdown": [{"$group": {"_id": "$criticality", "count": {"$sum": 1}}}, {"$sort": {"count": -1}}],
+    }}]
+
+
+def get_milestone_summary(status: Optional[str] = None, criticality: Optional[str] = None, order_ref: Optional[str] = None, customer_po: Optional[str] = None,
+                          assigned_email: Optional[str] = None, start_date: Optional[str] = None, end_date: Optional[str] = None,
+                          bucket: Optional[str] = None, limit: int = 10) -> Dict[str, Any]:
+    """
+    The ERP Milestone Analytics dashboard: how many sales order milestones are total, completed, active, cancelled, critical and
+    overdue, the next deliverables due, the overdue ones, milestones completed per month and the split by criticality.
+    Use for "how many milestones are overdue", "which deliverables are due next", "critical milestones", "milestones for order 9GN",
+    "what is <person> assigned", "milestones completed per month". Overdue means Active and past its end date. Do not count milestones yourself.
+
+    Args:
+        status: 'Active', 'Completed' or 'Cancelled' (limits every figure, like the dashboard filter).
+        criticality: 'Low', 'Medium', 'High' or 'Critical'.
+        order_ref: Part of the sales order reference (the order's RefId, such as 'S8GN').
+        customer_po: Part of the customer's purchase order number.
+        assigned_email: The assignee's email address.
+        start_date / end_date: 'YYYY-MM-DD' filter on when the milestone was created.
+        bucket: 'completed', 'active', 'overdue', 'critical' or 'cancelled' to list that group's milestones, earliest end date first.
+            'active' includes the overdue ones, so never use it for "due next": the default call's next_due list is the upcoming ones.
+        limit: Milestones to list for a bucket (default 10, at most 50).
+    """
+    try:
+        db = get_analytics_db()
+        now = datetime.utcnow()
+        cap = max(1, min(int(limit or 10), 50))
+        pipeline = milestone_pipeline(now, status, criticality, order_ref, customer_po, assigned_email, start_date, end_date, bucket, 1, cap)
+        res = list(db["milestones"].aggregate(pipeline))
+        first = res[0] if res else {}
+
+        def row(m: Dict[str, Any]) -> Dict[str, Any]:
+            return {"order": m.get("refId"), "deliverable": m.get("deliverable"), "status": m.get("status"), "criticality": m.get("criticality"),
+                    "start": m.get("startDate"), "due": m.get("endDate"), "completed": m.get("completionDate"), "assigned_to": m.get("assignedEmail")}
+        note = "Overdue = status Active and end date before now. Counts are of milestones on orders that still exist."
+        if bucket:
+            total = (first.get("metadata") or [{}])[0].get("total", 0) if first else 0
+            return serialize_mongo({"instance": "MAKE", "source_database": "MAKE", "bucket": bucket, "total": total, "milestones": [row(m) for m in first.get("data", [])], "note": note})
+        summary = (first.get("summary") or [{}])[0] if first else {}
+        zero = {"total": 0, "completed": 0, "active": 0, "cancelled": 0, "critical": 0, "overdue": 0}
+        return serialize_mongo({
+            "instance": "MAKE", "source_database": "MAKE", "summary": {**zero, **{k: v for k, v in summary.items() if k != "_id"}},
+            "next_due": [row(m) for m in first.get("upcomingDeliverables", [])], "next_due_count": len(first.get("upcomingDeliverables", [])),
+            "overdue": [row(m) for m in first.get("overdueMilestones", [])],
+            "completed_per_month": [{"month": t["_id"], "completed": t["count"]} for t in first.get("trends", [])],
+            "by_criticality": [{"criticality": t["_id"], "count": t["count"]} for t in first.get("criticalityBreakdown", [])],
+            "note": note + " next_due only lists Active milestones whose end date is today or later: when next_due_count is 0 nothing is upcoming, and Active milestones past their end date are overdue, not due next. The next due and overdue lists, and the monthly completions, ignore the status filter, as on the dashboard; completions per month show the first 12 months with any.",
+        })
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"Error in get_milestone_summary: {e}")
+        return {"error": str(e)}
 
 
 def get_customer_order_rankings(
@@ -1661,6 +2032,8 @@ ERP_ANALYTICS_TOOLS = [
     get_sales_order_status_summary,
     get_customer_invoice_status_summary,
     trace_reference,
+    get_spend_and_margin_report,
+    get_milestone_summary,
     get_purchase_order_summary,
     get_supplier_bill_status_summary,
     get_supplier_rfq_offer_summary,
