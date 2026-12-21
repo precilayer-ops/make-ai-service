@@ -260,3 +260,17 @@ class TestRouterFigureRepair(unittest.TestCase):
         res, calls = self._run([call, _resp([{"text": "External process cost: ₹1,47,00,05,300.00."}])])
         self.assertEqual(len(calls), 2)
         self.assertNotIn("could not match", res.text)
+
+
+class TestCalculationWordsInAnyForm(unittest.TestCase):
+    """Found by running a 22-question set: 'outstanding bills totaling ₹1,945.66' (219.60 + 1,726.06, both returned) was flagged
+    because only the word 'total' counted as a calculation."""
+
+    EV = "pending 219.60 approved 1726.06 paid 48000.50"
+
+    def test_inflected_calculation_words_allow_an_exact_sum(self):
+        for sentence in ("Outstanding bills totaling ₹1,945.66.", "Bills sum to ₹1,945.66.", "Combined, that is ₹1,945.66.", "Adding them gives ₹1,945.66."):
+            self.assertEqual(find_unsupported(sentence, self.EV)[1], [], sentence)
+
+    def test_but_a_wrong_sum_is_still_flagged(self):
+        self.assertEqual(find_unsupported("Outstanding bills totaling ₹1,945.67.", self.EV)[1], ["₹1,945.67"])
