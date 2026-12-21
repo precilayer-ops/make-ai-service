@@ -161,3 +161,116 @@ class TestRouterRepair(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# What the spend tool returned on dev (ex-tax gross profit block and one customer row), written the way a tool returns it.
+_SPEND_EVIDENCE = json.dumps({"gross_profit": {
+    "ex_tax": {"order_value": 1415721485.43, "supplier_po_cost": 11269093.17, "external_process_cost": 1400004000.0, "logistics_cost": 1283766.95,
+               "total_cost": 1412556860.12, "gross_profit": 3164625.31, "gross_profit_percent": 0.22},
+    "inc_tax": {"external_process_cost": 1470005300.0, "supplier_po_cost": 11281018.41},
+    "by_customer_ex_tax": [{"company": "Generic Company", "supplier_po_cost": 11202426.51, "gross_profit_percent": 0.23}]}})
+
+
+def _flagged(answer, evidence=_SPEND_EVIDENCE, tools_used=True):
+    return find_unsupported(answer, evidence, tools_used)[1]
+
+
+class TestFiguresMustMatchToTheirPrecision(unittest.TestCase):
+    """On dev the chat wrote External Process Cost 1,470,000,530.00 where the tool returned 1,470,005,300.00 (a 0.0003% slip the old
+    1% tolerance let through, in a sentence the word 'total' used to exempt)."""
+
+    def test_the_dev_slip_is_caught_even_in_a_total_sentence(self):
+        self.assertEqual(_flagged("External Process Cost: ₹1,470,000,530.00"), ["₹1,470,000,530.00"])
+        self.assertEqual(_flagged("Total external process cost (including tax): ₹1,470,000,530.00"), ["₹1,470,000,530.00"])
+
+    def test_the_right_figure_passes_in_either_digit_grouping(self):
+        self.assertEqual(_flagged("External Process Cost: ₹1,470,005,300.00"), [])
+        self.assertEqual(_flagged("External Process Cost: ₹1,47,00,05,300.00"), [])
+
+    def test_a_customers_figure_given_as_the_total_is_a_different_number(self):
+        # the other dev slip: 11,202,426.51 is Generic Company's row, the total is 11,269,093.17; both are real figures, so only the
+        # tool's total field (tested in the spend tests) prevents it. A figure that is in neither is caught:
+        self.assertEqual(_flagged("Total supplier PO cost: ₹11,229,093.17"), ["₹11,229,093.17"])
+
+    def test_rounding_to_the_shown_precision_is_fine_but_not_beyond(self):
+        self.assertEqual(_flagged("Gross profit ₹3,164,625"), [])          # whole rupees
+        self.assertEqual(_flagged("Gross profit ₹3,164,626"), ["₹3,164,626"])
+        self.assertEqual(_flagged("Order value is ₹1,415.7 million"), [])   # one decimal of a million
+        self.assertEqual(_flagged("Order value is ₹1,415.8 million"), ["₹1,415.8 million"])
+        self.assertEqual(_flagged("Order value is ₹141.6 crore"), [])
+        self.assertEqual(_flagged("Order value is ₹141.7 crore"), ["₹141.7 crore"])
+
+    def test_table_cells_without_a_currency_sign_are_checked(self):
+        self.assertEqual(_flagged("| Generic Company | 11,202,426.51 | 0.23% |"), [])
+        self.assertEqual(_flagged("| Generic Company | 11,202,462.51 | 0.23% |"), ["11,202,462.51"])
+
+    def test_percentages_are_checked_when_a_tool_was_used(self):
+        self.assertEqual(_flagged("Gross profit margin is 0.22%"), [])
+        self.assertEqual(_flagged("Gross profit margin is 0.25%"), ["0.25%"])
+        self.assertEqual(_flagged("Tolerance of 0.25% is typical for this alloy", tools_used=False), [])
+
+    def test_a_calculation_must_be_an_exact_sum_or_difference_of_returned_figures(self):
+        self.assertEqual(_flagged("Total of the PO and logistics costs: ₹12,552,860.12"), [])   # 11,269,093.17 + 1,283,766.95
+        self.assertEqual(_flagged("The difference is ₹1,412,556,860.12"), [])                    # a returned figure
+        self.assertEqual(_flagged("Combined cost: ₹12,552,861.12"), ["₹12,552,861.12"])
+        self.assertEqual(_flagged("Order value less costs is about ₹3,164,000"), [])             # 'about' allows 1%
+
+    def test_small_counts_and_years_are_not_figures(self):
+        self.assertEqual(_flagged("There are 75 orders from 2 companies in 2026, 12 of them shipped."), [])
+        self.assertEqual(_flagged("The 1,177 tools owned include 102 scrapped", evidence="x 1177 y 102"), [])
+
+
+class TestUnresolvedFiguresGetANote(unittest.TestCase):
+    def test_closing_note_names_figures_still_unbacked(self):
+        from core.verify import closing_note
+        self.assertEqual(closing_note([], []), "")
+        self.assertIn("₹1,470,000,530.00", closing_note([], ["₹1,470,000,530.00"]))
+        self.assertIn("could not confirm SO-9", closing_note(["SO-9"], []))
+
+
+class TestRouterFigureRepair(unittest.TestCase):
+    def _run(self, replies):
+        router, calls = TestRouterRepair._router(self, replies)
+        evidence = json.dumps({"external_process_cost": 1470005300.0, "supplier_po_cost": 11269093.17})
+        with patch.object(router, "is_bedrock_configured", return_value=True), \
+             patch("core.llm_router.get_system_instruction_async", new=AsyncMock(return_value="sys")), \
+             patch("core.llm_router._execute_tool", return_value=evidence):
+            return asyncio.run(router.generate_chat(prompt="What is the total external process cost and supplier PO cost?")), calls
+
+    def test_a_miscopied_figure_is_sent_back_once_and_the_corrected_answer_is_used(self):
+        call = _resp([{"toolUse": {"toolUseId": "a", "name": "get_customer_order_rankings", "input": {}}}], "tool_use")
+        bad = _resp([{"text": "External process cost: ₹1,470,000,530.00 and supplier PO cost: ₹11,269,093.17."}])
+        good = _resp([{"text": "External process cost: ₹1,470,005,300.00 and supplier PO cost: ₹11,269,093.17."}])
+        res, calls = self._run([call, bad, good])
+        self.assertEqual(res.text, "External process cost: ₹1,470,005,300.00 and supplier PO cost: ₹11,269,093.17.")
+        self.assertEqual(len(calls), 3)
+        self.assertIn("[Verification]", json.dumps(calls[2]))
+        self.assertIn("1,470,000,530.00", json.dumps(calls[2]))
+
+    def test_a_figure_that_stays_wrong_is_marked_not_passed_silently(self):
+        call = _resp([{"toolUse": {"toolUseId": "a", "name": "get_customer_order_rankings", "input": {}}}], "tool_use")
+        bad = _resp([{"text": "External process cost: ₹1,470,000,530.00."}])
+        res, calls = self._run([call, bad, bad])
+        self.assertIn("1,470,000,530.00", res.text)
+        self.assertIn("could not match ₹1,470,000,530.00", res.text)
+        self.assertEqual(len(calls), 3)
+
+    def test_correct_figures_cost_no_extra_call_and_get_no_note(self):
+        call = _resp([{"toolUse": {"toolUseId": "a", "name": "get_customer_order_rankings", "input": {}}}], "tool_use")
+        res, calls = self._run([call, _resp([{"text": "External process cost: ₹1,47,00,05,300.00."}])])
+        self.assertEqual(len(calls), 2)
+        self.assertNotIn("could not match", res.text)
+
+
+class TestCalculationWordsInAnyForm(unittest.TestCase):
+    """Found by running a 22-question set: 'outstanding bills totaling ₹1,945.66' (219.60 + 1,726.06, both returned) was flagged
+    because only the word 'total' counted as a calculation."""
+
+    EV = "pending 219.60 approved 1726.06 paid 48000.50"
+
+    def test_inflected_calculation_words_allow_an_exact_sum(self):
+        for sentence in ("Outstanding bills totaling ₹1,945.66.", "Bills sum to ₹1,945.66.", "Combined, that is ₹1,945.66.", "Adding them gives ₹1,945.66."):
+            self.assertEqual(find_unsupported(sentence, self.EV)[1], [], sentence)
+
+    def test_but_a_wrong_sum_is_still_flagged(self):
+        self.assertEqual(find_unsupported("Outstanding bills totaling ₹1,945.67.", self.EV)[1], ["₹1,945.67"])

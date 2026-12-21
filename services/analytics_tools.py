@@ -858,7 +858,8 @@ def get_spend_and_margin_report(start_date: Optional[str] = None, end_date: Opti
 
         def totals(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
             v, c = sum(r["order_value"] for r in rows), sum(r["total_cost"] for r in rows)
-            return {"order_value": v, "total_cost": c, "gross_profit": v - c, "gross_profit_percent": (v - c) / v * 100 if v > 0 else 0.0}
+            return {"order_value": v, "supplier_po_cost": sum(r["supplier_po_cost"] for r in rows), "external_process_cost": sum(r["external_process_cost"] for r in rows),
+                    "logistics_cost": sum(r["logistics_cost"] for r in rows), "total_cost": c, "gross_profit": v - c, "gross_profit_percent": (v - c) / v * 100 if v > 0 else 0.0}
 
         r2 = lambda x: round(x, 2)  # noqa: E731
         cap = max(1, min(int(top_n or 10), 50))
@@ -878,7 +879,9 @@ def get_spend_and_margin_report(start_date: Optional[str] = None, end_date: Opti
             "definition": "Order value = parts at the chosen ship method price x quantity + shipping + certification cost (+ each tax for the inc-tax figure), not the quote price. "
                           "Spend figures stop at the end date's midnight (the dashboard's own rule, so orders created on the end date are not in them); the gross profit table includes the "
                           "end date's whole day. Gross profit = order value - supplier purchase orders linked to the order (any status) - external process and logistics expenses; the "
-                          "percentage is of order value. Cancelled and refunded orders are left out.",
+                          "percentage is of order value. Cancelled and refunded orders are left out. The gross_profit ex_tax and inc_tax blocks are the totals over ALL customers, with each "
+                          "cost line (supplier_po_cost, external_process_cost, logistics_cost): quote those for any total. by_customer_ex_tax lists only the top customers, so a value in "
+                          "one of its rows is that customer's alone and must never be given as a total.",
         })
     except Exception as e:  # noqa: BLE001
         logger.error(f"Error in get_spend_and_margin_report: {e}")

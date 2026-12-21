@@ -6,8 +6,12 @@ afterwards, `closing_note` tells the user instead of letting it pass silently.
 
 Checks:
   * record references (SO-2024-0012, NCR-17, PO123456, 24-character ids) must appear in the evidence;
-  * money amounts (e.g. Rs 12,40,000 / $1,250.50 / INR 3 lakh) must match a number in the evidence, unless the
-    sentence says it is a calculation (total, average, approx ...).
+  * money amounts (e.g. Rs 12,40,000 / $1,250.50 / INR 3 lakh), and bare figures such as table cells (1,415,697,569.67)
+    and percentages (1.02%) when a tool was used, must equal a number in the evidence to the precision shown (a figure
+    shown to the paisa must match to the paisa; 12.4 lakh may differ by 0.05 lakh). Wording that says "about" or
+    "approximately" gets a 1% margin. A sentence that says it is a calculation (total, difference, average ...) must
+    still match a returned figure, or be the exact sum or difference of two returned figures: a label such as
+    "Total Cost" is not a licence for a wrong number.
 Evidence = everything earlier in the conversation: tool results, tool inputs, the user's words and earlier replies.
 """
 
@@ -33,8 +37,13 @@ _MONEY_RE = re.compile(
     r"(?:₹|\$|€|£|\bRs\.?|\bINR|\bUSD|\bEUR)\s?(\d[\d,]*(?:\.\d+)?)\s*(lakhs?|crores?|cr|million|mn|k|K)?\b")
 _SCALE = {"lakh": 1e5, "lakhs": 1e5, "crore": 1e7, "crores": 1e7, "cr": 1e7, "million": 1e6, "mn": 1e6, "k": 1e3}
 _NUM_RE = re.compile(r"\d[\d,]*\.?\d*")
-_DERIVED = re.compile(r"\b(total|sum|combined|altogether|together|average|avg|approx\w*|about|roughly|around|"
-                      r"calculated|difference|estimate\w*|per unit|each|margin|saving\w*|increase|decrease)\b", re.I)
+# A figure with no currency sign: thousands-grouped (1,415,697,569.67 or lakh style 1,41,56,97,569) or 4+ digits with decimals.
+_BARE_RE = re.compile(r"(?<![\w.,])(\d{1,3}(?:,\d{2,3})+(?:\.\d+)?|\d{4,}\.\d{2,})(?![\w,]|\.\d)")
+_PCT_RE = re.compile(r"(?<![\w.])(\d{1,3}\.\d+)\s?%")
+_APPROX = re.compile(r"\b(approx\w*|about|roughly|around|estimate\w*|nearly|almost)\b", re.I)
+_CALC = re.compile(r"\b(total\w*|sum\w*|add\w*|combin\w*|altogether|together|average\w*|avg|calculat\w*|differ\w*|per unit|each|"
+                   r"margin\w*|saving\w*|increas\w*|decreas\w*|less|minus|net|remain\w*|outstanding|balance)\b", re.I)
+_MIN_PARTNER = 100.0  # the two figures of a sum or difference must be money-sized, not counts
 
 
 def _texts(content: Any, tools_only: bool = False) -> List[str]:
@@ -70,10 +79,29 @@ def _numbers(text: str) -> List[float]:
     return sorted(set(vals))
 
 
-def _close(sorted_vals: List[float], x: float) -> bool:
-    tol = max(0.51, abs(x) * 0.01)  # rounding to whole units or 1% is fine
+def _close(sorted_vals: List[float], x: float, tol: float) -> bool:
+    tol += 1e-6 + abs(x) * 1e-12
     i = bisect.bisect_left(sorted_vals, x - tol)
     return i < len(sorted_vals) and sorted_vals[i] <= x + tol
+
+
+def _shown(num_text: str, scale: float = 1.0) -> Tuple[float, float]:
+    """(value, rounding tolerance) of a figure as written: half of its last shown decimal, times the scale (12.4 lakh)."""
+    raw = num_text.replace(",", "").rstrip(".")
+    decimals = len(raw.split(".")[1]) if "." in raw else 0
+    return float(raw) * scale, 0.5 * (10 ** -decimals) * scale
+
+
+def _sum_or_difference(sorted_vals: List[float], x: float, tol: float) -> bool:
+    """x equals the sum or difference of two returned money-sized figures."""
+    vals = [v for v in sorted_vals if v >= _MIN_PARTNER][:50000]
+    t = tol
+    for a in vals:
+        if a <= x and (x - a) >= _MIN_PARTNER and _close(vals, x - a, t):
+            return True
+        if a > x and _close(vals, a - x, t) and (a - x) >= _MIN_PARTNER:
+            return True
+    return False
 
 
 def _sentence_of(text: str, pos: int) -> str:
@@ -82,8 +110,9 @@ def _sentence_of(text: str, pos: int) -> str:
     return text[start + 1: min(end_candidates) if end_candidates else len(text)]
 
 
-def find_unsupported(answer: str, evidence: str) -> Tuple[List[str], List[str]]:
-    """(unbacked record references, unbacked money amounts) in the answer."""
+def find_unsupported(answer: str, evidence: str, tools_used: bool = True) -> Tuple[List[str], List[str]]:
+    """(unbacked record references, unbacked money amounts) in the answer. Bare figures and percentages are checked only
+    when a tool was used (without one, ordinary manufacturing text has its own percentages)."""
     ev_norm = re.sub(r"[^A-Z0-9]", "", evidence.upper())
     ev_nums = _numbers(evidence)
     refs: List[str] = []
@@ -109,16 +138,41 @@ def find_unsupported(answer: str, evidence: str) -> Tuple[List[str], List[str]]:
     if len(generic) >= _LIST_THRESHOLD:
         refs.extend(generic[:8])
     amounts: List[str] = []
+    money_spans: List[Tuple[int, int]] = []
+
+    def backed(val: float, tol: float, pos: int, percent: bool = False) -> bool:
+        if _close(ev_nums, val, tol) or (percent and _close(ev_nums, val / 100, tol / 100)):
+            return True
+        sentence = _sentence_of(answer, pos)
+        if _APPROX.search(sentence) and _close(ev_nums, val, max(tol, abs(val) * 0.01)):
+            return True
+        return bool(_CALC.search(sentence)) and not percent and _sum_or_difference(ev_nums, val, tol)
+
     for m in _MONEY_RE.finditer(answer):
+        money_spans.append(m.span())
         try:
-            val = float(m.group(1).replace(",", "")) * _SCALE.get((m.group(2) or "").lower(), 1.0)
+            val, tol = _shown(m.group(1), _SCALE.get((m.group(2) or "").lower(), 1.0))
         except ValueError:
             continue
-        if val < 100 or _close(ev_nums, val) or _DERIVED.search(_sentence_of(answer, m.start())):
+        if val < 100 or backed(val, tol, m.start()):
             continue
         shown = m.group(0).strip()
         if shown not in amounts:
             amounts.append(shown)
+    if tools_used:
+        for rx, percent in ((_BARE_RE, False), (_PCT_RE, True)):
+            for m in rx.finditer(answer):
+                if any(s <= m.start() < e for s, e in money_spans):
+                    continue
+                try:
+                    val, tol = _shown(m.group(1))
+                except ValueError:
+                    continue
+                if (not percent and val < 1000) or backed(val, tol, m.start(), percent):
+                    continue
+                shown = m.group(0).strip()
+                if shown not in amounts:
+                    amounts.append(shown)
     return refs, amounts
 
 
@@ -128,7 +182,7 @@ def check_answer(answer: str, messages: List[Dict[str, Any]], history_len: int, 
     if intent not in VERIFY_INTENTS or not (answer or "").strip():
         return [], []
     STATS["checked"] += 1
-    refs, amounts = find_unsupported(answer, evidence_from(messages, history_len))
+    refs, amounts = find_unsupported(answer, evidence_from(messages, history_len), tools_used=bool(tool_names))
     if refs or amounts:
         STATS["flagged"] += 1
     return refs, amounts
@@ -141,8 +195,13 @@ def repair_notice(refs: List[str], amounts: List[str]) -> str:
             "replace them and say what could not be found. Then give the corrected final answer in plain business wording.")
 
 
-def closing_note(refs: List[str]) -> str:
-    """Shown only when a record reference is still unbacked after the repair round."""
-    if not refs:
+def closing_note(refs: List[str], amounts: List[str] = ()) -> str:
+    """Shown only when a record reference or a figure is still unbacked after the repair round."""
+    if not refs and not amounts:
         return ""
-    return "\n\n_Note: I could not confirm " + ", ".join(refs[:5]) + " in the live data, so treat that reference with caution._"
+    note = ""
+    if refs:
+        note += "\n\n_Note: I could not confirm " + ", ".join(refs[:5]) + " in the live data, so treat that reference with caution._"
+    if amounts:
+        note += "\n\n_Note: I could not match " + ", ".join(list(amounts)[:5]) + " to the figures the system returned, so please check it against the page before relying on it._"
+    return note
