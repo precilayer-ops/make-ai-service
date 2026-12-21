@@ -199,6 +199,7 @@ class SectionsOnLiveRecords(unittest.TestCase):
             self.assertIn(k, r)
         self.assertIn("note", get_spend_dashboard_sections(company="no-such-customer-zz"))
         self.assertIn("note", get_spend_dashboard_sections(supplier="no-such-supplier-zz"))
+        self.assertIn("excluding tax", r["definition"])  # the page labels purchase figures excluding tax; the chat once called them inc. tax
 
 
 if __name__ == "__main__":
