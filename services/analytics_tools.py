@@ -445,6 +445,174 @@ def get_customer_invoice_status_summary(year: Optional[int] = None, limit: int =
         return {"error": str(e)}
 
 
+_BASE_REF = re.compile(r"(\d+[A-Za-z]+)")
+
+
+def _reference_base(reference: str) -> Optional[str]:
+    """The quotation base reference inside any of its spellings: "9GN", "S9GN V-0", "9GN-V-0", "S-PLS-1-856TS-V-0", "1003BA_Wheeled"."""
+    m = _BASE_REF.search(reference or "")
+    return m.group(1).upper() if m else None
+
+
+_ORDER_CARD_NAMES = {"in_progress": "In Progress", "hold": "Hold", "shipped": "Shipped", "delivered": "Delivered", "invoiced": "Invoiced",
+                     "completed": "Completed", "issues": "Issues", "cancelled": "Cancelled"}
+_INVOICE_CARD_NAMES = {"draft": "Draft", "approved": "Approved", "shipment_notified": "Shipment notified", "sent": "Sent (unpaid)", "paid": "Paid"}
+_PO_CARD_NAMES = {"draft": "Draft", "awaiting_po_acceptance": "Awaiting PO acceptance", "order_processing": "Order processing", "shipped": "Shipped",
+                  "billed": "Billed", "completed": "Completed", "issues": "Issues", "cancelled": "Cancelled"}
+
+
+# The Sales Orders page labels each row by assigning its card names in this order, so the last one an order is on wins.
+_ORDER_ROW_PRECEDENCE = ("Completed", "Issues", "Cancelled", "Delivered", "Shipped", "In Progress", "Hold")
+
+
+def order_row_status(on_cards: List[str]) -> Optional[str]:
+    """The single status the Sales Orders page shows for an order that is on these cards (None when it is on no card that labels a row)."""
+    shown = None
+    for name in _ORDER_ROW_PRECEDENCE:
+        if name in on_cards:
+            shown = name
+    return shown
+
+
+def _on_cards(cards: Dict[str, List[Dict[str, Any]]], names: Dict[str, str], record: Dict[str, Any]) -> List[str]:
+    return [names[k] for k, rows in cards.items() if k in names and any(r is record for r in rows)]
+
+
+def _day(d: Any) -> Optional[str]:
+    return d.date().isoformat() if isinstance(d, datetime) else None
+
+
+def trace_reference(reference: str, limit: int = 10) -> Dict[str, Any]:
+    """
+    Follow one reference through MAKE (quotation, order, invoices), the shop floor (MES jobs) and Supply Chain (supplier
+    RFQs, purchase orders and bills), and say where it is now. Use this for any question about ONE order, quotation,
+    project or job by its reference: "where is 9GN", "status of S9GN", "which customer is 25DA for", "customer PO number
+    for S9GN", "has the invoice been raised for S9GN", "tracking link for S9GN", "delivery date on the PO for 16GN",
+    "which supplier is doing 16GN", "when will 9GN finish". The reference can be the quotation reference (9GN), the order
+    (S9GN V-0), the supplier PO or RFQ reference, an invoice number or the customer's PO number.
+
+    Args:
+        reference: The reference as the person wrote it.
+        limit: Maximum number of records to list per stage (default 10).
+
+    Returns:
+        found, customer, quotation (versions), orders (page status, customer PO, delivery, shipping address), invoices (page status,
+        amounts, tracking), mes_jobs (status, due date, quantities), supplier_pos (supplier, status, delivery dates, bills) and
+        where_it_is, a one-line summary of the furthest stage reached.
+    """
+    try:
+        ref_in = (reference or "").strip()
+        if not ref_in:
+            return {"found": False, "error": "Give the reference (for example 9GN or S9GN V-0)."}
+        make, sc, mes = get_analytics_db(), get_sc_analytics_db(), get_mes_analytics_db()
+        cap = max(1, min(int(limit or 10), 25))
+        base = _reference_base(ref_in)
+        if not base:  # not a quotation-style reference: an invoice number or the customer's PO number
+            inv = make["invoices"].find_one({"invoiceNumber": {"$regex": "^" + re.escape(ref_in) + "$", "$options": "i"}})
+            order = make["checkouts"].find_one({"_id": inv["salesOrderId"]}) if inv else make["checkouts"].find_one(
+                {"purchaseOrderNumber": {"$regex": "^" + re.escape(ref_in) + "$", "$options": "i"}})
+            quote = make["quotes"].find_one({"_id": order["quoteId"]}, {"RefId": 1}) if order else None
+            base = _reference_base(quote.get("RefId") if quote else "")
+        if not base:
+            return {"found": False, "reference": ref_in, "note": "No quotation, order, invoice, job or purchase order matches this reference."}
+        ref_rx = {"$regex": "^" + re.escape(base) + "$", "$options": "i"}
+        quotes = list(make["quotes"].find({"RefId": ref_rx}).sort("version", 1))
+        quote_ids = [q["_id"] for q in quotes]
+        orders = list(make["checkouts"].aggregate([
+            {"$match": {"quoteId": {"$in": quote_ids}}},
+            {"$lookup": {"from": "invoices", "localField": "_id", "foreignField": "salesOrderId", "as": "inv"}},
+            {"$lookup": {"from": "issues", "localField": "_id", "foreignField": "orderId", "as": "iss"}},
+            {"$lookup": {"from": "quotes", "localField": "quoteId", "foreignField": "_id", "as": "quote"}},
+            {"$lookup": {"from": "users", "localField": "userId", "foreignField": "_id", "as": "buyer"}},
+        ])) if quote_ids else []
+        order_ids = [o["_id"] for o in orders]
+        order_refs = [o.get("RefId") for o in orders if o.get("RefId")]
+        job_ids = [j.get("projectId") for o in orders for j in (o.get("mesIntegration") or {}).get("jobs") or [] if j.get("projectId")]
+        jobs = list(mes["pl_projects"].find({"$or": [{"baseProjectId": ref_rx}, {"erpSalesOrderId": {"$in": order_refs}},
+                                                      {"projectId": {"$in": job_ids}}]},
+                                            {"projectId": 1, "partName": 1, "status": 1, "dueDate": 1, "totalQty": 1, "finalAcceptedQty": 1,
+                                             "finalProducedQty": 1, "material": 1, "grade": 1, "priority": 1, "erpSalesOrderId": 1}).sort("projectId", 1))
+        rfqs = list(sc["rfqoffers"].find({"$or": [{"quotationId": {"$in": [str(i) for i in quote_ids]}}, {"quotationRefId": {"$regex": "^" + re.escape(base) + "-V", "$options": "i"}}]},
+                                         {"quotationRefId": 1, "rfqOfferStatus": 1, "projectName": 1}))
+        offers = list(sc["supplierrfqoffers"].find({"rfqOfferId": {"$in": [r["_id"] for r in rfqs]}}, {"_id": 1}))
+        pos = list(sc["purchaseorders"].aggregate([
+            {"$match": {"supplierRfqOfferId": {"$in": [o["_id"] for o in offers]}}},
+            {"$lookup": {"from": "bills", "localField": "_id", "foreignField": "purchaseOrderId", "as": "billsForOrder"}},
+            {"$lookup": {"from": "supplierrfqoffers", "localField": "supplierRfqOfferId", "foreignField": "_id", "as": "supplierRfqOfferId"}},
+            {"$unwind": {"path": "$supplierRfqOfferId", "preserveNullAndEmptyArrays": True}},
+            {"$lookup": {"from": "suppliercompanies", "localField": "supplierId", "foreignField": "_id", "as": "supp"}},
+        ])) if offers else []
+        if not (quotes or orders or jobs or rfqs or pos):
+            return {"found": False, "reference": ref_in, "note": "No quotation, order, invoice, job or purchase order matches this reference."}
+
+        cards = classify_sales_orders([o for o in orders if o["buyer"] and o["quote"]])
+        invoices = [i for o in orders for i in o["inv"]]
+        inv_cards = classify_invoices(invoices)
+        po_cards = classify_purchase_orders(pos)
+        buyer = next((o["buyer"][0] for o in orders if o["buyer"]), None)
+        if not buyer and quotes:
+            buyer = make["users"].find_one({"_id": quotes[-1].get("userId")})
+        company = make["companies"].find_one({"_id": buyer.get("companySiteId")}, {"companyName": 1}) if buyer and buyer.get("companySiteId") else None
+        cur = get_org_currency().get("currency_symbol", "")
+
+        def addr(a):
+            a = a or {}
+            return ", ".join(str(a[k]) for k in ("addressLineOne", "addressLineTwo", "city", "state", "postalCode", "country") if a.get(k)) or None
+
+        out_orders = [{
+            "order": o.get("RefId"), "customer_po": o.get("purchaseOrderNumber"),
+            "status_on_page": order_row_status(_on_cards(cards, _ORDER_CARD_NAMES, o)) or ("Invoiced" if "Invoiced" in _on_cards(cards, _ORDER_CARD_NAMES, o) else "Open"),
+            "on_page_cards": _on_cards(cards, _ORDER_CARD_NAMES, o),
+            "placed": _day(o.get("createdAt")), "customer_expected_delivery": _day(o.get("customerExpectedDeliveryDate")),
+            "shipping_address": addr(o.get("shippingAddress")),
+            "shipping_contact": " ".join(filter(None, [(o.get("shippingAddress") or {}).get("firstName"), (o.get("shippingAddress") or {}).get("lastName")])) or None,
+        } for o in orders][:cap]
+        out_invoices = [{
+            "invoice": i.get("invoiceNumber"), "order": next((o.get("RefId") for o in orders if o["_id"] == i.get("salesOrderId")), None),
+            "on_page_cards": _on_cards(inv_cards, _INVOICE_CARD_NAMES, i) or [str(i.get("status") or "")], "total_incl_tax": float(i.get("invoiceTotalAmount") or 0),
+            "created": _day(i.get("createdAt")), "sent": _day(i.get("sentDate")), "shipped": _day(i.get("shippedDate")), "delivered": _day(i.get("deliveryDate")),
+            "carrier": i.get("shippingCarrier"), "tracking_link": i.get("deliveryTrackingLink"), "tracking_status": i.get("trackingStatus"),
+        } for i in invoices][:cap]
+        out_jobs = [{
+            "job": j.get("projectId"), "part": j.get("partName"), "status": j.get("status"), "due": _day(j.get("dueDate")), "priority": j.get("priority"),
+            "quantity": j.get("totalQty"), "accepted_qty": j.get("finalAcceptedQty"), "produced_qty": j.get("finalProducedQty"),
+            "material": j.get("material"), "grade": j.get("grade"),
+        } for j in jobs][:cap]
+        out_pos = [{
+            "purchase_order": p.get("pORefId"), "supplier": (p.get("supp") or [{}])[0].get("companyName"), "status": p.get("status"),
+            "on_page_cards": _on_cards(po_cards, _PO_CARD_NAMES, p), "amount": float(p.get("totalAmount") or 0), "created": _day(p.get("createdAt")),
+            "expected_shipping_dates": [_day(d) if isinstance(d, datetime) else str(d) for d in (p.get("expectedShippingDates") or [])][:5],
+            "delivery_date": _day(p.get("deliveryDate")), "shipped": _day(p.get("shippedDate")),
+            "bills": [{"bill": b.get("supplierBillNumber") or b.get("billNumber"), "status": b.get("status")} for b in p.get("billsForOrder") or []][:5],
+        } for p in pos][:cap]
+        latest = quotes[-1] if quotes else None
+        stages = []
+        if latest:
+            stages.append(f"quotation {latest.get('RefId')} version {latest.get('version')}" + (" (ordered)" if latest.get("myorders") else ""))
+        if out_orders:
+            stages.append("order " + ", ".join(f"{x['order']} ({x['status_on_page']})" for x in out_orders[:3]))
+        if out_invoices:
+            stages.append("invoice " + ", ".join(f"{x['invoice']} ({'/'.join(x['on_page_cards'])})" for x in out_invoices[:3]))
+        if out_jobs:
+            stages.append("shop floor " + ", ".join(f"{x['job']} ({x['status']})" for x in out_jobs[:3]))
+        if out_pos:
+            stages.append("supplier PO " + ", ".join(f"{x['purchase_order']} ({x['status']})" for x in out_pos[:3]))
+        return {
+            "found": True, "reference": ref_in, "base_reference": base, "currency": cur,
+            "customer": {"name": " ".join(filter(None, [buyer.get("firstName"), buyer.get("lastName")])) or None, "company": (company or {}).get("companyName")} if buyer else None,
+            "quotation": {"versions": [{"version": q.get("version"), "project": q.get("projectName"), "created": _day(q.get("quoteCreatedAt")),
+                                         "ordered": bool(q.get("myorders")), "cancelled": bool(q.get("isCancelled")), "value": float(q.get("price1") or 0)}
+                          for q in quotes][-cap:]} if quotes else None,
+            "orders": out_orders, "invoices": out_invoices, "mes_jobs": out_jobs, "supplier_pos": out_pos,
+            "counts": {"orders": len(orders), "invoices": len(invoices), "mes_jobs": len(jobs), "supplier_pos": len(pos)},
+            "where_it_is": "; ".join(stages),
+            "note": "status_on_page is the status the Sales Orders page shows for the order; on_page_cards lists every card the record is counted on (an order can be on In Progress and Invoiced at once). A missing stage means no record exists there yet.",
+        }
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"Error in trace_reference: {e}")
+        return {"found": False, "error": str(e)}
+
+
 def get_customer_order_rankings(
     year: Optional[int] = None,
     top_n: int = 10,
@@ -1492,6 +1660,7 @@ ERP_ANALYTICS_TOOLS = [
     get_customer_order_rankings,
     get_sales_order_status_summary,
     get_customer_invoice_status_summary,
+    trace_reference,
     get_purchase_order_summary,
     get_supplier_bill_status_summary,
     get_supplier_rfq_offer_summary,

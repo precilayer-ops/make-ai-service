@@ -12,6 +12,7 @@ TOOL_STATUS = {
     "get_customer_order_rankings": "Checking customer orders",
     "get_sales_order_status_summary": "Checking order stages and open quotations",
     "get_customer_invoice_status_summary": "Checking customer invoices",
+    "trace_reference": "Tracing the reference across quotes, orders, invoices, jobs and purchase orders",
     "get_purchase_order_summary": "Checking purchase orders",
     "get_supplier_bill_status_summary": "Checking supplier bills",
     "get_supplier_rfq_offer_summary": "Checking supplier RFQs and offers",
