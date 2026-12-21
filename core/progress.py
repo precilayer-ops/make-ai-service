@@ -10,8 +10,11 @@ import json
 
 TOOL_STATUS = {
     "get_customer_order_rankings": "Checking customer orders",
+    "get_spend_and_margin_report": "Working out spend and gross profit",
+    "get_milestone_summary": "Checking sales order milestones",
     "get_sales_order_status_summary": "Checking order stages and open quotations",
     "get_customer_invoice_status_summary": "Checking customer invoices",
+    "trace_reference": "Tracing the reference across quotes, orders, invoices, jobs and purchase orders",
     "get_purchase_order_summary": "Checking purchase orders",
     "get_supplier_bill_status_summary": "Checking supplier bills",
     "get_supplier_rfq_offer_summary": "Checking supplier RFQs and offers",
@@ -24,6 +27,10 @@ TOOL_STATUS = {
     "estimate_cad_part_cost": "Estimating cost from the part geometry",
     "get_mes_production_and_wip_summary": "Checking shop-floor production",
     "get_downtime_report": "Checking machine downtime",
+    "get_machine_utilisation_report": "Checking machine utilisation",
+    "get_tooling_report": "Checking the tool library",
+    "get_inspection_report": "Checking quality inspections",
+    "get_raw_material_report": "Checking raw material records",
     "get_maintenance_report": "Checking preventive maintenance",
     "get_quality_period_report": "Checking quality figures for the period",
     "get_shift_roster": "Checking the shift roster",
