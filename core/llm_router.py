@@ -290,6 +290,27 @@ def _execute_tool(registry: Dict[str, Callable[..., Any]], name: str, tool_input
 _CACHE_POINT = {"cachePoint": {"type": "default"}}
 
 
+def _new_usage() -> Dict[str, Any]:
+    return {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0, "tool_calls_count": 0, "tool_names": []}
+
+
+def _carry_usage(carry: Dict[str, int], attempt: Dict[str, Any]) -> None:
+    """Keep the tokens of a failed model attempt: Bedrock billed them even though the answer came from another model."""
+    for k in ("input_tokens", "output_tokens", "total_tokens"):
+        carry[k] += attempt[k]
+
+
+def _add_usage(totals: Dict[str, Any], u: Dict[str, Any]) -> None:
+    """Add one Bedrock `usage` block to running totals. Prompt-cache reads/writes are billed but reported
+    separately from inputTokens, so they are counted as input (at the full rate: never under-estimates)."""
+    in_t = int(u.get("inputTokens") or 0) + int(u.get("cacheReadInputTokens") or 0) + int(u.get("cacheWriteInputTokens") or 0)
+    out_t = int(u.get("outputTokens") or 0)
+    totals["input_tokens"] += in_t
+    totals["output_tokens"] += out_t
+    totals["total_tokens"] += in_t + out_t
+
+
+
 def _supports_prompt_cache(model_id: str) -> bool:
     """Only Claude profiles get cachePoint blocks; others may reject them and trigger failover."""
     return "anthropic" in (model_id or "").lower()
@@ -484,18 +505,14 @@ class LLMRouter:
         force_tool: bool = False,
         require_code: bool = False,
         intent: str = "unknown",
+        usage_totals: Optional[Dict[str, Any]] = None,
     ) -> Tuple[str, str, Dict[str, Any]]:
         """Execute multi-round Bedrock Converse tool-calling loop and accumulate token usage."""
         client = self.bedrock_client
         working_msgs = list(messages)
         infer_cfg = {"temperature": temperature, "maxTokens": _max_tokens_for(model_id)}
-        usage_totals: Dict[str, Any] = {
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "total_tokens": 0,
-            "tool_calls_count": 0,
-            "tool_names": [],
-        }
+        if usage_totals is None:
+            usage_totals = _new_usage()
 
         seen_calls: set = set()
         nudged = False
@@ -513,13 +530,7 @@ class LLMRouter:
                 converse_kwargs["toolConfig"] = _tool_config_for(tool_config, model_id, (force_tool and round_idx == 0) or force_next)
             force_next = False
             resp = await asyncio.to_thread(client.converse, **converse_kwargs)
-            u = resp.get("usage") or {}
-            in_t = int(u.get("inputTokens") or 0)
-            out_t = int(u.get("outputTokens") or 0)
-            tot_t = int(u.get("totalTokens") or (in_t + out_t))
-            usage_totals["input_tokens"] += in_t
-            usage_totals["output_tokens"] += out_t
-            usage_totals["total_tokens"] += tot_t
+            _add_usage(usage_totals, resp.get("usage") or {})
 
             out_msg = resp.get("output", {}).get("message", {})
             if out_msg.get("content"):
@@ -614,13 +625,18 @@ class LLMRouter:
                 tool_config, registry = build_bedrock_tool_config(allowed_tools)
             temp_val = float(temperature if temperature is not None else 0.2)
             last_err: Optional[Exception] = None
+            carry = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
 
             for m_id in candidates:
+                attempt = _new_usage()
                 try:
                     text, stop_reason, usage_totals = await self._run_bedrock_converse(
                         m_id, converse_msgs, sys_prompt, temp_val, tool_config, registry,
                         force_tool=force_tool, require_code=(intent == "app_howto"), intent=intent,
+                        usage_totals=attempt,
                     )
+                    for k, v in carry.items():
+                        usage_totals[k] += v
                     return ChatResponse(
                         text=sanitize_text(text, wants_technical(user_text)),
                         model=m_id,
@@ -635,9 +651,11 @@ class LLMRouter:
                     )
                 except (ClientError, BotoCoreError, Exception) as e:
                     last_err = e
+                    _carry_usage(carry, attempt)
                     logger.warning(f"Bedrock profile '{m_id}' failed ({type(e).__name__}: {e}); trying next candidate...")
 
             if last_err is not None:
+                last_err.billed_usage = carry  # lets the caller audit tokens spent on attempts that all failed
                 raise last_err
 
         raise RuntimeError("AWS Bedrock credentials are not configured.")
@@ -658,6 +676,7 @@ class LLMRouter:
             yield f"data: {json.dumps({'text': refusal_reply(user_text), 'done': False})}\n\n"
             yield f"data: {json.dumps({'text': '', 'done': True, 'model': 'guardrail'})}\n\n"
             return
+        carry = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}  # tokens of failed attempts
         tracker = StatusTracker()
         yield tracker.next(START)  # first sign of life, before any setup work
         intent = "unknown" if disable_tools else resolve_intent(user_text, earlier_user_texts(prompt, messages))
@@ -688,16 +707,13 @@ class LLMRouter:
             client = self.bedrock_client
             allow_technical = wants_technical(user_text)
 
+            def _reported(t: Dict[str, Any]) -> Dict[str, Any]:
+                return {**t, **{k: t[k] + carry[k] for k in carry}}
+
             for m_id in candidates:
                 yielded_any = False
                 working_msgs = list(converse_msgs)
-                usage_totals: Dict[str, Any] = {
-                    "input_tokens": 0,
-                    "output_tokens": 0,
-                    "total_tokens": 0,
-                    "tool_calls_count": 0,
-                    "tool_names": [],
-                }
+                usage_totals = _new_usage()
                 seen_calls: set = set()
                 sanitizer = StreamSanitizer(allow_technical)
                 nudged = False
@@ -771,13 +787,9 @@ class LLMRouter:
                             elif "messageStop" in ev:
                                 stop_reason = ev["messageStop"].get("stopReason", "end_turn")
                             elif "metadata" in ev:
-                                u = (ev["metadata"] or {}).get("usage") or {}
-                                in_t = int(u.get("inputTokens") or 0)
-                                out_t = int(u.get("outputTokens") or 0)
-                                tot_t = int(u.get("totalTokens") or (in_t + out_t))
-                                usage_totals["input_tokens"] += in_t
-                                usage_totals["output_tokens"] += out_t
-                                usage_totals["total_tokens"] += tot_t
+                                _add_usage(usage_totals, (ev["metadata"] or {}).get("usage") or {})
+                                # running total, so a stop or error later in the answer still gets audited
+                                yield f"data: {json.dumps({'text': '', 'done': False, 'usage_so_far': _reported(usage_totals)})}\n\n"
 
                         if assistant_blocks:
                             working_msgs.append({"role": "assistant", "content": assistant_blocks})
@@ -826,7 +838,7 @@ class LLMRouter:
                                 yield f"data: {json.dumps({'text': closing_note(refs, amounts), 'done': False})}\n\n"
                             if stop_reason == "max_tokens":
                                 yield f"data: {json.dumps({'text': _TRUNCATION_NOTICE, 'done': False})}\n\n"
-                            yield f"data: {json.dumps({'text': '', 'done': True, 'model': m_id, 'usage': usage_totals, 'truncated': stop_reason == 'max_tokens'})}\n\n"
+                            yield f"data: {json.dumps({'text': '', 'done': True, 'model': m_id, 'usage': _reported(usage_totals), 'truncated': stop_reason == 'max_tokens'})}\n\n"
                             return
 
                         tool_uses = [blk["toolUse"] for blk in assistant_blocks if "toolUse" in blk]
@@ -837,19 +849,20 @@ class LLMRouter:
                         working_msgs.append({"role": "user", "content": _with_budget_notice(tool_results, round_idx)})
 
                     yield f"data: {json.dumps({'text': _EMPTY_ANSWER, 'done': False})}\n\n"
-                    yield f"data: {json.dumps({'text': '', 'done': True, 'model': m_id, 'usage': usage_totals})}\n\n"
+                    yield f"data: {json.dumps({'text': '', 'done': True, 'model': m_id, 'usage': _reported(usage_totals)})}\n\n"
                     return
 
                 except Exception as e:
                     if yielded_any:
                         logger.error(f"Bedrock mid-stream error on {m_id}: {e}")
-                        yield f"data: {json.dumps({'error': str(e), 'done': True, 'model': m_id})}\n\n"
+                        yield f"data: {json.dumps({'error': str(e), 'done': True, 'model': m_id, 'usage': _reported(usage_totals)})}\n\n"
                         return
+                    _carry_usage(carry, usage_totals)
                     logger.warning(f"Bedrock stream profile '{m_id}' failed ({type(e).__name__}: {e}); failing over...")
                     if line := tracker.next(BACKUP_MODEL):
                         yield line
 
-        yield f"data: {json.dumps({'error': 'AWS Bedrock is not configured or all model profiles failed.', 'done': True})}\n\n"
+        yield f"data: {json.dumps({'error': 'AWS Bedrock is not configured or all model profiles failed.', 'done': True, 'usage': {**_new_usage(), **carry}})}\n\n"
 
 
 llm_router = LLMRouter()

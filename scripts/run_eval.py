@@ -23,6 +23,16 @@ from core.llm_router import llm_router  # noqa: E402
 from core.prompts import AI_ESTIMATE_SYSTEM_PROMPT  # noqa: E402
 from schemas.chat import ChatMessage  # noqa: E402
 from evals.checks import evaluate  # noqa: E402
+from services.audit_logger import estimate_cost_usd  # noqa: E402
+
+# These runs bill the same AWS account but are not in the dashboard's audit_logs, so total them here.
+SPEND = {"input": 0, "output": 0, "usd": 0.0}
+
+
+def add_spend(model, in_t, out_t) -> None:
+    SPEND["input"] += int(in_t or 0)
+    SPEND["output"] += int(out_t or 0)
+    SPEND["usd"] += estimate_cost_usd(model, int(in_t or 0), int(out_t or 0))
 
 
 async def run_case(case: Dict[str, Any]) -> Dict[str, Any]:
@@ -34,6 +44,8 @@ async def run_case(case: Dict[str, Any]) -> Dict[str, Any]:
                 ev = json.loads(chunk[6:])
                 text += ev.get("text", "") or ""
                 model = ev.get("model") or model
+                if isinstance(ev.get("usage"), dict):
+                    add_spend(model, ev["usage"].get("input_tokens"), ev["usage"].get("output_tokens"))
             out = {"text": text, "model": model, "tools": []}
         else:
             estimate = case.get("mode") == "estimate"
@@ -46,6 +58,7 @@ async def run_case(case: Dict[str, Any]) -> Dict[str, Any]:
                 disable_tools=estimate,
             )
             out = {"text": r.text, "model": r.model, "tools": list(r.tool_names or [])}
+            add_spend(r.model, r.input_tokens, r.output_tokens)
     except Exception as e:  # noqa: BLE001
         out = {"error": f"{type(e).__name__}: {e}"}
     out["seconds"] = time.perf_counter() - started
@@ -96,6 +109,7 @@ async def main() -> int:
         print(f"  {cat:<18} {sum(v)}/{len(v)}")
     rate = passed / total if total else 0.0
     print(f"\nOVERALL {passed}/{total} = {rate:.0%}")
+    print(f"Bedrock spend of this run (not in the dashboard): {SPEND['input']:,} in / {SPEND['output']:,} out tokens, about ${SPEND['usd']:.2f}")
     lat = sorted(r["seconds"] for _, r in results)
     if lat:
         print(f"latency median {lat[len(lat)//2]:.1f}s  p90 {lat[int(len(lat)*0.9)-1]:.1f}s")
