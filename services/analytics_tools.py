@@ -1254,7 +1254,8 @@ def get_spend_dashboard_sections(start_date: Optional[str] = None, end_date: Opt
                                "previous_period": {"quote_turnaround_days": r2(quote_days_prev), "invoice_settlement_days": r2(inv_days_prev), "bill_settlement_days": r2(bill_days_prev)},
                                "change_percent": {"quote_turnaround": r2(_change_percent(quote_days, quote_days_prev)), "invoice_settlement": r2(_change_percent(inv_days, inv_days_prev)),
                                                   "bill_settlement": r2(_change_percent(bill_days, bill_days_prev))}},
-            "definition": "PURCHASE SPEND = the totals of purchase orders (not cancelled) created in the period, whose supplier company exists; it is NOT the supplier bills and "
+            "definition": "PURCHASE SPEND = the totals of purchase orders (not cancelled) created in the period, whose supplier company exists; the dashboard labels every purchase "
+                          "figure 'excluding tax', so call them that and never 'inc. tax'; it is NOT the supplier bills and "
                           "NOT the purchase order summary tool. Average PO value = total / number of purchase orders; active suppliers = suppliers with at least one such PO; by_customer "
                           "links a PO to a customer through its quotation. SALES CONVERSION: sent_quotes = quotes marked logged and sent, created in the period, valued at ship method 1; "
                           "sales_orders = the orders the spend dashboard counts. quote_to_order_ratio = sent quotes / sales orders x 100 (this is the dashboard's 'Sales Conversion "
