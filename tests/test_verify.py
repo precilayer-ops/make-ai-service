@@ -242,7 +242,7 @@ class TestRouterFigureRepair(unittest.TestCase):
         bad = _resp([{"text": "External process cost: ₹1,470,000,530.00 and supplier PO cost: ₹11,269,093.17."}])
         good = _resp([{"text": "External process cost: ₹1,470,005,300.00 and supplier PO cost: ₹11,269,093.17."}])
         res, calls = self._run([call, bad, good])
-        self.assertEqual(res.text, "External process cost: ₹1,470,005,300.00 and supplier PO cost: ₹11,269,093.17.")
+        self.assertEqual(res.text, "External process cost: ₹1,47,00,05,300.00 and supplier PO cost: ₹1,12,69,093.17.")  # regrouped Indian style
         self.assertEqual(len(calls), 3)
         self.assertIn("[Verification]", json.dumps(calls[2]))
         self.assertIn("1,470,000,530.00", json.dumps(calls[2]))
