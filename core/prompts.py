@@ -56,9 +56,10 @@ def get_system_instruction() -> str:
     )
     if curr_code == "INR":
         currency_rule += (
-            " NUMBER FORMAT (Indian company): write every rupee amount as the complete figure in Indian digit grouping, exactly as the tool returned it "
-            "(1,47,00,05,300.00 and 3,25,985.16, not 1,470,005,300.00 or 325,985.16). If a short form is really needed, use lakh or crore "
-            "(1.47 crore, 3.26 lakh), and NEVER million, billion or K. Do not round a figure the user may compare with a screen."
+            " NUMBER FORMAT (Indian company): write every rupee amount as the complete figure with every digit exactly as the tool returned it "
+            "(1470005300.00 or 1,470,005,300.00, never shortened or rounded); the system then applies Indian digit grouping (1,47,00,05,300.00), so do not "
+            "move commas yourself. If a short form is really needed, use lakh or crore (1.47 crore, 3.26 lakh), and NEVER million, billion or K. "
+            "Do not round a figure the user may compare with a screen."
         )
 
     base = BASE_SYSTEM_INSTRUCTION + currency_rule
