@@ -11,6 +11,7 @@ import json
 TOOL_STATUS = {
     "get_customer_order_rankings": "Checking customer orders",
     "get_spend_and_margin_report": "Working out spend and gross profit",
+    "get_spend_dashboard_sections": "Working out purchase spend, conversion and timing",
     "get_milestone_summary": "Checking sales order milestones",
     "get_sales_order_status_summary": "Checking order stages and open quotations",
     "get_customer_invoice_status_summary": "Checking customer invoices",
