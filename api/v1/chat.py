@@ -74,12 +74,16 @@ async def chat_completion(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     except Exception as e:
         logger.error(f"Error in chat_completion: {e}")
+        billed = getattr(e, "billed_usage", None) or {}
         await record_audit_log(
             user=current_user,
             endpoint="/api/v1/ai/chat",
             model=request.model or settings.BEDROCK_FAST_MODEL,
             status="error",
             latency_ms=(time.perf_counter() - start_time) * 1000,
+            input_tokens=billed.get("input_tokens", 0),
+            output_tokens=billed.get("output_tokens", 0),
+            total_tokens=billed.get("total_tokens", 0),
             error=str(e),
         )
         raise HTTPException(

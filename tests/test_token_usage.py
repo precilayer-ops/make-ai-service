@@ -186,3 +186,14 @@ class TestUsageMetricsEndpoint(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UsageGapTests(unittest.TestCase):
+    def test_gpt_oss_priced_at_aws_rate(self):
+        self.assertEqual(estimate_cost_usd("openai.gpt-oss-120b-1:0", 1_000_000, 1_000_000), 0.89)
+
+    def test_cache_tokens_counted_as_input(self):
+        from core.llm_router import _add_usage, _new_usage
+        t = _new_usage()
+        _add_usage(t, {"inputTokens": 10, "outputTokens": 5, "cacheReadInputTokens": 100, "cacheWriteInputTokens": 20})
+        self.assertEqual((t["input_tokens"], t["output_tokens"], t["total_tokens"]), (130, 5, 135))
