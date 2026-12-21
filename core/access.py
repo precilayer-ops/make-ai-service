@@ -51,7 +51,7 @@ ADMIN_ONLY = {"query_database_records", "aggregate_database_records", "search_co
 # A MES sign-in reads MES data only; the MAKE (ERP) admin chat reads MES, MAKE and Supply Chain. These tools read MAKE or
 # Supply Chain data (or compare it with MES), so MES sign-ins never get them, administrators included.
 MAKE_DATA_TOOLS = {
-    "get_customer_order_rankings", "get_sales_order_status_summary", "get_customer_invoice_status_summary", "trace_reference", "get_sales_analytics", "get_rfq_quote_summary",
+    "get_customer_order_rankings", "get_sales_order_status_summary", "get_customer_invoice_status_summary", "trace_reference", "get_spend_and_margin_report", "get_milestone_summary", "get_sales_analytics", "get_rfq_quote_summary",
     "get_purchase_order_summary", "get_supplier_bill_status_summary", "get_supplier_rfq_offer_summary", "get_supplier_scorecard_and_delay_radar", "get_quoted_vs_actual_variance",
     "get_manufacturing_master_data", "estimate_cad_part_cost",
 }
