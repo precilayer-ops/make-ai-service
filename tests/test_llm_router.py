@@ -295,6 +295,47 @@ class TestBedrockLLMRouter(unittest.TestCase):
         self.assertTrue(any(e.get("text") == "Independent estimate." for e in events))
         self.assertNotIn("toolConfig", seen_kwargs[0])
 
+    def test_failed_attempt_tokens_are_carried_into_reported_usage(self):
+        calls = {"n": 0}
+
+        class Boom(Exception):
+            pass
+
+        def _bad_stream():
+            yield {"metadata": {"usage": {"inputTokens": 100, "outputTokens": 10}}}
+            raise Boom("model fell over")
+
+        class FakeClient:
+            def converse_stream(self, **kwargs):
+                calls["n"] += 1
+                if calls["n"] == 1:
+                    return {"stream": _bad_stream()}
+                return {"stream": [
+                    {"contentBlockStart": {"contentBlockIndex": 0, "start": {}}},
+                    {"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"text": "ok"}}},
+                    {"contentBlockStop": {"contentBlockIndex": 0}},
+                    {"messageStop": {"stopReason": "end_turn"}},
+                    {"metadata": {"usage": {"inputTokens": 50, "outputTokens": 5, "cacheReadInputTokens": 30}}},
+                ]}
+
+        async def _collect():
+            router = LLMRouter()
+            router._bedrock_client = FakeClient()
+            with patch.object(router, "is_bedrock_configured", return_value=True), \
+                 patch("core.llm_router.select_bedrock_models", return_value=("bedrock", ["m1", "m2"])):
+                out = []
+                async for item in router.generate_chat_stream(prompt="hi", disable_tools=True):
+                    if item.startswith("data: "):
+                        out.append(json.loads(item[6:].strip()))
+                return out
+
+        events = asyncio.run(_collect())
+        done = [e for e in events if e.get("done") is True][-1]
+        self.assertEqual(done["model"], "m2")
+        self.assertEqual((done["usage"]["input_tokens"], done["usage"]["output_tokens"]), (180, 15))
+        running = [e["usage_so_far"] for e in events if "usage_so_far" in e]
+        self.assertTrue(running)  # a stop after a finished round still has usage to audit
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -36,6 +36,16 @@ sys.path.insert(0, ROOT)
 from core.guardrails import OUT_OF_SCOPE_REPLY, SECRETS_REPLY  # noqa: E402
 from core.llm_router import llm_router  # noqa: E402
 from schemas.chat import ChatMessage  # noqa: E402
+from services.audit_logger import estimate_cost_usd  # noqa: E402
+
+# These runs bill the same AWS account but are not in the dashboard's audit_logs, so total them here.
+SPEND = {"input": 0, "output": 0, "usd": 0.0}
+
+
+def add_spend(r) -> None:
+    SPEND["input"] += int(r.input_tokens or 0)
+    SPEND["output"] += int(r.output_tokens or 0)
+    SPEND["usd"] += estimate_cost_usd(r.model, int(r.input_tokens or 0), int(r.output_tokens or 0))
 
 RESULTS = os.path.join(ROOT, "evals", "question_bank_results.json")
 REPORT = os.path.join(ROOT, "evals", "question_bank_report.md")
@@ -73,6 +83,7 @@ async def ask(q: Dict[str, Any]) -> Dict[str, Any]:
     msgs.append(ChatMessage(role="user", content=q["question"]))
     try:
         r = await llm_router.generate_chat(messages=msgs)
+        add_spend(r)
         out = {"answer": r.text or "", "model": r.model, "tools": list(r.tool_names or [])}
     except Exception as e:  # noqa: BLE001
         out = {"answer": "", "model": None, "tools": [], "error": f"{type(e).__name__}: {e}"}
@@ -85,6 +96,7 @@ async def judge(q: Dict[str, Any], answer: str) -> Dict[str, str]:
     prompt = f"{convo}USER QUESTION: {q['question']}\n\nASSISTANT ANSWER:\n{answer[:6000]}"
     try:
         r = await llm_router.generate_chat(prompt=prompt, system_instruction=JUDGE_PROMPT, disable_tools=True, temperature=0)
+        add_spend(r)
         m = re.search(r"VERDICT:\s*(ANSWERED|PARTIAL|NOT_ANSWERED)\s*\|?\s*(?:REASON:\s*(.*))?", r.text or "", re.I)
         if m:
             return {"verdict": m.group(1).upper(), "reason": (m.group(2) or "").strip()}
@@ -194,6 +206,7 @@ async def main() -> int:
     report = build_report(all_qs, results)
     open(REPORT, "w", encoding="utf-8").write(report)
     print("\n" + report.split("## Every question")[0])
+    print(f"Bedrock spend of this run (not in the dashboard): {SPEND['input']:,} in / {SPEND['output']:,} out tokens, about ${SPEND['usd']:.2f}")
     return 0
 
 
