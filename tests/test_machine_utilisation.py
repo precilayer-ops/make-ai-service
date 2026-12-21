@@ -139,3 +139,82 @@ class UtilisationOnLiveRecords(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class _Coll:
+    def __init__(self, docs):
+        self.docs = docs
+
+    def find(self, flt=None, proj=None):
+        flt = flt or {}
+        st = (flt.get("status") or {}).get("$in")
+        return [d for d in self.docs if st is None or d.get("status") in st]
+
+    def find_one(self, *a, **k):
+        return self.docs[0] if self.docs else None
+
+
+class ReportsPageDefaultsOnDev(unittest.TestCase):
+    """On dev the chat said 65.3% (VMC-3 522h) while the Reports page said 53.2% (VMC-3 410h). Two causes: the page counts exactly 30
+    days back from now (26 working days, not 25), and its default view only counts time on jobs in five statuses."""
+
+    def _run(self, logs, projects, now):
+        from unittest import mock
+
+        import services.shopfloor_reports as sr
+
+        db = {
+            "pl_settings": _Coll([{"workingDays": [1, 2, 3, 4, 5, 6]}]), "pl_holidays": _Coll([]),
+            "pl_machines": _Coll([{"code": "VMC-1", "name": "Haas", "capacityHoursPerDay": 20, "status": "Available"}]),
+            "timelogs": _Coll(logs), "downtimelogs": _Coll([]), "pl_projects": _Coll(projects),
+        }
+
+        class _Db(dict):
+            name = "stand-in"
+
+        class _Meta(type):
+            def __instancecheck__(cls, obj):
+                return isinstance(obj, datetime)
+
+            def __call__(cls, *args, **kwargs):
+                return datetime(*args, **kwargs)
+
+        class _Dt(metaclass=_Meta):
+            utcnow = staticmethod(lambda: now)
+            strptime = staticmethod(datetime.strptime)
+            combine = staticmethod(datetime.combine)
+
+        with mock.patch.object(sr, "get_mes_db", return_value=_Db(db)), mock.patch.object(sr, "datetime", _Dt):
+            return sr.get_machine_utilisation_report()
+
+    def test_default_window_is_exactly_30_days_back_from_now(self):
+        now = datetime(2026, 12, 21, 8, 38, 20)
+        r = self._run([], [], now)
+        self.assertEqual(r["window"], "2026-11-21 to 2026-12-21")
+        self.assertEqual(r["fleet"]["workingDays"], count_working_days(now - timedelta(days=30), now, [1, 2, 3, 4, 5, 6], set()))
+        self.assertEqual(r["fleet"]["workingDays"], 26)  # 21 November is a Saturday and counts, as on the page
+
+    def test_the_page_default_view_counts_only_jobs_in_its_five_statuses(self):
+        now = datetime(2026, 12, 21, 8, 38, 20)
+        t0 = datetime(2026, 12, 1, 8, 0)
+        log = lambda pid, day, h: {"machineCode": "VMC-1", "projectId": pid, "clockInTime": t0 + timedelta(days=day), "clockOutTime": t0 + timedelta(days=day, hours=h)}
+        logs = [log("J-QC", 0, 10), log("J-PROD", 2, 30)]  # the second job is still In Production (different days, so no overlap)
+        projects = [{"projectId": "J-QC", "status": "In QC"}, {"projectId": "J-PROD", "status": "In Production"}]
+        r = self._run(logs, projects, now)
+        self.assertEqual(r["machines"][0]["loggedHours"], 40)  # the whole shop
+        screen = r["reports_page_default_view"]
+        self.assertEqual(screen["machines"][0]["loggedHours"], 10)  # what the Reports page shows by default
+        self.assertEqual(screen["fleet"]["loggedHours"], 10)
+
+    def test_each_of_the_five_statuses_counts_and_the_others_do_not(self):
+        now = datetime(2026, 12, 21, 8, 38, 20)
+        t0 = datetime(2026, 12, 1, 8, 0)
+        counted = ["In QC", "QC", "In External Processing", "Ready to Dispatch", "Dispatched"]
+        left_out = ["In Production", "Planned", "Completed", "Unplanned", "On Hold"]
+        projects, logs = [], []
+        for n, status in enumerate(counted + left_out):
+            projects.append({"projectId": f"J{n}", "status": status})
+            logs.append({"machineCode": "VMC-1", "projectId": f"J{n}", "clockInTime": t0 + timedelta(days=n), "clockOutTime": t0 + timedelta(days=n, hours=2)})
+        r = self._run(logs, projects, now)
+        self.assertEqual(r["machines"][0]["loggedHours"], 20)
+        self.assertEqual(r["reports_page_default_view"]["machines"][0]["loggedHours"], 10)  # five jobs of two hours
