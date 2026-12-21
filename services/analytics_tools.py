@@ -947,6 +947,328 @@ def milestone_pipeline(now: datetime, status: Optional[str] = None, criticality:
     }}]
 
 
+_PROCESS_NAMES = {1: "CNC Machining", 2: "3D Printing", 3: "Sheet Metal Fabrication", 4: "Injection Molding/Casting", 5: "Complete Assembly",
+                  6: "Vacuum Casting", 7: "Jigs and Fixtures", 8: "Off-the-shelf parts (OEM)", 11: "Others", 12: "Reverse Engineering"}
+_DAY_MS = 86400000
+
+
+def _change_percent(cur: float, prev: float) -> float:
+    """The dashboard's change figure: against the previous period; 100 when there was nothing before and something now."""
+    if prev > 0:
+        return (cur - prev) / prev * 100
+    return 100.0 if cur > 0 else 0.0
+
+
+def _sent_quote_values(q: Dict[str, Any]) -> Tuple[float, float]:
+    """(value including tax, value excluding tax) of a sent quote at ship method 1, as the sales conversion section values it."""
+    co = q.get("companyInfo") or {}
+    tax_count = sum(1 for t in (co.get("taxes"), co.get("taxes2")) if _js_num(t) > 0)
+    shipping = q.get("shippingCharge1") or 0
+    return (erp_order_total(q, 1, tax_count, q.get("orderCertificationsCost"), shipping) or 0.0,
+            erp_order_total(q, 1, 0, q.get("orderCertificationsCost"), shipping) or 0.0)
+
+
+def _conversion_side(quote_rows: List[Dict[str, Any]], order_rows: List[Dict[str, Any]]):
+    customers: Dict[Any, Dict[str, Any]] = {}
+    techs: Dict[Any, Dict[str, Any]] = {}
+
+    def slot(table: Dict[Any, Dict[str, Any]], key: Any, name: str) -> Dict[str, Any]:
+        return table.setdefault(key, {"name": name, "q_ex": 0.0, "q_inc": 0.0, "o_ex": 0.0, "o_inc": 0.0})
+
+    for q in quote_rows:
+        inc, ex = _sent_quote_values(q)
+        co = q.get("companyInfo") or {}
+        pid = q.get("selectedProcess") or 11
+        for t in (slot(customers, str(co["_id"]) if co.get("_id") else "individual", co.get("companyName") or "Individual Customer"),
+                  slot(techs, pid, _PROCESS_NAMES.get(pid, "Others"))):
+            t["q_ex"] += ex
+            t["q_inc"] += inc
+    for o in order_rows:
+        inc, ex = _order_values(o)
+        co = o.get("companyInfo") or {}
+        pid = (o.get("quoteId") or {}).get("selectedProcess") or 11
+        for t in (slot(customers, str(co["_id"]) if co.get("_id") else "individual", co.get("companyName") or "Individual Customer"),
+                  slot(techs, pid, _PROCESS_NAMES.get(pid, "Others"))):
+            t["o_ex"] += ex
+            t["o_inc"] += inc
+    return customers, techs
+
+
+def sales_conversion(quote_rows: List[Dict[str, Any]], order_rows: List[Dict[str, Any]], prev_quote_rows: Optional[List[Dict[str, Any]]] = None,
+                     prev_order_rows: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+    """The Spend Dashboard's Sales Conversion Ratio as getYtdConversionData builds it: sent quotes against sales orders, in total, by
+    customer and by technology. quote_to_order is quotes / orders * 100 (the card, can exceed 100%); order_to_quote is orders / quotes * 100."""
+    def row(t: Dict[str, Any]) -> Dict[str, Any]:
+        return {"name": t["name"], "sent_quotes_ex_tax": t["q_ex"], "sent_quotes_inc_tax": t["q_inc"], "sales_orders_ex_tax": t["o_ex"], "sales_orders_inc_tax": t["o_inc"],
+                "quote_to_order_ratio_ex_tax": t["q_ex"] / t["o_ex"] * 100 if t["o_ex"] > 0 else 0.0,
+                "quote_to_order_ratio_inc_tax": t["q_inc"] / t["o_inc"] * 100 if t["o_inc"] > 0 else 0.0,
+                "order_to_quote_ratio_ex_tax": t["o_ex"] / t["q_ex"] * 100 if t["q_ex"] > 0 else 0.0,
+                "order_to_quote_ratio_inc_tax": t["o_inc"] / t["q_inc"] * 100 if t["q_inc"] > 0 else 0.0}
+
+    customers, techs = _conversion_side(quote_rows, order_rows)
+    by_customer = sorted((row(t) for t in customers.values()), key=lambda r: -r["sales_orders_ex_tax"])
+    by_technology = sorted((row(t) for t in techs.values()), key=lambda r: -r["sales_orders_ex_tax"])
+    totals = {"name": "Total", "q_ex": sum(t["q_ex"] for t in customers.values()), "q_inc": sum(t["q_inc"] for t in customers.values()),
+              "o_ex": sum(t["o_ex"] for t in customers.values()), "o_inc": sum(t["o_inc"] for t in customers.values())}
+    out = {"summary": row(totals), "by_customer": by_customer, "by_technology": by_technology}
+    if prev_quote_rows is not None and prev_order_rows is not None:
+        pc, _ = _conversion_side(prev_quote_rows, prev_order_rows)
+        prev = row({"name": "Previous", "q_ex": sum(t["q_ex"] for t in pc.values()), "q_inc": sum(t["q_inc"] for t in pc.values()),
+                    "o_ex": sum(t["o_ex"] for t in pc.values()), "o_inc": sum(t["o_inc"] for t in pc.values())})
+        out["change_percent"] = {k: _change_percent(out["summary"][k], prev[k]) for k in (
+            "quote_to_order_ratio_ex_tax", "quote_to_order_ratio_inc_tax", "order_to_quote_ratio_ex_tax", "order_to_quote_ratio_inc_tax")}
+    return out
+
+
+def _money(x: Any) -> float:
+    return float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) else 0.0
+
+
+def purchase_spend_summary(po_rows: List[Dict[str, Any]], customer_of: Dict[str, str], prev_total: Optional[float] = None) -> Dict[str, Any]:
+    """The Spend Dashboard's Purchase Spend as getYtdSpendData (Supply Chain) builds it: purchase order totals by supplier, by technology,
+    by customer (a PO is linked to a customer through its quotation) and by month, with the summary cards."""
+    suppliers: Dict[str, Dict[str, Any]] = {}
+    techs: Dict[Any, Dict[str, Any]] = {}
+    customers: Dict[str, Dict[str, Any]] = {}
+    trend: Dict[str, Dict[str, Any]] = {}
+    for r in po_rows:
+        amount = _money(r.get("totalAmount"))
+        sid = str(r.get("supplierId"))
+        s = suppliers.setdefault(sid, {"name": r.get("companyName"), "spend": 0.0, "orders": 0})
+        s["spend"] += amount
+        s["orders"] += 1
+        pid = r.get("selectedProcess")
+        t = techs.setdefault(pid, {"name": _PROCESS_NAMES.get(pid, "Unknown Technology"), "spend": 0.0, "orders": 0})
+        t["spend"] += amount
+        t["orders"] += 1
+        qid = str(r["quotationId"]) if r.get("quotationId") else ""
+        cname = customer_of.get(qid) or "Individual Customer"
+        c = customers.setdefault(cname, {"name": cname, "spend": 0.0, "orders": 0})
+        c["spend"] += amount
+        c["orders"] += 1
+        d = r["createdAt"]
+        m = trend.setdefault(f"{d.year}-{d.month:02d}", {"month": f"{d.year}-{d.month:02d}", "spend": 0.0, "orders": 0})
+        m["spend"] += amount
+        m["orders"] += 1
+
+    def rows(table: Dict[Any, Dict[str, Any]]) -> List[Dict[str, Any]]:
+        return [{"name": v["name"], "purchase_orders": v["orders"], "total_spend": v["spend"], "average_po_value": v["spend"] / v["orders"] if v["orders"] else 0.0}
+                for v in sorted(table.values(), key=lambda v: -v["spend"])]
+
+    total = sum(s["spend"] for s in suppliers.values())
+    count = sum(s["orders"] for s in suppliers.values())
+    summary = {"total_spend": total, "purchase_orders": count, "average_po_value": total / count if count else 0.0, "active_suppliers": len(suppliers)}
+    if prev_total is not None:
+        summary["change_percent"] = _change_percent(total, prev_total)
+    return {"summary": summary, "by_supplier": rows(suppliers), "by_customer": rows(customers), "by_technology": rows(techs),
+            "monthly_trend": [{"month": m["month"], "purchase_orders": m["orders"], "total_spend": m["spend"]} for m in sorted(trend.values(), key=lambda m: m["month"])]}
+
+
+def _users_companies(user_key: str, as_name: str = "userInfo", company_as: str = "companyInfo") -> List[Dict[str, Any]]:
+    return [{"$lookup": {"from": "users", "localField": user_key, "foreignField": "_id", "as": as_name}}, {"$unwind": f"${as_name}"},
+            {"$lookup": {"from": "companies", "localField": f"{as_name}.companySiteId", "foreignField": "_id", "as": company_as}},
+            {"$unwind": {"path": f"${company_as}", "preserveNullAndEmptyArrays": True}}]
+
+
+def _sent_quote_rows(db, cond: Dict[str, Any], company_id: Any, process: Optional[int]) -> List[Dict[str, Any]]:
+    pipeline: List[Dict[str, Any]] = [{"$match": {"$and": [{"isLogged": True}, {"isSent": True}, {"quoteCreatedAt": cond}]}}, *_users_companies("userId", "userId")]
+    post: Dict[str, Any] = {}
+    if company_id is not None:
+        post["companyInfo._id"] = company_id
+    if process is not None:
+        post["selectedProcess"] = process
+    if post:
+        pipeline.append({"$match": post})
+    return list(db["quotes"].aggregate(pipeline))
+
+
+def _avg_days(coll, pipeline: List[Dict[str, Any]]) -> float:
+    out = list(coll.aggregate(pipeline))
+    return float(out[0].get("avgDays") or 0) if out else 0.0
+
+
+def _days_between(end: str, start: Any) -> Dict[str, Any]:
+    return {"$divide": [{"$max": [0, {"$subtract": [end, start]}]}, _DAY_MS]}
+
+
+def _quote_turnaround_days(db, cond: Dict[str, Any], company_id: Any, process: Optional[int]) -> float:
+    """Average days from a quote being created to being sent, over quotes sent in the period (getProcessTimingData)."""
+    pipeline: List[Dict[str, Any]] = [{"$match": {"$and": [{"isSent": True}, {"quotationSentDate": {"$exists": True, "$ne": None}}, {"quoteCreatedAt": cond}]}}]
+    post: Dict[str, Any] = {}
+    if company_id is not None:
+        post["companyInfo._id"] = company_id
+    if process is not None:
+        post["selectedProcess"] = process
+    if post:
+        pipeline += [*_users_companies("userId"), {"$match": post}]
+    pipeline += [{"$project": {"daysToSent": _days_between("$quotationSentDate", "$quoteCreatedAt")}}, {"$group": {"_id": None, "avgDays": {"$avg": "$daysToSent"}}}]
+    return _avg_days(db["quotes"], pipeline)
+
+
+def _invoice_settlement_days(db, cond: Dict[str, Any], company_id: Any, process: Optional[int]) -> float:
+    """Average days from a customer invoice being sent (or created) to being paid, over invoices paid and created in the period."""
+    pipeline: List[Dict[str, Any]] = [{"$match": {"$and": [{"isPaid": True}, {"paymentDate": {"$exists": True, "$ne": None}}, {"createdAt": cond}]}}]
+    post: Dict[str, Any] = {}
+    if company_id is not None:
+        post["companyInfo._id"] = company_id
+    if process is not None:
+        post["quoteInfo.selectedProcess"] = process
+    if post:
+        pipeline += [*_users_companies("userId"),
+                     {"$lookup": {"from": "checkouts", "localField": "salesOrderId", "foreignField": "_id", "as": "soInfo"}},
+                     {"$unwind": {"path": "$soInfo", "preserveNullAndEmptyArrays": True}},
+                     {"$lookup": {"from": "quotes", "localField": "soInfo.quoteId", "foreignField": "_id", "as": "quoteInfo"}},
+                     {"$unwind": {"path": "$quoteInfo", "preserveNullAndEmptyArrays": True}}, {"$match": post}]
+    pipeline += [{"$project": {"daysToPay": _days_between("$paymentDate", {"$ifNull": ["$sentDate", "$createdAt"]})}},
+                 {"$group": {"_id": None, "avgDays": {"$avg": "$daysToPay"}}}]
+    return _avg_days(db["invoices"], pipeline)
+
+
+_PO_JOINS = [
+    {"$lookup": {"from": "supplierrfqoffers", "localField": "supplierRfqOfferId", "foreignField": "_id", "as": "supplierRfqOffer"}},
+    {"$unwind": {"path": "$supplierRfqOffer", "preserveNullAndEmptyArrays": True}},
+    {"$lookup": {"from": "rfqoffers", "localField": "supplierRfqOffer.rfqOfferId", "foreignField": "_id", "as": "rfqInfo"}},
+    {"$unwind": {"path": "$rfqInfo", "preserveNullAndEmptyArrays": True}},
+]
+
+
+def _po_post_match(supplier_key: str, supplier_id: Any, process: Optional[int], quote_ids: Optional[List[Any]]) -> Dict[str, Any]:
+    post: Dict[str, Any] = {}
+    if supplier_id is not None:
+        post[supplier_key] = supplier_id
+    if process is not None:
+        post["rfqInfo.selectedProcess"] = process
+    if quote_ids is not None:
+        post["rfqInfo.quotationId"] = {"$in": quote_ids}
+    return post
+
+
+def _purchase_order_rows(sc, cond: Dict[str, Any], supplier_id: Any, process: Optional[int], quote_ids: Optional[List[Any]]) -> List[Dict[str, Any]]:
+    """Purchase orders that are not cancelled and were created in the period, each with its supplier company (a PO without one is not counted)."""
+    pipeline: List[Dict[str, Any]] = [
+        {"$match": {"$and": [{"status": {"$ne": "Cancelled"}}, {"createdAt": cond}]}},
+        {"$lookup": {"from": "suppliercompanies", "localField": "supplierId", "foreignField": "_id", "as": "supplierInfo"}}, {"$unwind": "$supplierInfo"},
+        *_PO_JOINS]
+    post = _po_post_match("supplierInfo._id", supplier_id, process, quote_ids)
+    if post:
+        pipeline.append({"$match": post})
+    pipeline.append({"$project": {"supplierId": "$supplierInfo._id", "companyName": "$supplierInfo.companyName", "selectedProcess": "$rfqInfo.selectedProcess",
+                                  "quotationId": "$rfqInfo.quotationId", "createdAt": 1, "totalAmount": {"$ifNull": ["$totalAmount", 0]}}})
+    return list(sc["purchaseorders"].aggregate(pipeline))
+
+
+def _bill_settlement_days(sc, cond: Dict[str, Any], supplier_id: Any, process: Optional[int], quote_ids: Optional[List[Any]]) -> float:
+    """Average days from a supplier bill being created to its remittance, over bills paid and created in the period."""
+    pipeline: List[Dict[str, Any]] = [
+        {"$match": {"$and": [{"isPaid": True}, {"remittanceDate": {"$exists": True, "$ne": None}}, {"createdAt": cond}]}},
+        {"$lookup": {"from": "purchaseorders", "localField": "purchaseOrderId", "foreignField": "_id", "as": "poInfo"}}, {"$unwind": "$poInfo"},
+        {"$lookup": {"from": "supplierrfqoffers", "localField": "poInfo.supplierRfqOfferId", "foreignField": "_id", "as": "supplierRfqOffer"}},
+        {"$unwind": {"path": "$supplierRfqOffer", "preserveNullAndEmptyArrays": True}},
+        {"$lookup": {"from": "rfqoffers", "localField": "supplierRfqOffer.rfqOfferId", "foreignField": "_id", "as": "rfqInfo"}},
+        {"$unwind": {"path": "$rfqInfo", "preserveNullAndEmptyArrays": True}}]
+    post = _po_post_match("supplierId", supplier_id, process, quote_ids)
+    if post:
+        pipeline.append({"$match": post})
+    pipeline += [{"$project": {"daysToPay": _days_between("$remittanceDate", "$createdAt")}}, {"$group": {"_id": None, "avgDays": {"$avg": "$daysToPay"}}}]
+    return _avg_days(sc["bills"], pipeline)
+
+
+def get_spend_dashboard_sections(start_date: Optional[str] = None, end_date: Optional[str] = None, company: Optional[str] = None,
+                                 supplier: Optional[str] = None, process: Optional[int] = None, compare: str = "previous", top_n: int = 10) -> Dict[str, Any]:
+    """
+    The other sections of the ERP Spend Dashboard: PURCHASE SPEND (total purchase spend, number of purchase orders, average PO value,
+    active suppliers, top suppliers, by customer and by technology), the SALES CONVERSION RATIO (sent quotes value against sales orders
+    value, by customer and by technology) and the PROCESS TIMING KPIs (quote turnaround days, invoice settlement days, bill settlement days).
+    Use for "total purchase spend", "how many purchase orders", "average PO value", "active suppliers", "top suppliers by spend",
+    "sales conversion", "quote to order ratio", "quote turnaround", "invoice settlement days", "bill settlement days", "how long do we take to
+    pay suppliers / get paid". These are NOT the supplier bills or the purchase order summary tools: this tool counts the way the dashboard does.
+    Never work these out yourself.
+
+    Args:
+        start_date: 'YYYY-MM-DD'. Default is 1 January of this year (the dashboard's default).
+        end_date: 'YYYY-MM-DD'. Default is today.
+        company: Part of a customer company name (the dashboard's customer filter).
+        supplier: Part of a supplier company name (the dashboard's supplier filter).
+        process: The manufacturing process number (the dashboard's process filter).
+        compare: 'previous' (the period just before) or 'year' (the same dates a year earlier) for the change figures.
+        top_n: Rows to list in each table (default 10).
+    """
+    try:
+        db, sc = get_analytics_db(), get_sc_analytics_db()
+        curr = get_org_currency()
+        today = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+        start, end = _day_start(start_date) or datetime(today.year, 1, 1), _day_start(end_date) or today
+        company_id = supplier_id = None
+        if company and company.strip():
+            hit = db["companies"].find_one({"companyName": {"$regex": re.escape(company.strip()), "$options": "i"}}, {"_id": 1})
+            if not hit:
+                return {"note": f"No customer company matches '{company}'.", "period": f"{start:%Y-%m-%d} to {end:%Y-%m-%d}"}
+            company_id = hit["_id"]
+        if supplier and supplier.strip():
+            hit = sc["suppliercompanies"].find_one({"companyName": {"$regex": re.escape(supplier.strip()), "$options": "i"}}, {"_id": 1})
+            if not hit:
+                return {"note": f"No supplier company matches '{supplier}'.", "period": f"{start:%Y-%m-%d} to {end:%Y-%m-%d}"}
+            supplier_id = hit["_id"]
+        span = end - start
+        if compare == "year":
+            prev_start, prev_end = start.replace(year=start.year - 1, day=min(start.day, 28)), end.replace(year=end.year - 1, day=min(end.day, 28))
+        else:
+            prev_start, prev_end = start - span, start
+        cur, prev = {"$gte": start, "$lte": end}, {"$gte": prev_start, "$lte": prev_end}
+
+        # Purchase spend: with a customer filter the page passes the ids of that customer's quotes (a dummy id when it has none).
+        quote_ids = None
+        if company_id is not None:
+            quote_ids = [q["_id"] for q in db["quotes"].aggregate([*_users_companies("userId"), {"$match": {"companyInfo._id": company_id}}, {"$project": {"_id": 1}}])] or [ObjectId("0" * 24)]
+        pos = _purchase_order_rows(sc, cur, supplier_id, process, quote_ids)
+        prev_pos = _purchase_order_rows(sc, prev, supplier_id, process, quote_ids)
+        qids = list({r["quotationId"] for r in pos if r.get("quotationId")})
+        customer_of = {str(q["_id"]): ((q.get("companyInfo") or {}).get("companyName") or "Individual Customer")
+                       for q in db["quotes"].aggregate([{"$match": {"_id": {"$in": qids}}}, *_users_companies("userId")])} if qids else {}
+        purchase = purchase_spend_summary(pos, customer_of, sum(_money(r.get("totalAmount")) for r in prev_pos))
+
+        conversion = sales_conversion(_sent_quote_rows(db, cur, company_id, process), _spend_rows(db, cur, company_id, process),
+                                      _sent_quote_rows(db, prev, company_id, process), _spend_rows(db, prev, company_id, process))
+
+        quote_days, quote_days_prev = _quote_turnaround_days(db, cur, company_id, process), _quote_turnaround_days(db, prev, company_id, process)
+        inv_days, inv_days_prev = _invoice_settlement_days(db, cur, company_id, process), _invoice_settlement_days(db, prev, company_id, process)
+        bill_days, bill_days_prev = _bill_settlement_days(sc, cur, supplier_id, process, quote_ids), _bill_settlement_days(sc, prev, supplier_id, process, quote_ids)
+
+        r2 = lambda x: round(x, 2)  # noqa: E731
+        cap = max(1, min(int(top_n or 10), 100))
+
+        def tidy(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+            return [{k: (r2(v) if isinstance(v, float) else v) for k, v in r.items()} for r in rows[:cap]]
+
+        def tidy_one(d: Dict[str, Any]) -> Dict[str, Any]:
+            return {k: (r2(v) if isinstance(v, float) else v) for k, v in d.items()}
+
+        return serialize_mongo({
+            "instance": "MAKE", "source_database": "MAKE and Supply Chain", "currency": curr, "period": f"{start:%Y-%m-%d} to {end:%Y-%m-%d}",
+            "compared_with": f"{prev_start:%Y-%m-%d} to {prev_end:%Y-%m-%d}",
+            "purchase_spend": {"summary": tidy_one(purchase["summary"]), "suppliers_total": len(purchase["by_supplier"]), "by_supplier": tidy(purchase["by_supplier"]),
+                               "by_customer": tidy(purchase["by_customer"]), "by_technology": tidy(purchase["by_technology"]), "monthly_trend": tidy(purchase["monthly_trend"])},
+            "sales_conversion": {"summary": tidy_one(conversion["summary"]), "change_percent": tidy_one(conversion.get("change_percent", {})),
+                                 "by_customer": tidy(conversion["by_customer"]), "by_technology": tidy(conversion["by_technology"])},
+            "process_timing": {"quote_turnaround_days": r2(quote_days), "invoice_settlement_days": r2(inv_days), "bill_settlement_days": r2(bill_days),
+                               "previous_period": {"quote_turnaround_days": r2(quote_days_prev), "invoice_settlement_days": r2(inv_days_prev), "bill_settlement_days": r2(bill_days_prev)},
+                               "change_percent": {"quote_turnaround": r2(_change_percent(quote_days, quote_days_prev)), "invoice_settlement": r2(_change_percent(inv_days, inv_days_prev)),
+                                                  "bill_settlement": r2(_change_percent(bill_days, bill_days_prev))}},
+            "definition": "PURCHASE SPEND = the totals of purchase orders (not cancelled) created in the period, whose supplier company exists; the dashboard labels every purchase "
+                          "figure 'excluding tax', so call them that and never 'inc. tax'; it is NOT the supplier bills and "
+                          "NOT the purchase order summary tool. Average PO value = total / number of purchase orders; active suppliers = suppliers with at least one such PO; by_customer "
+                          "links a PO to a customer through its quotation. SALES CONVERSION: sent_quotes = quotes marked logged and sent, created in the period, valued at ship method 1; "
+                          "sales_orders = the orders the spend dashboard counts. quote_to_order_ratio = sent quotes / sales orders x 100 (this is the dashboard's 'Sales Conversion "
+                          "Ratio' card, e.g. 1046.8% = 10.47x, and it can exceed 100%); order_to_quote_ratio = orders / quotes x 100 (the 'Order / Quote Ratio (Standard)' column). "
+                          "PROCESS TIMING = average days from quote created to sent (quotes sent in the period), from invoice sent to paid (invoices paid and created in the period) and from "
+                          "supplier bill created to remittance (bills paid and created in the period). Figures stop at the end date's midnight, like the spend figures. "
+                          "Say which figure is with or without tax for the conversion values.",
+        })
+    except Exception as e:
+        logger.error(f"Error in get_spend_dashboard_sections: {e}")
+        return {"error": str(e), "instance": settings.INSTANCE_NAME}
+
+
 def get_milestone_summary(status: Optional[str] = None, criticality: Optional[str] = None, order_ref: Optional[str] = None, customer_po: Optional[str] = None,
                           assigned_email: Optional[str] = None, start_date: Optional[str] = None, end_date: Optional[str] = None,
                           bucket: Optional[str] = None, limit: int = 10) -> Dict[str, Any]:
@@ -2051,6 +2373,7 @@ ERP_ANALYTICS_TOOLS = [
     get_customer_invoice_status_summary,
     trace_reference,
     get_spend_and_margin_report,
+    get_spend_dashboard_sections,
     get_milestone_summary,
     get_purchase_order_summary,
     get_supplier_bill_status_summary,
