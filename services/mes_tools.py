@@ -302,6 +302,7 @@ def get_mes_quality_and_ncr_insights(
         )
         inspection_summary = list(
             db["qualityinspections"].aggregate([
+                {"$match": {"deletedAt": None}},
                 {"$group": {"_id": {"status": "$status", "result": "$overallResult"}, "count": {"$sum": 1}}},
                 {"$sort": {"count": -1}},
                 {"$limit": 15},

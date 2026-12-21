@@ -1008,4 +1008,263 @@ def get_machine_utilisation_report(period: Optional[str] = None, machine: Option
         return _mes_error_response("get_machine_utilisation_report", e, db_name)
 
 
-SHOPFLOOR_TOOLS = [get_mes_users_summary, get_downtime_report, get_machine_utilisation_report, get_maintenance_report, get_quality_period_report, get_shift_roster, get_operator_hours, get_clocked_in_now, get_my_work, get_mes_dashboard_summary]
+def _person_name(u: Optional[Dict[str, Any]]) -> Optional[str]:
+    if not u:
+        return None
+    return (" ".join(x for x in (u.get("firstName"), u.get("lastName")) if x).strip()) or u.get("username")
+
+
+def inspection_pass_rate(passed: int, failed: int) -> Optional[float]:
+    """Pass rate over inspections that have a result (passed + failed); pending and in progress are not counted."""
+    decided = passed + failed
+    return round(100 * passed / decided, 1) if decided else None
+
+
+def get_inspection_report(period: Optional[str] = None, status: Optional[str] = None, inspection_type: Optional[str] = None,
+                          job: Optional[str] = None, inspector: Optional[str] = None, limit: int = 10) -> Dict[str, Any]:
+    """
+    Quality inspections the way the MES Inspections list shows them (archived inspections are hidden): counts by result and type,
+    the pass rate, and the matching inspections with inspector, job, date and notes. Use for "which inspection failed last",
+    "who was the inspector", "failed inspections this month", "inspections for job 608TS-277", "how many inspections are pending",
+    "inspections done by <name>". Do not use a free-form query for inspections.
+
+    Args:
+        period: Plain words for the inspection date: 'today', 'this week', 'last month', 'november', '2026-11'. Empty means all time.
+        status: 'passed', 'failed', 'pending' or 'in_progress'.
+        inspection_type: 'receiving', 'in_process' or 'final'.
+        job: Job or project reference (a part of the job key, such as '608TS-277' or '608TS').
+        inspector: Part of the inspector's name or username.
+        limit: Maximum inspections to list, newest first (default 10, at most 50).
+
+    Returns:
+        Totals by status and type, the pass rate, and the matching inspections (newest first).
+    """
+    db_name = None
+    try:
+        db = get_mes_db()
+        db_name = db.name
+        start, end, label = parse_period(period)
+        match: Dict[str, Any] = {"deletedAt": None, **_date_filter("inspectionDate", start, end)}
+        if status and status.strip():
+            match["status"] = status.strip().lower().replace(" ", "_")
+        if inspection_type and inspection_type.strip():
+            match["inspectionType"] = inspection_type.strip().lower().replace(" ", "_").replace("-", "_")
+        if job and job.strip():
+            match["jobKey"] = {"$regex": re.escape(job.strip()), "$options": "i"}
+        note = None
+        if inspector and inspector.strip():
+            rx = {"$regex": re.escape(inspector.strip()), "$options": "i"}
+            ids = [u["_id"] for u in db["users"].find({"$or": [{"firstName": rx}, {"lastName": rx}, {"username": rx}]}, {"_id": 1})]
+            if not ids:
+                note = f"No MES user matches '{inspector}'."
+            match["inspectorId"] = {"$in": ids}
+        by_status: Dict[str, int] = defaultdict(int)
+        by_type: Dict[str, Dict[str, int]] = defaultdict(lambda: defaultdict(int))
+        for r in db["qualityinspections"].aggregate([{"$match": match}, {"$group": {"_id": {"type": "$inspectionType", "status": "$status"}, "n": {"$sum": 1}}}]):
+            by_status[r["_id"].get("status") or "unknown"] += r["n"]
+            by_type[r["_id"].get("type") or "unknown"][r["_id"].get("status") or "unknown"] += r["n"]
+        cap = max(1, min(int(limit or 10), 50))
+        rows = list(db["qualityinspections"].find(match, {"inspectionNumber": 1, "jobKey": 1, "inspectionType": 1, "status": 1, "overallResult": 1, "inspectionDate": 1,
+                                                          "inspectorId": 1, "notes": 1, "isExternal": 1}).sort([("inspectionDate", -1), ("createdAt", -1)]).limit(cap))
+        users = {u["_id"]: u for u in db["users"].find({"_id": {"$in": [r.get("inspectorId") for r in rows if r.get("inspectorId")]}}, {"firstName": 1, "lastName": 1, "username": 1})}
+        listed = [{"inspection": (re.match(r"INS-\d+", r.get("inspectionNumber") or "") or [r.get("inspectionNumber")])[0], "job": r.get("jobKey"), "type": r.get("inspectionType"), "status": r.get("status"),
+                   "result": r.get("overallResult"), "date": r.get("inspectionDate"), "inspector": _person_name(users.get(r.get("inspectorId"))),
+                   "notes": (r.get("notes") or "")[:200] or None} for r in rows]
+        out = {
+            "instance": "MES", "source_database": "MES", "database": db_name, "period": label,
+            "total": sum(by_status.values()), "by_status": dict(by_status),
+            "pass_rate_percent": inspection_pass_rate(by_status.get("passed", 0), by_status.get("failed", 0)),
+            "by_type": [{"type": t, **st, "pass_rate_percent": inspection_pass_rate(st.get("passed", 0), st.get("failed", 0))} for t, st in by_type.items()],
+            "inspections": listed,
+            "definition": "Archived (deleted) inspections are left out, as on the MES Inspections list. Pass rate = passed / (passed + failed); pending and in-progress ones are not counted.",
+        }
+        if note:
+            out["inspector_note"] = note
+        return serialize_mongo(out)
+    except Exception as e:  # noqa: BLE001
+        return _mes_error_response("get_inspection_report", e, db_name)
+
+
+def get_raw_material_report(search: Optional[str] = None, job: Optional[str] = None, status: Optional[str] = None, limit: int = 15) -> Dict[str, Any]:
+    """
+    Raw material stock with its traceability: heat number, lot number, batch, material certificate number, test certificate
+    documents, supplier, PO, rack and location, and the jobs it was linked to. Use for "what material is job 608TS-277 made from",
+    "which heat or lot number", "material certificate for ...", "which stock came from supplier X", "what aluminium 6061 do we
+    have", "material on hold", "stock ordered but not received".
+
+    Args:
+        search: Words from the stock id, material, grade, heat, lot, batch or certificate number, supplier, PO number, rack or location.
+        job: Job reference the stock was linked to (such as '608TS-277').
+        status: 'In Stock', 'Partially Used', 'Fully Used', 'Ordered' or 'Returned'.
+        limit: Maximum stock records to list, newest first (default 15, at most 50).
+
+    Returns:
+        Counts by status and the matching stock records with their traceability details.
+    """
+    db_name = None
+    try:
+        db = get_mes_db()
+        db_name = db.name
+        cap = max(1, min(int(limit or 15), 50))
+        match: Dict[str, Any] = {}
+        and_: List[Dict[str, Any]] = []
+        if status and status.strip():
+            and_.append({"status": {"$regex": "^" + re.escape(status.strip().replace("_", " ")) + "$", "$options": "i"}})
+        if job and job.strip():
+            and_.append({"$or": [{"linkedJobIds": {"$regex": re.escape(job.strip()), "$options": "i"}}, {"jobLinkHistory.jobId": {"$regex": re.escape(job.strip()), "$options": "i"}}]})
+        if search and search.strip():
+            rx = {"$regex": re.escape(search.strip()), "$options": "i"}
+            and_.append({"$or": [{f: rx} for f in ("stockId", "material", "grade", "heatNumber", "lotNumber", "batchNumber", "materialCertNo", "supplier", "poNumber", "rack", "location", "invoiceNumber")]})
+        if and_:
+            match = {"$and": and_}
+        counts = {str(r["_id"]): r["n"] for r in db["pl_raw_materials"].aggregate([{"$match": match}, {"$group": {"_id": "$status", "n": {"$sum": 1}}}])}
+        rows = list(db["pl_raw_materials"].find(match).sort("createdAt", -1).limit(cap))
+        stock = [{
+            "stock_id": r.get("stockId"), "material": r.get("material"), "grade": r.get("grade"), "type": r.get("stockType"), "dimensions": r.get("dimensions"),
+            "quantity": r.get("quantity"), "unit": r.get("unit"), "withdrawn_quantity": r.get("withdrawnQuantity"), "status": r.get("status"),
+            "on_quarantine_hold": bool(r.get("quarantineHold")), "heat_number": r.get("heatNumber") or None, "lot_number": r.get("lotNumber") or None,
+            "batch_number": r.get("batchNumber") or None, "material_certificate_number": r.get("materialCertNo") or None,
+            "test_certificate_documents": len(r.get("mtcDocuments") or []), "supplier": r.get("supplier") or None, "po_number": r.get("poNumber") or None,
+            "received_date": r.get("receivedDate"), "location": r.get("location") or None, "rack": r.get("rack") or None, "linked_jobs": r.get("linkedJobIds") or [],
+        } for r in rows]
+        return serialize_mongo({
+            "instance": "MES", "source_database": "MES", "database": db_name, "matching_stock_records": sum(counts.values()), "by_status": counts,
+            "stock": stock,
+            "note": "Heat, lot, batch and certificate numbers are shown as recorded; a blank means it was not entered for that stock. Never say a job has no material unless linked_jobs search returned nothing.",
+        })
+    except Exception as e:  # noqa: BLE001
+        return _mes_error_response("get_raw_material_report", e, db_name)
+
+
+_TOOL_BUCKETS = (("qtyOnHand", "available"), ("qtyInUse", "in_use"), ("qtyAtRegrind", "at_regrind"), ("qtyAtRepair", "at_repair"), ("qtyScrapped", "scrapped"))
+
+
+def tool_total_owned(d: Dict[str, Any]) -> float:
+    """Cutting tools owned = the sum of the five status buckets (the Tool Library page's totalOwned)."""
+    return sum((d.get(k) or 0) for k, _ in _TOOL_BUCKETS)
+
+
+def tool_matches_status(d: Dict[str, Any], status: Optional[str]) -> bool:
+    """The Tool Library page's status filter. Low stock is available <= reorder level (5 when none is set), so a tool with no stock counts."""
+    s = (status or "").strip().upper().replace(" ", "_")
+    if s == "IN_USE":
+        return (d.get("qtyInUse") or 0) > 0
+    if s == "AT_REGRIND":
+        return (d.get("qtyAtRegrind") or 0) > 0
+    if s == "AT_REPAIR":
+        return (d.get("qtyAtRepair") or 0) > 0
+    if s in ("SCRAPPED", "SCRAP"):
+        return (d.get("qtyScrapped") or 0) > 0
+    if s in ("LOW_STOCK", "LOW"):
+        return (d.get("qtyOnHand") or 0) <= (d.get("reorderLevel") or 5)
+    return True
+
+
+def tool_assembly_location(assembly: Dict[str, Any], slot_by_assembly: Dict[str, Dict[str, Any]], machine_by_id: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
+    """On Machine when a machine tool slot holds the assembly (the slot is the authority), otherwise In Spare at its crib location."""
+    slot = slot_by_assembly.get(str(assembly.get("_id")))
+    if slot:
+        m = machine_by_id.get(str(slot.get("machineId"))) or {}
+        return {"where": "On Machine", "machine": m.get("name") or m.get("code"), "machine_code": m.get("code"),
+                "slot": slot.get("slotNumber"), "tool_number": slot.get("toolNumber")}
+    return {"where": "In Spare", "crib_location": assembly.get("cribLocation") or None}
+
+
+def get_tooling_report(search: Optional[str] = None, status: Optional[str] = None, machine: Optional[str] = None, limit: int = 20) -> Dict[str, Any]:
+    """
+    The Tool Library: cutting tool stock by status, where each tool assembly is (on which machine and slot, or in spare at which crib
+    location), what is loaded on a machine, and recent tool movements (regrind, repair, scrap). Use for "how many end mills do we
+    have", "tools out for regrind", "scrapped tools", "which tools are low in stock", "where is assembly EM-10 stored", "what tools
+    are loaded on VMC-1", "tool crib stock value". It uses the Tool Library page's own rules; do not add up tool counts yourself.
+
+    Args:
+        search: Words from a tool or assembly name, manufacturer, kind (DRILL, TAP, MILL_CUTTER...), assembly code or crib location.
+        status: 'low_stock', 'in_use', 'at_regrind', 'at_repair' or 'scrapped' (tools with any quantity in that status).
+        machine: Machine code or name to list the tool assemblies loaded in its slots.
+        limit: Maximum tools and assemblies to list (default 20, at most 50).
+
+    Returns:
+        Totals by status over all cutting tools, the matching cutting tools with their quantities, matching assemblies with their
+        location, loaded slots for a machine, and the latest tool movements.
+    """
+    db_name = None
+    try:
+        db = get_mes_db()
+        db_name = db.name
+        cap = max(1, min(int(limit or 20), 50))
+        defs = list(db["pl_tool_definitions"].find({}))
+        assemblies = list(db["pl_tool_assemblies"].find({}))
+        slots = list(db["pl_machine_tool_slots"].find({}))
+        machines = list(db["pl_machines"].find({}, {"code": 1, "name": 1}))
+        machine_by_id = {str(m["_id"]): m for m in machines}
+        def_by_id = {str(d["_id"]): d for d in defs}
+        slot_by_assembly = {str(s["toolAssemblyId"]): s for s in slots if s.get("toolAssemblyId")}
+
+        totals = {label: sum((d.get(k) or 0) for d in defs) for k, label in _TOOL_BUCKETS}
+        totals["total_owned"] = sum(tool_total_owned(d) for d in defs)
+        totals["stock_value"] = round(sum((d.get("unitCost") or 0) * tool_total_owned(d) for d in defs if d.get("unitCost") is not None), 2)
+        summary = {"cutting_tool_types": len(defs), "assemblies": len(assemblies), "assemblies_on_machines": len(slot_by_assembly),
+                   "low_stock_types": sum(1 for d in defs if tool_matches_status(d, "low_stock")), "quantities": totals}
+
+        q = (search or "").strip().lower()
+
+        def text_hit(*parts: Any) -> bool:
+            return not q or any(q in str(p).lower() for p in parts if p)
+
+        tools = [d for d in defs if tool_matches_status(d, status) and text_hit(d.get("name"), d.get("manufacturer"), d.get("manufacturerPartNo"), d.get("kind"), d.get("cribLocation"))]
+        tools.sort(key=lambda d: str(d.get("name") or "").lower())
+        tool_rows = [{
+            "name": d.get("name"), "kind": d.get("kind"), "manufacturer": d.get("manufacturer"), "diameter_mm": d.get("diameterMm"),
+            "available": d.get("qtyOnHand") or 0, "in_use": d.get("qtyInUse") or 0, "at_regrind": d.get("qtyAtRegrind") or 0,
+            "at_repair": d.get("qtyAtRepair") or 0, "scrapped": d.get("qtyScrapped") or 0, "total_owned": tool_total_owned(d),
+            "reorder_level": d.get("reorderLevel"), "low_stock": tool_matches_status(d, "low_stock"), "crib_location": d.get("cribLocation"),
+            "unit_cost": d.get("unitCost"),
+        } for d in tools[:cap]]
+
+        asm_rows: List[Dict[str, Any]] = []
+        if q or machine:
+            for a in sorted(assemblies, key=lambda x: str(x.get("assemblyCode") or "")):
+                td = def_by_id.get(str(a.get("toolDefinitionId"))) or {}
+                if q and not text_hit(a.get("assemblyCode"), a.get("name"), td.get("name"), a.get("holderTaper"), a.get("holderName"), a.get("cribLocation")):
+                    continue
+                asm_rows.append({"assembly": a.get("assemblyCode"), "name": a.get("name"), "cutting_tool": td.get("name"), "holder": a.get("holderName") or a.get("holderType"),
+                                 "holder_taper": a.get("holderTaper"), "location": tool_assembly_location(a, slot_by_assembly, machine_by_id),
+                                 "nominal_gauge_length_mm": a.get("nominalGaugeLengthMm"),
+                                 "cutting_tool_stock": {label: td.get(k) or 0 for k, label in _TOOL_BUCKETS} if td else None})
+        note = None
+        loaded: List[Dict[str, Any]] = []
+        if machine and machine.strip():
+            codes = set(resolve_machine_codes(db, machine))
+            if not codes:
+                note = f"No machine called '{machine}' was found in the machine list."
+            ids = {str(m["_id"]) for m in machines if m.get("code") in codes}
+            asm_by_id = {str(a["_id"]): a for a in assemblies}
+            for s in sorted((s for s in slots if str(s.get("machineId")) in ids and s.get("toolAssemblyId")), key=lambda s: (s.get("toolNumber") or 0, s.get("slotNumber") or 0)):
+                a = asm_by_id.get(str(s["toolAssemblyId"])) or {}
+                loaded.append({"machine": (machine_by_id.get(str(s["machineId"])) or {}).get("code"), "slot": s.get("slotNumber"), "tool_number": s.get("toolNumber"),
+                               "assembly": a.get("assemblyCode"), "name": a.get("name")})
+            asm_rows = [r for r in asm_rows if r["location"].get("machine_code") in codes] if q else asm_rows[:0]
+
+        mv_match: Dict[str, Any] = {}
+        if q and tools:
+            mv_match = {"toolDefinitionId": {"$in": [d["_id"] for d in tools[:200]]}}
+        movements = []
+        for m in db["pl_tool_movements"].find(mv_match).sort("createdAt", -1).limit(10):
+            movements.append({"date": m.get("createdAt"), "tool": (def_by_id.get(str(m.get("toolDefinitionId"))) or {}).get("name"), "quantity": m.get("quantity"),
+                              "from": m.get("fromStatus"), "to": m.get("toStatus"), "reason": m.get("reason"), "job": m.get("jobId"), "by": m.get("performedBy")})
+        out = {
+            "instance": "MES", "source_database": "MES", "database": db_name, "summary": summary,
+            "matching_cutting_tools": len(tools), "cutting_tools": tool_rows, "assemblies": asm_rows[:cap], "loaded_on_machine": loaded,
+            "latest_movements": movements,
+            "definition": "Quantities are the Tool Library page's own: available, in use, at regrind, at repair, scrapped; total owned is their sum. "
+                          "Low stock means available <= the reorder level (5 when none is set), so a tool with no stock counts. An assembly is On Machine only when a machine "
+                          "slot holds it, otherwise In Spare at its crib location. Quantities belong to the cutting tool, not to each assembly.",
+        }
+        if note:
+            out["machine_note"] = note
+        return serialize_mongo(out)
+    except Exception as e:  # noqa: BLE001
+        return _mes_error_response("get_tooling_report", e, db_name)
+
+
+SHOPFLOOR_TOOLS = [get_mes_users_summary, get_downtime_report, get_machine_utilisation_report, get_tooling_report, get_inspection_report, get_raw_material_report, get_maintenance_report, get_quality_period_report, get_shift_roster, get_operator_hours, get_clocked_in_now, get_my_work, get_mes_dashboard_summary]
