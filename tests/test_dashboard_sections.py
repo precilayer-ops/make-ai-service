@@ -111,6 +111,35 @@ class SectionsMatchDashboardCode(unittest.TestCase):
         self.assertEqual(_change_percent(0, 0), 0)
 
 
+class ReviewFixes(unittest.TestCase):
+    def test_a_year_earlier_is_the_dashboards_date(self):
+        """Review: "same dates last year" moved the 29th-31st back to the 28th (31 Dec 2026 was compared with 28 Dec 2025)."""
+        from services.analytics_tools import _year_earlier
+        days = [datetime(2026, 12, 31), datetime(2026, 1, 1), datetime(2024, 2, 29), datetime(2026, 3, 31), datetime(2025, 8, 30)]
+        if _NODE:
+            js = "const ds=JSON.parse(process.argv[1]);console.log(JSON.stringify(ds.map(s=>{const d=new Date(s);d.setFullYear(d.getFullYear()-1);return d.toISOString().slice(0,10)})))"
+            out = subprocess.run([_NODE, "-e", js, json.dumps([d.strftime("%Y-%m-%d") for d in days])], capture_output=True, text=True, env={**os.environ, "TZ": "UTC"})
+            want = json.loads(out.stdout)
+        else:
+            want = ["2025-12-31", "2025-01-01", "2023-03-01", "2025-03-31", "2024-08-30"]
+        self.assertEqual([_year_earlier(d).strftime("%Y-%m-%d") for d in days], want)
+
+    def test_the_purchase_trend_shows_every_month(self):
+        """Review: the trend was cut to the top_n row limit (10), so a full year showed January to October only."""
+        from unittest import mock
+        from services import analytics_tools as at
+        pos = [{"supplierId": "s1", "companyName": "A", "selectedProcess": 1, "quotationId": None, "createdAt": datetime(2026, m, 5), "totalAmount": 100.0}
+               for m in range(1, 13)]
+        with mock.patch.object(at, "get_analytics_db", return_value={}), mock.patch.object(at, "get_sc_analytics_db", return_value={}), \
+             mock.patch.object(at, "get_org_currency", return_value={"currency": "INR"}), \
+             mock.patch.object(at, "_purchase_order_rows", side_effect=[pos, []]), mock.patch.object(at, "_sent_quote_rows", return_value=[]), \
+             mock.patch.object(at, "_spend_rows", return_value=[]), mock.patch.object(at, "_quote_turnaround_days", return_value=0.0), \
+             mock.patch.object(at, "_invoice_settlement_days", return_value=0.0), mock.patch.object(at, "_bill_settlement_days", return_value=0.0):
+            r = at.get_spend_dashboard_sections(start_date="2026-01-01", end_date="2026-12-31", top_n=10)
+        self.assertNotIn("error", r)
+        self.assertEqual([m["month"] for m in r["purchase_spend"]["monthly_trend"]], [f"2026-{m:02d}" for m in range(1, 13)])
+
+
 class TimingQueriesAreTheControllers(unittest.TestCase):
     """The three timing pipelines, run on stand-in collections that record what they are asked."""
     class _Coll:
