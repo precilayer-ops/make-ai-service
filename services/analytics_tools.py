@@ -802,6 +802,14 @@ def _spend_rows(db, date_cond: Dict[str, Any], company_id: Any, process: Optiona
     return list(db["checkouts"].aggregate(pipeline))
 
 
+def _year_earlier(d: datetime) -> datetime:
+    """The same date a year earlier, as the dashboard's setFullYear(year - 1) gives it (29 February becomes 1 March)."""
+    try:
+        return d.replace(year=d.year - 1)
+    except ValueError:
+        return d.replace(year=d.year - 1, month=3, day=1)
+
+
 def _day_start(s: Optional[str]) -> Optional[datetime]:
     return datetime.strptime(s.strip()[:10], "%Y-%m-%d") if s and s.strip() else None
 
@@ -841,7 +849,7 @@ def get_spend_and_margin_report(start_date: Optional[str] = None, end_date: Opti
         spend_rows = _spend_rows(db, {"$gte": start, "$lte": end}, company_id, process)
         span = end - start
         if compare == "year":
-            prev_start, prev_end = start.replace(year=start.year - 1, day=min(start.day, 28)), end.replace(year=end.year - 1, day=min(end.day, 28))
+            prev_start, prev_end = _year_earlier(start), _year_earlier(end)
         else:
             prev_start, prev_end = start - span, start
         prev_rows = _spend_rows(db, {"$gte": prev_start, "$lte": prev_end}, company_id, process)
@@ -1211,7 +1219,7 @@ def get_spend_dashboard_sections(start_date: Optional[str] = None, end_date: Opt
             supplier_id = hit["_id"]
         span = end - start
         if compare == "year":
-            prev_start, prev_end = start.replace(year=start.year - 1, day=min(start.day, 28)), end.replace(year=end.year - 1, day=min(end.day, 28))
+            prev_start, prev_end = _year_earlier(start), _year_earlier(end)
         else:
             prev_start, prev_end = start - span, start
         cur, prev = {"$gte": start, "$lte": end}, {"$gte": prev_start, "$lte": prev_end}
@@ -1247,7 +1255,7 @@ def get_spend_dashboard_sections(start_date: Optional[str] = None, end_date: Opt
             "instance": "MAKE", "source_database": "MAKE and Supply Chain", "currency": curr, "period": f"{start:%Y-%m-%d} to {end:%Y-%m-%d}",
             "compared_with": f"{prev_start:%Y-%m-%d} to {prev_end:%Y-%m-%d}",
             "purchase_spend": {"summary": tidy_one(purchase["summary"]), "suppliers_total": len(purchase["by_supplier"]), "by_supplier": tidy(purchase["by_supplier"]),
-                               "by_customer": tidy(purchase["by_customer"]), "by_technology": tidy(purchase["by_technology"]), "monthly_trend": tidy(purchase["monthly_trend"])},
+                               "by_customer": tidy(purchase["by_customer"]), "by_technology": tidy(purchase["by_technology"]), "monthly_trend": [tidy_one(m) for m in purchase["monthly_trend"]]},
             "sales_conversion": {"summary": tidy_one(conversion["summary"]), "change_percent": tidy_one(conversion.get("change_percent", {})),
                                  "by_customer": tidy(conversion["by_customer"]), "by_technology": tidy(conversion["by_technology"])},
             "process_timing": {"quote_turnaround_days": r2(quote_days), "invoice_settlement_days": r2(inv_days), "bill_settlement_days": r2(bill_days),

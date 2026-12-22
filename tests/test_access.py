@@ -1,7 +1,11 @@
+import inspect
+import re
+import types
 import unittest
 from unittest import mock
 
 from core import access
+from core.access import GENERIC_DB_TOOLS, filter_tools
 from core.identity import set_current_user
 
 
@@ -157,3 +161,64 @@ class DeniedReply(unittest.TestCase):
         self.assertIn("Unknown tool", _execute_tool({}, "no_such_tool", {}))
         set_current_user(None)
         self.assertIn("Unknown tool", _execute_tool({}, "get_sales_analytics", {}))
+
+
+class TestDataScopeOfEverySignIn(unittest.TestCase):
+    """MAKE (ERP) sign-ins read MAKE and MES; MES sign-ins read MES only, down to every helper a tool calls."""
+    _ERP_READ = re.compile(r"get_sync_erp_db|get_sync_sc_db|get_analytics_db|get_sc_analytics_db|\berp_db\b|\bsc_db\b|make_db")
+
+    @staticmethod
+    def _all_tools():
+        import core.llm_router as lr
+        tools = {}
+        for n in dir(lr):
+            v = getattr(lr, n)
+            if n.isupper() and n.endswith("TOOLS") and isinstance(v, (list, tuple)):
+                tools.update({f.__name__: f for f in v if callable(f)})
+        return tools
+
+    def _reads_erp(self, fn, seen):
+        fn = inspect.unwrap(fn)
+        if fn in seen or not isinstance(fn, types.FunctionType):
+            return False
+        seen.add(fn)
+        try:
+            src = inspect.getsource(fn)
+        except (OSError, TypeError):
+            return False
+        if self._ERP_READ.search(src):
+            return True
+        g = fn.__globals__
+        return any(isinstance(g.get(c), types.FunctionType) and g[c].__module__.startswith(("services", "core"))
+                   and self._reads_erp(g[c], seen) for c in set(re.findall(r"\b([A-Za-z_]\w*)\s*\(", src)))
+
+    def tearDown(self):
+        set_current_user(None)
+
+    def test_no_tool_offered_to_a_mes_sign_in_reads_make_or_supply_chain(self):
+        tools = self._all_tools()
+        set_current_user({"id": "mes:x", "source": "mes", "role": "admin", "username": "x"})
+        offered, _ = filter_tools(list(tools.values()))
+        leaks = [f.__name__ for f in offered if f.__name__ not in GENERIC_DB_TOOLS and self._reads_erp(f, set())]
+        self.assertEqual(leaks, [])
+        self.assertNotIn("get_cam_setup_and_tooling_advice", [f.__name__ for f in offered])
+
+    def test_the_free_form_query_tools_are_locked_to_mes_for_a_mes_sign_in(self):
+        seen = []
+        def fake(name):
+            def run(**kwargs):
+                seen.append(kwargs.get("database"))
+            run.__name__ = name
+            return run
+        tools = [fake(name) for name in sorted(GENERIC_DB_TOOLS)]
+        set_current_user({"id": "mes:x", "source": "mes", "role": "admin", "username": "x"})
+        offered, _ = filter_tools(tools)
+        for f in offered:
+            f(database="make")
+        self.assertEqual(seen, ["mes", "mes"])
+
+    def test_a_make_sign_in_is_offered_make_and_mes_tools(self):
+        tools = self._all_tools()
+        set_current_user({"id": "u1", "source": "make", "userType": "admin"})
+        offered = {f.__name__ for f in filter_tools(list(tools.values()))[0]}
+        self.assertEqual(offered, set(tools))
