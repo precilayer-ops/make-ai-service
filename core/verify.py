@@ -39,7 +39,7 @@ _SCALE = {"lakh": 1e5, "lakhs": 1e5, "crore": 1e7, "crores": 1e7, "cr": 1e7, "mi
 _NUM_RE = re.compile(r"\d[\d,]*\.?\d*")
 # A figure with no currency sign: thousands-grouped (1,415,697,569.67 or lakh style 1,41,56,97,569) or 4+ digits with decimals.
 _BARE_RE = re.compile(r"(?<![\w.,])(\d{1,3}(?:,\d{2,3})+(?:\.\d+)?|\d{4,}\.\d{2,})(?![\w,]|\.\d)")
-_PCT_RE = re.compile(r"(?<![\w.])(\d{1,3}\.\d+)\s?%")
+_PCT_RE = re.compile(r"(?<![\w.,])(\d{1,3}(?:,\d{2,3})*\.\d+)\s?%")
 _APPROX = re.compile(r"\b(approx\w*|about|roughly|around|estimate\w*|nearly|almost)\b", re.I)
 _CALC = re.compile(r"\b(total\w*|sum\w*|add\w*|combin\w*|altogether|together|average\w*|avg|calculat\w*|differ\w*|per unit|each|"
                    r"margin\w*|saving\w*|increas\w*|decreas\w*|less|minus|net|remain\w*|outstanding|balance)\b", re.I)
