@@ -209,6 +209,13 @@ class TestFiguresMustMatchToTheirPrecision(unittest.TestCase):
         self.assertEqual(_flagged("Gross profit margin is 0.25%"), ["0.25%"])
         self.assertEqual(_flagged("Tolerance of 0.25% is typical for this alloy", tools_used=False), [])
 
+    def test_a_percentage_above_a_thousand_is_read_whole(self):
+        """On prod the sales conversion ratio 1,046.79% was read as 046.79% and wrongly flagged, adding a 'could not match' note."""
+        ev = json.dumps({"sales_conversion": {"summary": {"quote_to_order_ratio_ex_tax": 1046.79}}})
+        self.assertEqual(_flagged("Quote-to-Order Ratio: 1,046.79%", ev), [])
+        self.assertIn("1,046.97%", _flagged("Quote-to-Order Ratio: 1,046.97%", ev))
+        self.assertEqual(_flagged("Quote-to-Order Ratio: 1046.79%", ev), [])
+
     def test_a_calculation_must_be_an_exact_sum_or_difference_of_returned_figures(self):
         self.assertEqual(_flagged("Total of the PO and logistics costs: ₹12,552,860.12"), [])   # 11,269,093.17 + 1,283,766.95
         self.assertEqual(_flagged("The difference is ₹1,412,556,860.12"), [])                    # a returned figure
