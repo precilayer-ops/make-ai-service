@@ -209,6 +209,11 @@ class TestFiguresMustMatchToTheirPrecision(unittest.TestCase):
         self.assertEqual(_flagged("Gross profit margin is 0.25%"), ["0.25%"])
         self.assertEqual(_flagged("Tolerance of 0.25% is typical for this alloy", tools_used=False), [])
 
+    def test_a_list_of_numbers_is_not_a_figure_but_a_figure_before_a_comma_is_checked(self):
+        """Review: "weeks 48,49,50" was read as 484,950 and flagged; a figure followed by a comma was not checked at all."""
+        self.assertEqual(_flagged("Spend in weeks 48,49,50 was ₹11,202,426.51"), [])
+        self.assertEqual(_flagged("PO cost 11,202,462.51, logistics 1,283,766.95"), ["11,202,462.51"])
+
     def test_a_percentage_above_a_thousand_is_read_whole(self):
         """On prod the sales conversion ratio 1,046.79% was read as 046.79% and wrongly flagged, adding a 'could not match' note."""
         ev = json.dumps({"sales_conversion": {"summary": {"quote_to_order_ratio_ex_tax": 1046.79}}})
@@ -258,8 +263,8 @@ class TestRouterFigureRepair(unittest.TestCase):
         call = _resp([{"toolUse": {"toolUseId": "a", "name": "get_customer_order_rankings", "input": {}}}], "tool_use")
         bad = _resp([{"text": "External process cost: ₹1,470,000,530.00."}])
         res, calls = self._run([call, bad, bad])
-        self.assertIn("1,470,000,530.00", res.text)
-        self.assertIn("could not match ₹1,470,000,530.00", res.text)
+        self.assertIn("External process cost: ₹1,47,00,00,530.00", res.text)
+        self.assertIn("could not match ₹1,47,00,00,530.00", res.text)  # the note quotes it as the answer shows it
         self.assertEqual(len(calls), 3)
 
     def test_correct_figures_cost_no_extra_call_and_get_no_note(self):

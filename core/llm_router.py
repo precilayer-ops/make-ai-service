@@ -565,9 +565,8 @@ class LLMRouter:
                     _add_user_text(working_msgs, repair_notice(refs, amounts))
                     force_next = not usage_totals["tool_names"]  # nothing was looked up: make the model look it up
                     continue
-                clean_text = indian_grouping(clean_text)
-                if refs or amounts:
-                    clean_text += closing_note(refs, amounts)
+                # the note quotes figures as the draft wrote them: regroup them with the answer so they read the same
+                clean_text = indian_grouping(clean_text + (closing_note(refs, amounts) if refs or amounts else ""))
                 if stop_reason == "max_tokens":
                     clean_text += _TRUNCATION_NOTICE
                 if not clean_text.strip() or clean_text.strip() == "(no content)":
@@ -835,7 +834,8 @@ class LLMRouter:
                             if tail:
                                 yield f"data: {json.dumps({'text': tail, 'done': False})}\n\n"
                             if refs or amounts:
-                                yield f"data: {json.dumps({'text': closing_note(refs, amounts), 'done': False})}\n\n"
+                                note = indian_grouping(closing_note(refs, amounts), rupee_answer="₹" in "".join(held))
+                                yield f"data: {json.dumps({'text': note, 'done': False})}\n\n"
                             if stop_reason == "max_tokens":
                                 yield f"data: {json.dumps({'text': _TRUNCATION_NOTICE, 'done': False})}\n\n"
                             yield f"data: {json.dumps({'text': '', 'done': True, 'model': m_id, 'usage': _reported(usage_totals), 'truncated': stop_reason == 'max_tokens'})}\n\n"
