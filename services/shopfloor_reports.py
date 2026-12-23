@@ -431,14 +431,17 @@ def get_quality_period_report(period: Optional[str] = None, machine: Optional[st
             "finished_quantities": {
                 "projects": q["projects"], "produced": q["produced"], "accepted": q["accepted"], "rejected": q["rejected"],
                 "reject_rate_percent": round(100 * q["rejected"] / q["produced"], 2) if q["produced"] else None,
+                "about": "Final counts captured per job on jobs finished in the period. MES does not record which machine these parts or rejects came from, so never name a machine (or No Resource) for them.",
             },
             "by_machine": by_machine,
+            "by_machine_about": "Parts recorded on kiosk time logs clocked in during the period, per machine. Not the same parts as finished_quantities.",
             **({"machine_note": machine_note} if machine_note else {}),
             "rules": "Pass rate = passed / (passed + failed) inspections dated in the period. Reject rate = rejected quantity / produced quantity on projects with finished quantities updated in the period. Open NCR and CAPA lists are current, not limited to the period. "
                      "by_machine follows the MES Time Tracking report's By Resource table, over finished time logs clocked in during the period (all time when no period is given; the Reports page defaults to the last 30 days): "
                      "a job with final counts shares them out over its logs by each log's produced count (or hours when no log has a count), otherwise each log's own counts are used. "
                      "First pass yield % = (produced - rejected) / produced; scrap % = rejected / produced; both are blank for a machine with no counts. "
-                     "quantity_data is complete when every log has counts, partial when some do and legacy when none do: say so when it is not complete, because those figures cover only part of the machine's time. The Reports page opens with only jobs in five statuses selected, so its By Resource table can read lower; by_machine covers every job.",
+                     "quantity_data is complete when every log has counts, partial when some do and legacy when none do: say so when it is not complete, because those figures cover only part of the machine's time. The Reports page opens with only jobs in five statuses selected, so its By Resource table can read lower; by_machine covers every job. "
+                     "finished_quantities and by_machine are different figures: finished_quantities is the final counts captured on jobs finished in the period, by_machine is the parts recorded on kiosk time logs in the period. Name each for what it is; never add them together or put a finished_quantities figure on a machine.",
         })
     except Exception as e:  # noqa: BLE001
         return _mes_error_response("get_quality_period_report", e, db_name)
@@ -1498,6 +1501,7 @@ def get_dispatch_report(period: Optional[str] = None, project: Optional[str] = N
     Jobs dispatched in a period, by the date MES records as the job's dispatch (its completion date), with part, quantity,
     customer and any shipment details (invoice, carrier, tracking) from the dispatch schedule. Use for "what was
     dispatched yesterday", "dispatches this week", "how many jobs shipped last month", "when was 1031BA-1492 dispatched".
+    Parts dispatched are not parts produced: for how many parts were made in a period use get_quality_period_report.
 
     Args:
         period: Plain words ('today', 'yesterday', 'this week', 'last month', 'november'). Empty = the last 7 days.
