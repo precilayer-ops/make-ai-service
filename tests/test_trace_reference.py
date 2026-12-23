@@ -147,6 +147,24 @@ class ShippingQuestionsAboutOneOrder(unittest.TestCase):
             checked += 1
         self.assertGreater(checked, 0)
 
+    def test_each_invoice_lists_the_lines_it_shipped_by_part_name(self):
+        """Asked when 902AD's lines shipped, prod gave one date per invoice and named no line: each invoice now carries its lines."""
+        from services.analytics_tools import get_analytics_db, trace_reference
+
+        db = get_analytics_db()
+        inv = db["invoices"].find_one({"shippedDate": {"$type": "date"}, "partsData.0": {"$exists": True}})
+        order = db["checkouts"].find_one({"_id": inv["salesOrderId"]}, {"RefId": 1, "quoteId": 1}) if inv else None
+        if not order:
+            self.skipTest("no shipped invoice with lines in this database")
+        parts = {str(p["_id"]): p for p in db["quotes"].find_one({"_id": order["quoteId"]}, {"partsData": 1}).get("partsData") or []}
+        row = next(i for i in trace_reference(order["RefId"])["invoices"] if i["invoice"] == inv["invoiceNumber"])
+        self.assertEqual(len(row["lines"]), len(inv["partsData"]))
+        for line, want in zip(row["lines"], inv["partsData"]):
+            self.assertEqual(line["shipped_qty"], want.get("shippedQty"))
+            p = parts.get(str(want["partItemId"]))
+            if p:
+                self.assertEqual(line["part"], p.get("linePartName") or (p.get("selectedFile") or {}).get("originalname") or p.get("description"))
+
     def test_the_shipped_card_list_says_it_cannot_answer_for_one_order(self):
         from services.analytics_tools import get_sales_order_status_summary
 
