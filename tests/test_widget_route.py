@@ -31,11 +31,11 @@ class WidgetRoute(unittest.TestCase):
             self.assertEqual(self.c.get("/api/v1/ai/widget/vendor/" + f).status_code, 200, f)
 
     def test_every_app_gets_the_same_widget(self):
-        """Features, wording, notices and the shortcut are the widget's own: an app passes only sign-in, prompts and enabled."""
+        """Features, notices and the shortcut are the widget's own: an app passes only sign-in, prompts, enabled and its wording."""
         import re
         js = self.c.get("/api/v1/ai/widget/widget.js").text
         read = set(re.findall(r"\bo\.(\w+)", js))
-        self.assertEqual(read, {"serviceUrl", "getToken", "userId", "prompts", "enabled"}, read)
+        self.assertEqual(read, {"serviceUrl", "getToken", "userId", "prompts", "enabled", "texts"}, read)
 
 
 if __name__ == "__main__":

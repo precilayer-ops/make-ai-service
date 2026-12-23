@@ -9,8 +9,9 @@
  *     userId: "<id>",                              // string or () => string
  *     prompts: [{ label, prompt }],                // starter chips (array or () => array)
  *     enabled: true,                               // whether the app shows it to this person
+ *     texts: { emptyTitle, emptyDesc, placeholder, hint, launcherTitle, ... }, // optional: the app's own wording
  *   });
- * Everything else (features, wording, notices, the Alt+Shift+P shortcut) is the widget's own and the same in every app.
+ * Everything else (features, notices, the Alt+Shift+P shortcut) is the widget's own and the same in every app.
  *   bot.open({ prompt }) / bot.close() / bot.setEnabled(bool) / bot.setDocked(bool) / bot.setPrompts([...]) / bot.destroy()
  */
 (function () {
@@ -195,7 +196,7 @@
   /* ───────── the widget ───────── */
   function mount(options) {
     var o = options || {};
-    var T = TEXTS;
+    var T = Object.assign({}, TEXTS, o.texts || {});
     var base = String(o.serviceUrl || "").replace(/\/+$/, "");
     var storageKey = "precibot_pos";
     var S = {
