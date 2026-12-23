@@ -24,6 +24,8 @@ import re
 from typing import Any, Dict, List, Tuple
 
 VERIFY_INTENTS = {"data", "cad_quote", "unknown"}
+# Tools that return notes or source code, not live records: a how-to answer drawn only from them is not checked.
+_NOT_LIVE_DATA = {"get_knowledge_reference", "find_in_code", "read_code_file", "search_codebase", "read_pm2_logs"}
 STATS: Dict[str, int] = {"checked": 0, "flagged": 0}
 
 _ID_RE = re.compile(r"\b(?:[A-Z]{2,6}[-/]\d[\w/-]*|[A-Z]{2,6}\d{3,}[\w-]*|[0-9a-f]{24})\b")
@@ -194,10 +196,16 @@ def find_unsupported(answer: str, evidence: str, tools_used: bool = True) -> Tup
     return refs, amounts
 
 
+def checks_apply(intent: str, tool_names: List[str]) -> bool:
+    """Whether answers are checked against the tool results: for live-data intents, and for any answer once a live-data
+    tool has been used, whatever the question looked like (a how-to question can still be answered with figures)."""
+    return intent in VERIFY_INTENTS or any(n not in _NOT_LIVE_DATA for n in tool_names)
+
+
 def check_answer(answer: str, messages: List[Dict[str, Any]], history_len: int, tool_names: List[str], intent: str) -> Tuple[List[str], List[str]]:
     """Run the check when it applies (live-data and ambiguous intents). With no tool used, only the conversation so
     far counts as evidence, so any list of records or money figures that came from nowhere is flagged."""
-    if intent not in VERIFY_INTENTS or not (answer or "").strip():
+    if not checks_apply(intent, tool_names) or not (answer or "").strip():
         return [], []
     STATS["checked"] += 1
     refs, amounts = find_unsupported(answer, evidence_from(messages, history_len), tools_used=bool(tool_names))
@@ -236,7 +244,7 @@ def fix_miscopied(answer: str, evidence: str, tools_used: bool = True) -> Tuple[
 
 def repair_figures(answer: str, messages: List[Dict[str, Any]], history_len: int, tool_names: List[str], intent: str) -> str:
     """The answer with miscopied figures put back (fix_miscopied), where the check applies."""
-    if intent not in VERIFY_INTENTS or not (answer or "").strip():
+    if not checks_apply(intent, tool_names) or not (answer or "").strip():
         return answer
     return fix_miscopied(answer, evidence_from(messages, history_len), tools_used=bool(tool_names))[0]
 

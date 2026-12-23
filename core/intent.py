@@ -5,7 +5,7 @@ guess can never remove a tool the question needs.
 """
 
 import re
-from typing import Any, Callable, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 _I = re.IGNORECASE
 
@@ -16,6 +16,8 @@ _NC_BRAND = re.compile(r"\b(haas|fanuc)\b", _I)
 _DATA = re.compile(
     r"\b(how many|total|top \d+|count of|average|overdue|revenue|turnover|sales (by|in|for)|list (of )?(all |the )?|"
     r"which (customers?|suppliers?|vendors?)|wip|downtime|breakdowns?|active jobs?|jobs (are )?(overdue|on hold)|needs? attention|my (next )?(job|jobs|shift|machine|hours|work|tasks?)|what should i (do|work)|scrap|roster|who (is|are|was|were) (on|working|running|absent|off)|anyone (working|clocked)|clock(ed)?[- ]?(in|out)|hours (did|worked|logged)|overtime|reject(ion)? rate|first[- ]pass|pass rate|overdue (pm|maintenance|capas?)|pm (due|plan)|open (pos?|orders?|ncrs?)|win rate|ranking)\b", _I)
+# A period ("this year", "last month") marks a data question, except in a short follow-up, which keeps the earlier intent.
+_PERIOD = re.compile(r"\b(this|last|current) (year|month|quarter|week)\b", _I)
 _APP = re.compile(
     r"\b(what does [^?.]{0,60}\b(page|module|screen|portal|dashboard)\b|what is (the )?[\w ]{0,40}(module|page|screen|feature|workflow|dashboard)|how (does|do|can) [\w ]{0,60}(work|get|gets|become|happen)|"
     r"how (does|do|is|are|can) [\w ]{0,60}(decide|decides|generated|created|processed|process|stored|priced|validated|sent|updated|assigned)|"
@@ -51,7 +53,7 @@ def classify_intent(text: str) -> str:
         return "cad_quote"
     if _NC.search(text):
         return "nc_cam"
-    if _DATA.search(text):
+    if _DATA.search(text) or (_PERIOD.search(text) and not _is_followup(text)):
         return "data"
     if _NC_BRAND.search(text):
         return "nc_cam"
@@ -110,6 +112,14 @@ def followup_note(text: str, earlier_user_texts: List[str]) -> str:
         "you answer and when you build any search or tool query; do not switch to a broader topic. If the earlier answer "
         "was wrong or too narrow and the user is clarifying, redo it on the clarified basis."
     )
+
+
+def callable_tools(offered: List[Callable[..., Any]], permitted: List[Callable[..., Any]]) -> Dict[str, Callable[..., Any]]:
+    """The tools a call may run, by name: those offered for this intent plus any other tool this person may use. Narrowing
+    shortens the list the model sees; when the model still asks for a permitted tool by name, it runs instead of failing
+    (a failed call left the model to answer without the data). The NC program generators stay out unless offered."""
+    offered_names = {t.__name__ for t in offered}
+    return {t.__name__: t for t in permitted if t.__name__ in offered_names or t.__name__ not in _NC_GENERATORS}
 
 
 def select_tools(intent: str, tools: List[Callable[..., Any]], context: Optional[str] = None) -> List[Callable[..., Any]]:

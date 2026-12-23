@@ -2247,6 +2247,7 @@ from services.code_intel import CODE_INTEL_TOOLS
 from services.nc_tools import NC_TOOLS
 from services.codebase_tools import CODEBASE_TOOLS
 from services.cross_db_tools import CROSS_DB_TOOLS
+from services.erp_dashboard import get_erp_dashboard_summary
 from services.mes_gp_report import get_mes_gp_by_account
 from services.mes_tools import MES_TOOLS
 from services.shopfloor_reports import SHOPFLOOR_TOOLS
@@ -2386,6 +2387,7 @@ def aggregate_database_records(
 
 ERP_ANALYTICS_TOOLS = [
     get_customer_order_rankings,
+    get_erp_dashboard_summary,
     get_sales_order_status_summary,
     get_customer_invoice_status_summary,
     trace_reference,

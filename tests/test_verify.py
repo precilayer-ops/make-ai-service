@@ -11,7 +11,7 @@ if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
 from core.llm_router import LLMRouter
-from core.verify import check_answer, evidence_from, find_unsupported, fix_miscopied
+from core.verify import check_answer, checks_apply, evidence_from, find_unsupported, fix_miscopied
 
 TOOL_ROUND = [
     {"role": "user", "content": [{"text": "Show overdue orders"}]},
@@ -47,6 +47,12 @@ class TestFindUnsupported(unittest.TestCase):
         refs, amounts = find_unsupported("Material per ISO-9001 and ASTM-A36, fee Rs 50.", evidence_from(_with_draft("x"), 1))
         self.assertEqual((refs, amounts), ([], []))
 
+    def test_a_how_to_answer_is_checked_once_live_data_was_read(self):
+        self.assertFalse(checks_apply("app_howto", []))
+        self.assertFalse(checks_apply("app_howto", ["get_knowledge_reference", "find_in_code", "read_code_file"]))
+        self.assertTrue(checks_apply("app_howto", ["get_knowledge_reference", "get_erp_dashboard_summary"]))
+        self.assertTrue(checks_apply("data", []))
+
     def test_a_figure_with_its_decimal_point_moved_is_put_back(self):
         ev = json.dumps({"customers": [{"name": "Generic Company", "spend_inc_tax": 1674012212.3}]})
         text, fixed = fix_miscopied("| Generic Company | 70 | ₹16,74,01,221.23 |", ev)
@@ -68,7 +74,7 @@ class TestFindUnsupported(unittest.TestCase):
         self.assertEqual(find_unsupported("SO-2024-0099 again", evidence_from(msgs, 1))[0], ["SO-2024-0099"])
 
     def test_skipped_without_tools_or_for_other_intents(self):
-        self.assertEqual(check_answer("SO-2024-0099", _with_draft("x"), 1, ["t"], "general_mfg"), ([], []))
+        self.assertEqual(check_answer("SO-2024-0099", _with_draft("x"), 1, ["get_knowledge_reference"], "general_mfg"), ([], []))
         self.assertEqual(check_answer("", _with_draft("x"), 1, ["t"], "data"), ([], []))
 
     def test_answer_with_no_tool_is_checked_against_the_conversation_only(self):
