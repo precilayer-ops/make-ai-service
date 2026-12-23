@@ -323,6 +323,14 @@ class JobProgressAndStatusChanges(unittest.TestCase):
         self.assertIsNone(last_status_change(log, "Cancelled"))
         self.assertIsNone(last_status_change(None, "On Hold"))
 
+    def test_a_status_line_inside_a_multi_field_edit_and_the_external_stage_are_found(self):
+        from services.shopfloor_reports import last_status_change
+        log = [{"at": 1, "by": "a", "note": "Priority: Low → High\nStatus: In QC → On Hold\nExternal Proc Cost (₹): — → 0"},
+               {"at": 2, "by": "b", "note": "RM Status: Ordered → On Hold"},
+               {"at": 3, "by": "c", "note": "Supplier: — → Acme\nExternal Stage: In Production → On Hold"}]
+        self.assertEqual(last_status_change(log, "On Hold"), {"at": 1, "by": "a", "from_status": "In QC", "note": log[0]["note"]})
+        self.assertEqual(last_status_change(log, "On Hold", "External Stage")["from_status"], "In Production")
+
 
 class LiveDispatchHoldAndWear(unittest.TestCase):
     def setUp(self):
@@ -352,6 +360,15 @@ class LiveDispatchHoldAndWear(unittest.TestCase):
         self.assertIn(done["projectId"], [j["project"] for j in r["jobs"]])
         self.assertNotIn("not_dispatched", r)
 
+    def test_quantity_is_what_was_dispatched_when_mes_recorded_it(self):
+        from services.shopfloor_reports import get_dispatch_report
+        part = self.db["pl_projects"].find_one({"status": "Dispatched", "fulfillment.dispatchedQty": {"$gt": 0},
+                                               "$expr": {"$ne": ["$fulfillment.dispatchedQty", "$totalQty"]}}, {"projectId": 1, "totalQty": 1, "fulfillment": 1})
+        if not part:
+            self.skipTest("no partly dispatched job")
+        row = next(j for j in get_dispatch_report(project=part["projectId"])["jobs"] if j["project"] == part["projectId"])
+        self.assertEqual((row["quantity"], row["ordered"]), (part["fulfillment"]["dispatchedQty"], part["totalQty"]))
+
     def test_on_hold_jobs_match_the_dashboard_and_no_reason_is_invented(self):
         from services.shopfloor_reports import get_mes_dashboard_summary, get_on_hold_jobs
         r = get_on_hold_jobs(limit=100)
@@ -364,4 +381,5 @@ class LiveDispatchHoldAndWear(unittest.TestCase):
         t = get_tooling_report()
         self.assertEqual(len(t["worn_tools_on_machines"]), self.db["pl_machine_tool_slots"].count_documents({"edgeStatus": {"$in": ["WORN", "CHIPPED", "SPENT"]}}))
         self.assertIn("does not track tool life", t["wear_note"])
+        self.assertEqual(get_tooling_report(machine="no such machine xyz")["worn_tools_on_machines"], [])
         self.assertIn("no minimum", get_raw_material_report()["minimum_stock_note"])

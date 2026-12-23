@@ -1430,13 +1430,14 @@ def get_tooling_report(search: Optional[str] = None, status: Optional[str] = Non
                                  "cutting_tool_stock": {label: td.get(k) or 0 for k, label in _TOOL_BUCKETS} if td else None})
         note = None
         loaded: List[Dict[str, Any]] = []
+        machine_ids: Optional[set] = None
         if machine and machine.strip():
             codes = set(resolve_machine_codes(db, machine))
             if not codes:
                 note = f"No machine called '{machine}' was found in the machine list."
-            ids = {str(m["_id"]) for m in machines if m.get("code") in codes}
+            machine_ids = {str(m["_id"]) for m in machines if m.get("code") in codes}
             asm_by_id = {str(a["_id"]): a for a in assemblies}
-            for s in sorted((s for s in slots if str(s.get("machineId")) in ids and s.get("toolAssemblyId")), key=lambda s: (s.get("toolNumber") or 0, s.get("slotNumber") or 0)):
+            for s in sorted((s for s in slots if str(s.get("machineId")) in machine_ids and s.get("toolAssemblyId")), key=lambda s: (s.get("toolNumber") or 0, s.get("slotNumber") or 0)):
                 a = asm_by_id.get(str(s["toolAssemblyId"])) or {}
                 loaded.append({"machine": (machine_by_id.get(str(s["machineId"])) or {}).get("code"), "slot": s.get("slotNumber"), "tool_number": s.get("toolNumber"),
                                "assembly": a.get("assemblyCode"), "name": a.get("name")})
@@ -1452,7 +1453,7 @@ def get_tooling_report(search: Optional[str] = None, status: Optional[str] = Non
         asm_code = {str(a["_id"]): a.get("assemblyCode") for a in assemblies}
         worn = [{"machine": (machine_by_id.get(str(s.get("machineId"))) or {}).get("code"), "slot": s.get("slotNumber"), "tool_number": s.get("toolNumber"),
                  "assembly": asm_code.get(str(s.get("toolAssemblyId"))), "edge_status": s["edgeStatus"]}
-                for s in slots if s.get("edgeStatus") in ("WORN", "CHIPPED", "SPENT")]
+                for s in slots if s.get("edgeStatus") in ("WORN", "CHIPPED", "SPENT") and (machine_ids is None or str(s.get("machineId")) in machine_ids)]
         out = {
             "instance": "MES", "source_database": "MES", "database": db_name, "summary": summary,
             "matching_cutting_tools": len(tools), "cutting_tools": tool_rows, "assemblies": asm_rows[:cap], "loaded_on_machine": loaded,
@@ -1472,15 +1473,16 @@ def get_tooling_report(search: Optional[str] = None, status: Optional[str] = Non
 
 
 _BULK_DISPATCH = re.compile(r"script", re.I)
-_TO_STATUS = re.compile(r"Status: (.+?) → (.+?)(?: \(|$)")
+_FIELD_CHANGE = re.compile(r"^(.+?): (.+?) → (.+?)(?: \(.*)?$", re.M)
 
 
-def last_status_change(changelog: Optional[List[Dict[str, Any]]], to: str) -> Optional[Dict[str, Any]]:
-    """The latest changelog entry that moved the job into status `to`: when, who, from which status and the entry's note."""
+def last_status_change(changelog: Optional[List[Dict[str, Any]]], to: str, field: str = "Status") -> Optional[Dict[str, Any]]:
+    """The latest changelog entry that moved the job's `field` ("Status", or "External Stage" for an outsourced job) to `to`:
+    when, who, from which value and the entry's note. MES writes one "Field: old → new" line per changed field."""
     for c in reversed(changelog or []):
-        m = _TO_STATUS.search(c.get("note") or "")
-        if m and m.group(2).strip() == to:
-            return {"at": c.get("at"), "by": c.get("by"), "from_status": m.group(1).strip(), "note": c.get("note")}
+        for m in _FIELD_CHANGE.finditer(c.get("note") or ""):
+            if m.group(1) == field and m.group(3).strip() == to:
+                return {"at": c.get("at"), "by": c.get("by"), "from_status": m.group(2).strip(), "note": c.get("note")}
     return None
 
 
@@ -1516,7 +1518,8 @@ def get_dispatch_report(period: Optional[str] = None, project: Optional[str] = N
             match["$or"] = project_query_clauses(project)
         else:
             match["completedAt"] = {"$gte": start, "$lt": end} if start else {"$type": "date"}
-        jobs = list(db["pl_projects"].find(match, {"projectId": 1, "partName": 1, "partNumber": 1, "totalQty": 1, "dueDate": 1, "completedAt": 1, "changelog": 1})
+        jobs = list(db["pl_projects"].find(match, {"projectId": 1, "partName": 1, "partNumber": 1, "totalQty": 1, "fulfillment.dispatchedQty": 1, "dueDate": 1,
+                                                   "completedAt": 1, "changelog": 1})
                     .sort("completedAt", -1))
         codes = {(j.get("projectId") or "").split("-")[0] for j in jobs}
         customers = customer_by_code(list(db["pl_project_codes"].find({"code": {"$in": list(codes)}}, {"code": 1, "customer": 1, "notes": 1})))
@@ -1530,7 +1533,9 @@ def get_dispatch_report(period: Optional[str] = None, project: Optional[str] = N
         for j in jobs:
             ev = last_status_change(j.get("changelog"), "Dispatched")
             bulk = bool(ev and _BULK_DISPATCH.search(str(ev.get("by") or "")))
-            rows.append({"project": j.get("projectId"), "part": j.get("partName"), "part_number": j.get("partNumber"), "quantity": j.get("totalQty") or 0,
+            shipped = (j.get("fulfillment") or {}).get("dispatchedQty") or 0
+            rows.append({"project": j.get("projectId"), "part": j.get("partName"), "part_number": j.get("partNumber"),
+                         "quantity": shipped or j.get("totalQty") or 0, "ordered": j.get("totalQty") or 0,
                          "customer": customers.get((j.get("projectId") or "").split("-")[0]), "due": j.get("dueDate"), "dispatched_at": j.get("completedAt"),
                          "days_after_due": days_after_due(j.get("completedAt"), j.get("dueDate")),
                          "closed_by_bulk_script": bulk, **({"bulk_script_note": ev["note"]} if bulk else {}),
@@ -1543,6 +1548,7 @@ def get_dispatch_report(period: Optional[str] = None, project: Optional[str] = N
             "closed_by_bulk_script_count": sum(1 for r in rows if r["closed_by_bulk_script"]),
             "jobs": rows[:cap],
             "rule": "A job's dispatch date is the moment it moved to Dispatched (completedAt, the date MES shows as Dispatched on the job). "
+                    "quantity is the dispatched quantity MES recorded from the dispatch schedule, or the ordered quantity when none was recorded. "
                     "Jobs dispatched before MES recorded that date have none and cannot be placed in a period. "
                     "closed_by_bulk_script marks jobs a clean-up script moved to Dispatched with an estimated date (its note says how it was dated): "
                     "say these were closed in bulk, not shipped that day. Shipment details exist only where a dispatch schedule was entered. "
@@ -1588,11 +1594,12 @@ def get_on_hold_jobs(limit: int = 30) -> Dict[str, Any]:
             ncrs[n["jobKey"]].append({k: n.get(k) for k in ("ncrNumber", "status", "defect")})
         rows = []
         for j in jobs[:cap]:
-            ev = last_status_change(j.get("changelog"), "On Hold")
+            outsourced = j.get("manufacturingMode") == "Outsourced"
+            ev = last_status_change(j.get("changelog"), "On Hold", "External Stage" if outsourced else "Status")
             rows.append({"project": j.get("projectId"), "part": j.get("partName"), "quantity": j.get("totalQty"), "due": j.get("dueDate"),
                          "on_hold_since": (ev or {}).get("at") or j.get("statusChangedAt"), "put_on_hold_by": (ev or {}).get("by"),
                          "previous_status": (ev or {}).get("from_status"), "notes": (j.get("notes") or "").strip() or None,
-                         **({"outsourced_to": j.get("supplierName")} if j.get("manufacturingMode") == "Outsourced" else {}),
+                         **({"outsourced_to": j.get("supplierName")} if outsourced else {}),
                          "open_ncrs": ncrs.get(j.get("projectId"), [])})
         held = list(db["qualityinspections"].find({"qcBoardStage": "on_hold", "deletedAt": None}, {"_id": 0, "inspectionNumber": 1, "jobKey": 1, "inspectionType": 1, "qcHold": 1})
                     .sort("qcHold.at", -1).limit(cap))
