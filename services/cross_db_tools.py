@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from core.db import db_manager, serialize_mongo
@@ -54,6 +54,25 @@ def _parse_dt(val: Any) -> Optional[datetime]:
         except ValueError:
             return None
     return None
+
+
+def po_due_date(po: Dict[str, Any], lead_days: Any) -> Optional[datetime]:
+    """When a PO is due to ship, as the SC dashboard's ESD tracker has it: the expected shipping date the supplier
+    updated last, else the PO acceptance date plus the offer's lead time. (deliveryDate is when it was delivered.)"""
+    esds = [e for e in po.get("expectedShippingDates") or [] if isinstance(e, dict)]
+    if esds:
+        latest = max(esds, key=lambda e: _parse_dt(e.get("updatedDate")) or datetime.min.replace(tzinfo=timezone.utc))
+        return _parse_dt(latest.get("updateValue"))
+    accepted = _parse_dt(po.get("poAcceptanceDate"))
+    if accepted is None:
+        return None
+    return accepted + timedelta(days=_to_float(lead_days))
+
+
+def po_shipped_date(po: Dict[str, Any], bill_shipped: List[Any]) -> Optional[datetime]:
+    """The latest shipped date of the PO's bills (the dashboard's late-PO rule), else the PO's own shipped date."""
+    dates = [d for d in (_parse_dt(v) for v in bill_shipped) if d]
+    return max(dates) if dates else _parse_dt(po.get("shippedDate"))
 
 
 def _error_payload(tool_name: str, error: Exception) -> Dict[str, Any]:
@@ -282,6 +301,9 @@ def get_supplier_scorecard_and_delay_radar(
     limit: int = 15,
 ) -> Dict[str, Any]:
     """Rank Supply Chain vendors by PO spend, overdue/late deliveries, bills, and PO issues.
+    Use for overdue or late purchase orders: delay_radar lists POs past the date they were due to ship (the supplier's
+    latest expected shipping date, else acceptance date plus lead time) and not shipped (overdue_open), or shipped
+    after it (shipped_late), with the days; delayed_pos_count is the full number. Cancelled POs are left out.
 
     Args:
         search_query: Optional filter matching vendor companyName or supplierRefId.
@@ -335,10 +357,20 @@ def get_supplier_scorecard_and_delay_radar(
                     "deliveryDate": 1,
                     "shippedDate": 1,
                     "createdAt": 1,
+                    "isCompleted": 1,
+                    "expectedShippingDates": 1,
+                    "poAcceptanceDate": 1,
+                    "supplierRfqOfferId": 1,
                 },
             )
             .limit(1000)
         )
+        lead_days = {o["_id"]: o.get("leadTime") for o in sc_db["supplierrfqoffers"].find(
+            {"_id": {"$in": [p["supplierRfqOfferId"] for p in pos if p.get("supplierRfqOfferId")]}}, {"leadTime": 1})}
+        bill_shipped: Dict[Any, List[Any]] = {}
+        for b in sc_db["bills"].find({"purchaseOrderId": {"$in": [p["_id"] for p in pos]}, "shippedDate": {"$nin": [None, ""]}},
+                                     {"purchaseOrderId": 1, "shippedDate": 1}):
+            bill_shipped.setdefault(b["purchaseOrderId"], []).append(b["shippedDate"])
 
         # Aggregate bills and poissues by supplierId / purchaseOrderId where present
         issues_count_by_sup: Dict[str, int] = {}
@@ -396,10 +428,13 @@ def get_supplier_scorecard_and_delay_radar(
             st["total_po_amount"] = round(st["total_po_amount"] + _to_float(po.get("totalAmount")), 2)
 
             status_low = str(po.get("status") or "").strip().lower()
-            due_dt = _parse_dt(po.get("deliveryDate"))
-            ship_dt = _parse_dt(po.get("shippedDate"))
+            if status_low in ("cancelled", "canceled"):
+                continue
+            due_dt = po_due_date(po, lead_days.get(po.get("supplierRfqOfferId")))
+            ship_dt = po_shipped_date(po, bill_shipped.get(po["_id"], []))
+            done = status_low in closed_statuses or po.get("isCompleted") or po.get("deliveryDate")
 
-            if due_dt and ship_dt and ship_dt > due_dt:
+            if due_dt and ship_dt and ship_dt.date() > due_dt.date():
                 st["late_shipped_pos"] += 1
                 days_late = (ship_dt - due_dt).days
                 delayed_pos.append(
@@ -408,13 +443,13 @@ def get_supplier_scorecard_and_delay_radar(
                         "companyName": st["companyName"],
                         "status": po.get("status"),
                         "totalAmount": _to_float(po.get("totalAmount")),
-                        "deliveryDate": due_dt.date().isoformat(),
+                        "due_to_ship": due_dt.date().isoformat(),
                         "shippedDate": ship_dt.date().isoformat(),
                         "days_delayed": days_late,
                         "delay_type": "shipped_late",
                     }
                 )
-            elif due_dt and not ship_dt and status_low not in closed_statuses and now > due_dt:
+            elif due_dt and not ship_dt and not done and now > due_dt:
                 st["overdue_open_pos"] += 1
                 days_overdue = (now - due_dt).days
                 delayed_pos.append(
@@ -423,7 +458,7 @@ def get_supplier_scorecard_and_delay_radar(
                         "companyName": st["companyName"],
                         "status": po.get("status"),
                         "totalAmount": _to_float(po.get("totalAmount")),
-                        "deliveryDate": due_dt.date().isoformat(),
+                        "due_to_ship": due_dt.date().isoformat(),
                         "shippedDate": None,
                         "days_delayed": days_overdue,
                         "delay_type": "overdue_open",

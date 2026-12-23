@@ -1,5 +1,6 @@
 import logging
 import re
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 from config import settings
 from core.db import db_manager, serialize_mongo
@@ -212,11 +213,18 @@ def get_mes_production_and_wip_summary(
         return _mes_error_response("get_mes_production_and_wip_summary", e, db_name)
 
 
+def _count_by(coll: Any, match: Dict[str, Any], field: str, label: str) -> Dict[str, int]:
+    """Count of the matching records per value of a field, largest first; a missing value is 'no <label> recorded'."""
+    rows = coll.aggregate([{"$match": match}, {"$group": {"_id": f"${field}", "n": {"$sum": 1}}}, {"$sort": {"n": -1, "_id": 1}}])
+    return {str(r["_id"]) if r["_id"] not in (None, "") else f"no {label} recorded": r["n"] for r in rows}
+
+
 def get_mes_quality_and_ncr_insights(
     search_query: Optional[str] = None,
     status: Optional[str] = None,
     severity: Optional[str] = None,
     limit: int = 15,
+    year: Optional[int] = None,
 ) -> Dict[str, Any]:
     """
     Retrieve shop-floor quality control data: NCRs (`pl_ncrs`), CAPAs (`pl_capas`),
@@ -229,9 +237,10 @@ def get_mes_quality_and_ncr_insights(
         status: Optional NCR status filter (e.g. 'open', 'closed').
         severity: Optional severity filter (e.g. 'Critical', 'Major', 'Minor').
         limit: Max NCR/CAPA items to return per list (default 15, max 40).
+        year: Optional calendar year of the NCR reported date, for 'this year' questions.
 
     Returns:
-        Structured NCR counts, CAPA corrective actions, and inspection summary.
+        NCR counts (all by status; matching ones by category and disposition), matching NCRs newest first, CAPAs, inspections.
     """
     db_name: Optional[str] = None
     try:
@@ -248,6 +257,8 @@ def get_mes_quality_and_ncr_insights(
             sev_reg = {"$regex": re.escape(severity.strip()), "$options": "i"}
             ncr_filter["severity"] = sev_reg
             capa_filter["severity"] = sev_reg
+        if year:
+            ncr_filter["reportedDate"] = {"$gte": datetime(int(year), 1, 1), "$lt": datetime(int(year) + 1, 1, 1)}
         if search_query and search_query.strip():
             q_reg = {"$regex": re.escape(search_query.strip()), "$options": "i"}
             ref = _ORDER_REF.match(search_query.strip())
@@ -326,8 +337,12 @@ def get_mes_quality_and_ncr_insights(
             "closed_ncrs_measured": len(closed_days),
             "note": "all_ncrs_by_status counts the whole register and ignores the filters above; ncr_total_matching applies them. "
                     "Never say there are no open NCRs because a filtered search matched nothing: use all_ncrs_by_status. "
+                    "For the most common causes give matching_ncrs_by_category with the counts, and quote the root cause text of "
+                    "the listed NCRs; an NCR without a disposition has not been dispositioned yet. "
                     "An NCR's owner and raised_by are given by name; when owner is null the NCR has no owner recorded: say so, never guess one.",
             "ncr_total_matching": db["pl_ncrs"].count_documents(ncr_filter),
+            "matching_ncrs_by_category": _count_by(db["pl_ncrs"], ncr_filter, "eventType", "category"),
+            "matching_ncrs_by_disposition": _count_by(db["pl_ncrs"], ncr_filter, "disposition", "disposition"),
             "ncrs": ncr_docs,
             "capa_total_matching": db["pl_capas"].count_documents(capa_filter),
             "capas": capa_docs,

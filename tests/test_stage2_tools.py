@@ -120,30 +120,33 @@ class TestSupplierScorecardOffline(unittest.TestCase):
             {"_id": "sup-1", "supplierRefId": "SUP-01", "companyName": "Alpha Alloys", "status": "Active", "rating": 4.5},
             {"_id": "sup-2", "supplierRefId": "SUP-02", "companyName": "Beta Tools", "status": "Active", "rating": 3.8},
         ]
+        # The due date is the supplier's latest expected shipping date, else acceptance plus the offer's lead time;
+        # deliveryDate is when the PO was delivered, and a bill's shipped date says when it shipped.
         pos = [
             {
-                "_id": "po-1",
-                "pORefId": "PO-1001",
-                "supplierId": "sup-1",
-                "status": "Open",
-                "totalAmount": 50000,
-                "deliveryDate": now - timedelta(days=5),
-                "shippedDate": None,
+                "_id": "po-1", "pORefId": "PO-1001", "supplierId": "sup-1", "status": "Order Processing", "totalAmount": 50000,
+                "expectedShippingDates": [{"updatedDate": now - timedelta(days=20), "updateValue": now - timedelta(days=5)}],
             },
             {
-                "_id": "po-2",
-                "pORefId": "PO-1002",
-                "supplierId": "sup-2",
-                "status": "Delivered",
-                "totalAmount": 20000,
-                "deliveryDate": now - timedelta(days=10),
-                "shippedDate": now - timedelta(days=7),
+                "_id": "po-2", "pORefId": "PO-1002", "supplierId": "sup-2", "status": "Closed", "totalAmount": 20000,
+                "poAcceptanceDate": now - timedelta(days=20), "supplierRfqOfferId": "offer-2",
+            },
+            {
+                "_id": "po-3", "pORefId": "PO-1003", "supplierId": "sup-2", "status": "Cancelled", "totalAmount": 1000,
+                "expectedShippingDates": [{"updatedDate": now - timedelta(days=20), "updateValue": now - timedelta(days=5)}],
+            },
+            {
+                "_id": "po-4", "pORefId": "PO-1004", "supplierId": "sup-2", "status": "Delivered", "totalAmount": 1000,
+                "deliveryDate": now - timedelta(days=2),
+                "expectedShippingDates": [{"updatedDate": now - timedelta(days=20), "updateValue": now - timedelta(days=5)}],
             },
         ]
         fake_sc = {
             "suppliercompanies": _FakeCollection(docs=suppliers),
             "purchaseorders": _FakeCollection(docs=pos),
-            "bills": _FakeCollection(agg_rows=[{"_id": "sup-1", "billed_total": 45000}]),
+            "supplierrfqoffers": _FakeCollection(docs=[{"_id": "offer-2", "leadTime": 3}]),
+            "bills": _FakeCollection(docs=[{"purchaseOrderId": "po-2", "shippedDate": now - timedelta(days=7)}],
+                                     agg_rows=[{"_id": "sup-1", "billed_total": 45000}]),
             "poissues": _FakeCollection(agg_rows=[{"_id": "sup-2", "cnt": 2}]),
         }
 
@@ -159,9 +162,8 @@ class TestSupplierScorecardOffline(unittest.TestCase):
         self.assertEqual(res["top_vendors"][0]["overdue_open_pos"], 1)
         self.assertEqual(res["top_vendors"][0]["billed_amount"], 45000.0)
         self.assertEqual(res["top_vendors"][1]["po_issues"], 2)
-        delay_types = {d["pORefId"]: d["delay_type"] for d in res["delay_radar"]}
-        self.assertEqual(delay_types["PO-1001"], "overdue_open")
-        self.assertEqual(delay_types["PO-1002"], "shipped_late")
+        delays = {d["pORefId"]: (d["delay_type"], d["days_delayed"]) for d in res["delay_radar"]}
+        self.assertEqual(delays, {"PO-1001": ("overdue_open", 5), "PO-1002": ("shipped_late", 10)})
 
 
 class TestCamAdvisorOffline(unittest.TestCase):

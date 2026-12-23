@@ -11,7 +11,7 @@ if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
 from core.llm_router import LLMRouter
-from core.verify import check_answer, evidence_from, find_unsupported
+from core.verify import check_answer, evidence_from, find_unsupported, fix_miscopied
 
 TOOL_ROUND = [
     {"role": "user", "content": [{"text": "Show overdue orders"}]},
@@ -46,6 +46,21 @@ class TestFindUnsupported(unittest.TestCase):
     def test_standards_and_small_numbers_are_ignored(self):
         refs, amounts = find_unsupported("Material per ISO-9001 and ASTM-A36, fee Rs 50.", evidence_from(_with_draft("x"), 1))
         self.assertEqual((refs, amounts), ([], []))
+
+    def test_a_figure_with_its_decimal_point_moved_is_put_back(self):
+        ev = json.dumps({"customers": [{"name": "Generic Company", "spend_inc_tax": 1674012212.3}]})
+        text, fixed = fix_miscopied("| Generic Company | 70 | ₹16,74,01,221.23 |", ev)
+        self.assertEqual(fixed, ["₹16,74,01,221.23"])
+        self.assertEqual(find_unsupported(text, ev), ([], []))
+        self.assertIn("1,674,012,212.30", text)
+
+    def test_a_miscopy_that_could_be_two_figures_is_left_flagged(self):
+        ev = json.dumps({"a": 123456.7, "b": 1234567})
+        self.assertEqual(fix_miscopied("Sales ₹12,345.67 this year.", ev), ("Sales ₹12,345.67 this year.", []))
+
+    def test_short_figures_and_percentages_are_not_repaired(self):
+        ev = json.dumps({"gp_pct": 11.44, "amount": 52310.0})
+        self.assertEqual(fix_miscopied("GP 1.144% on ₹5,231.", ev)[1], [])
 
     def test_repair_note_does_not_count_as_evidence(self):
         msgs = _with_draft("SO-2024-0099 first draft") + [{"role": "user", "content": [{"text": "[Verification] ... SO-2024-0099 ..."}]},

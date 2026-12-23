@@ -27,7 +27,7 @@ from core.guardrails import (
 from core.intent import followup_note, nc_context, resolve_intent, select_tools
 from core.progress import BACKUP_MODEL, CORRECTING, READING, START, StatusTracker, tool_status
 from core.numfmt import indian_grouping
-from core.verify import VERIFY_INTENTS, check_answer, closing_note, repair_notice
+from core.verify import VERIFY_INTENTS, check_answer, closing_note, repair_figures, repair_notice
 from core.prompts import UPLOAD_DIR, get_system_instruction_async, today_note
 from schemas.chat import ChatMessage, ChatResponse
 from core.access import denied_tool_reply, filter_tools
@@ -559,6 +559,8 @@ class LLMRouter:
                     logger.info("Model hit the length limit with no answer; retrying once with a short-answer request")
                     _add_user_text(working_msgs, _SHORT_RETRY)
                     continue
+                if tool_config is not None:
+                    clean_text = repair_figures(clean_text, working_msgs, len(messages), usage_totals["tool_names"], intent)
                 refs, amounts = check_answer(clean_text, working_msgs, len(messages), usage_totals["tool_names"], intent) if tool_config is not None else ([], [])
                 if (refs or amounts) and not repaired and round_idx < _MAX_TOOL_ROUNDS - 1:
                     repaired = True
@@ -817,6 +819,7 @@ class LLMRouter:
                         refs: List[str] = []
                         amounts: List[str] = []
                         if stop_reason != "tool_use" and verify_on:
+                            held = [repair_figures("".join(held), working_msgs, len(converse_msgs), usage_totals["tool_names"], intent)]
                             refs, amounts = check_answer("".join(held), working_msgs, len(converse_msgs), usage_totals["tool_names"], intent)
                             if (refs or amounts) and not repaired and round_idx < _MAX_TOOL_ROUNDS - 1:
                                 repaired = True

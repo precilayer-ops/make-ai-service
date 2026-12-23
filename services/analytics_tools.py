@@ -366,7 +366,8 @@ def get_sales_order_status_summary(year: Optional[int] = None, limit: int = 25) 
             "quotation_references": {
                 **quotations_on_no_card(quotes, datetime.utcnow()),
                 "note": "A plain count of quotation references (get_rfq_quote_summary) can be higher than the Quotations page's All card: "
-                        "the page counts only quotations on one of its cards. For 'how many quotations' use quotations_page.all.",
+                        "the page counts only quotations on one of its cards. For 'how many quotations' give the page's All card. Bring up this "
+                        "difference only if the user asks why two counts differ, and never name these fields.",
             },
             "rules": {
                 "in_progress": "Open, not completed, no open issue, no shipped date, and quantities not all invoiced or an invoice that is neither shipped nor delivered.",
@@ -1775,6 +1776,7 @@ def get_purchase_order_summary(status: Optional[str] = None, supplier_name: Opti
     - Which suppliers have open orders, active POs, or current jobs?
     - Supplier spending, supplier breakdown, or PO status overview (draft, awaiting acceptance, order processing, shipped, billed).
     - Details or list of purchase orders (e.g. S-PLS-*, S-PIPL_*).
+    It has no delivery due dates: for overdue, late or delayed POs use get_supplier_scorecard_and_delay_radar, never a status.
 
     Args:
         status: Optional filter by PO status (e.g. 'Order Processing', 'Awaiting PO Acceptance', 'Shipped', 'Delivered').

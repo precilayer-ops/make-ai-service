@@ -206,6 +206,41 @@ def check_answer(answer: str, messages: List[Dict[str, Any]], history_len: int, 
     return refs, amounts
 
 
+def _digits(num_text: str) -> str:
+    return re.sub(r"\D", "", num_text).strip("0")
+
+
+def fix_miscopied(answer: str, evidence: str, tools_used: bool = True) -> Tuple[str, List[str]]:
+    """(answer with miscopied figures restored, the figures restored). A model copying a long figure sometimes moves the
+    decimal point (1674012212.30 written as 16,74,01,221.23). An unbacked figure whose digits, leaving out the point and
+    zeros at either end, equal those of exactly one returned number is that number: it is put back as returned, to the
+    decimals the answer showed. Six or more digits only, and never a lakh/crore form or a percentage."""
+    _, amounts = find_unsupported(answer, evidence, tools_used)
+    fixed: List[str] = []
+    for shown in amounts:
+        if "%" in shown or re.search(r"(lakh|crore|\bcr\b|million|\bmn\b|\d\s*[kK]\b)", shown, re.I):
+            continue
+        num = _NUM_RE.search(shown)
+        key = _digits(num.group(0)) if num else ""
+        if len(key) < 6:
+            continue
+        matches = {float(t.replace(",", "")) for t in _NUM_RE.findall(evidence) if _digits(t.rstrip(".")) == key}
+        if len(matches) != 1:
+            continue
+        decimals = len(num.group(0).split(".")[1]) if "." in num.group(0) else 0
+        right = f"{matches.pop():,.{decimals}f}"
+        answer = answer.replace(shown, shown.replace(num.group(0), right))
+        fixed.append(shown)
+    return answer, fixed
+
+
+def repair_figures(answer: str, messages: List[Dict[str, Any]], history_len: int, tool_names: List[str], intent: str) -> str:
+    """The answer with miscopied figures put back (fix_miscopied), where the check applies."""
+    if intent not in VERIFY_INTENTS or not (answer or "").strip():
+        return answer
+    return fix_miscopied(answer, evidence_from(messages, history_len), tools_used=bool(tool_names))[0]
+
+
 def repair_notice(refs: List[str], amounts: List[str]) -> str:
     items = ", ".join((refs + amounts)[:8])
     return (f"[Verification] These items in your draft are not in the data the tools returned: {items}. "
