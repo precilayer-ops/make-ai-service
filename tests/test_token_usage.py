@@ -90,7 +90,7 @@ class TestTokenCostAndAudit(unittest.IsolatedAsyncioTestCase):
                 async for c in audited_sse_stream(
                     _fake_gen(),
                     user={"id": "u-2", "email": "eng@precilayer.com"},
-                    endpoint="/api/v1/ai/chat/stream",
+                    endpoint="/api/v1/ai/conversations/c1/messages",
                 )
             ]
 

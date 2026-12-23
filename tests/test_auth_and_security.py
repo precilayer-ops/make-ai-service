@@ -128,9 +128,6 @@ class TestAuthAndSecurity(unittest.IsolatedAsyncioTestCase):
                 # In production without MongoDB, /conversations must return 503 instead of falling back to memory
                 settings.ENVIRONMENT = "production"
                 self.assertEqual(client.get("/api/v1/ai/conversations", headers=hdr_a).status_code, 503)
-                # Public /chat/stream/test requires auth (401) and is disabled in production (403)
-                self.assertEqual(client.get("/api/v1/ai/chat/stream/test").status_code, 401)
-                self.assertEqual(client.get("/api/v1/ai/chat/stream/test", headers=hdr_a).status_code, 403)
         finally:
             settings.ENVIRONMENT = orig_env
             db_manager.ai_db = orig_ai_db
