@@ -52,6 +52,10 @@ class TestFindUnsupported(unittest.TestCase):
         self.assertFalse(checks_apply("app_howto", ["get_knowledge_reference", "find_in_code", "read_code_file"]))
         self.assertTrue(checks_apply("app_howto", ["get_knowledge_reference", "get_erp_dashboard_summary"]))
         self.assertTrue(checks_apply("data", []))
+        # machining answers from masters and advice stay unchecked, as before; ones that read shop-floor records are checked
+        self.assertFalse(checks_apply("nc_cam", ["get_manufacturing_master_data", "get_cam_setup_and_tooling_advice", "generate_haas_nc_program"]))
+        self.assertFalse(checks_apply("general_mfg", ["get_manufacturing_master_data"]))
+        self.assertTrue(checks_apply("nc_cam", ["get_mes_production_and_wip_summary"]))
 
     def test_a_figure_with_its_decimal_point_moved_is_put_back(self):
         ev = json.dumps({"customers": [{"name": "Generic Company", "spend_inc_tax": 1674012212.3}]})

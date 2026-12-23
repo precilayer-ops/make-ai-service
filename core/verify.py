@@ -24,8 +24,11 @@ import re
 from typing import Any, Dict, List, Tuple
 
 VERIFY_INTENTS = {"data", "cad_quote", "unknown"}
-# Tools that return notes or source code, not live records: a how-to answer drawn only from them is not checked.
-_NOT_LIVE_DATA = {"get_knowledge_reference", "find_in_code", "read_code_file", "search_codebase", "read_pm2_logs"}
+# Tools that return notes, source code, logs, engineering masters or machining help rather than business records: an
+# answer that read only these is checked only for a live-data intent, as before (CAD quotes are one).
+_NON_RECORD_TOOLS = {"get_knowledge_reference", "find_in_code", "read_code_file", "search_codebase", "read_pm2_logs",
+                     "get_manufacturing_master_data", "get_cam_setup_and_tooling_advice", "estimate_cad_part_cost",
+                     "generate_haas_nc_program", "lint_nc_program"}
 STATS: Dict[str, int] = {"checked": 0, "flagged": 0}
 
 _ID_RE = re.compile(r"\b(?:[A-Z]{2,6}[-/]\d[\w/-]*|[A-Z]{2,6}\d{3,}[\w-]*|[0-9a-f]{24})\b")
@@ -197,9 +200,10 @@ def find_unsupported(answer: str, evidence: str, tools_used: bool = True) -> Tup
 
 
 def checks_apply(intent: str, tool_names: List[str]) -> bool:
-    """Whether answers are checked against the tool results: for live-data intents, and for any answer once a live-data
-    tool has been used, whatever the question looked like (a how-to question can still be answered with figures)."""
-    return intent in VERIFY_INTENTS or any(n not in _NOT_LIVE_DATA for n in tool_names)
+    """Whether answers are checked against the tool results: for live-data intents, and for any answer once a tool that
+    reads business records has been used, whatever the question looked like (a how-to question can still be answered
+    with figures)."""
+    return intent in VERIFY_INTENTS or any(n not in _NON_RECORD_TOOLS for n in tool_names)
 
 
 def check_answer(answer: str, messages: List[Dict[str, Any]], history_len: int, tool_names: List[str], intent: str) -> Tuple[List[str], List[str]]:

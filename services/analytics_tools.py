@@ -399,10 +399,15 @@ def classify_invoices(invoices: List[Dict[str, Any]]) -> Dict[str, List[Dict[str
     }
 
 
-def outstanding_invoices(cards: Dict[str, List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
-    """Invoices issued to the customer and not yet paid: the Sent card (already unpaid), and Approved and Shipment notified
-    invoices not marked paid. The three cards never share an invoice."""
-    return cards["sent"] + [i for k in ("approved", "shipment_notified") for i in cards[k] if not i.get("isPaid")]
+# An invoice is draft, then approved, then sent; Zoho sets viewed once the customer opens it, and paid ends it.
+_ISSUED = ("approved", "sent", "viewed")
+
+
+def outstanding_invoices(invoices: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Invoices issued to the customer and not yet paid: status approved, sent or viewed, and not marked paid. That is the
+    Sent card, the unpaid Approved and Shipment notified invoices, and viewed ones (on no card but All); drafts are not
+    issued, even when a shipping email went out."""
+    return [i for i in invoices if i.get("status") in _ISSUED and not i.get("isPaid")]
 
 
 def get_customer_invoice_status_summary(year: Optional[int] = None, limit: int = 10) -> Dict[str, Any]:
@@ -410,9 +415,9 @@ def get_customer_invoice_status_summary(year: Optional[int] = None, limit: int =
     The card counts of the admin Customer Invoices page, with exactly the rules that page uses: all invoices, draft,
     approved, shipment notified, sent (sent and not yet paid) and paid, each with its count and total amount.
     Use this for any question about customer invoices: how many are paid, sent, unpaid, approved or draft, and how
-    much is outstanding or overdue. 'Sent' on that page means sent to the customer and still unpaid. Outstanding is Sent
-    (unpaid) plus Approved and Shipment notified invoices not yet paid; overdue is outstanding past its due date. All time
-    unless a year is given.
+    much is outstanding or overdue. 'Sent' on that page means sent to the customer and still unpaid. Outstanding is every
+    issued invoice (approved, sent or viewed) not yet paid; overdue is outstanding past its due date. All time unless a
+    year is given.
 
     Args:
         year: Optional calendar year of the invoice creation date. Omit for all time, like the page.
@@ -434,7 +439,7 @@ def get_customer_invoice_status_summary(year: Optional[int] = None, limit: int =
             return round(sum(float(r.get("invoiceTotalAmount") or 0) for r in rows), 2)
 
         cap = max(1, min(int(limit or 10), 50))
-        unpaid = outstanding_invoices(cards)
+        unpaid = outstanding_invoices(invoices)
         card_of = {id(i): name for k, name in (("sent", "Sent (unpaid)"), ("shipment_notified", "Shipment notified"), ("approved", "Approved"))
                    for i in cards[k]}
         listed = sorted(unpaid, key=lambda r: float(r.get("invoiceTotalAmount") or 0), reverse=True)[:cap]
@@ -447,7 +452,8 @@ def get_customer_invoice_status_summary(year: Optional[int] = None, limit: int =
             due = r.get("dueDate")
             return {
                 "invoice_number": r.get("invoiceNumber"),
-                "card": card_of[id(r)],
+                "card": card_of.get(id(r), "All only"),
+                "status": r.get("status"),
                 "customer": " ".join(filter(None, [(users.get(r.get("userId")) or {}).get("firstName"), (users.get(r.get("userId")) or {}).get("lastName")])) or None,
                 "total_incl_tax": float(r.get("invoiceTotalAmount") or 0),
                 "created": r["createdAt"].date().isoformat() if isinstance(r.get("createdAt"), datetime) else None,
@@ -463,8 +469,9 @@ def get_customer_invoice_status_summary(year: Optional[int] = None, limit: int =
                 "shipment_notified": "shipping email sent and the invoice itself not sent",
                 "approved": "status approved and no shipping email yet",
                 "paid": "marked paid (a paid invoice is also on All)",
-                "outstanding": "issued and not yet paid: the Sent card plus Approved and Shipment notified invoices not marked "
-                               "paid. Draft invoices are not counted.",
+                "outstanding": "issued and not yet paid: status approved, sent or viewed (the customer opened it) and not "
+                               "marked paid. That is the Sent card, unpaid Approved and Shipment notified invoices, and viewed "
+                               "ones, which are on no card but All. Drafts are not counted.",
                 "overdue": "outstanding invoices whose due date (set when the invoice is sent: the payment term after it) has "
                            "passed; an outstanding invoice with no due date is not overdue.",
             },
