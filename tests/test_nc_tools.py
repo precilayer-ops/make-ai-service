@@ -4,11 +4,14 @@ import os
 import re
 import sys
 import unittest
+from unittest import mock
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
+from core import access
+from core.identity import set_current_user
 from core.intent import classify_intent, select_tools
 from services.analytics_tools import ERP_ANALYTICS_TOOLS
 from core.llm_router import _execute_tool
@@ -93,6 +96,19 @@ class TestRegistration(unittest.TestCase):
         intent = classify_intent("Write an NC program for a bracket on the Haas")
         self.assertEqual(intent, "nc_cam")
         self.assertIn("lint_nc_program", {t.__name__ for t in select_tools(intent, ERP_ANALYTICS_TOOLS)})
+
+    def test_mes_sign_in_can_look_up_the_named_part(self):
+        # MES once answered "no data for part 1025BA-1420" for a live job: its NC tool set had no part lookup.
+        text = "Write a Haas NC program for part 1025BA-1420"
+        set_current_user({"id": "mes:x", "username": "x", "role": "administrator", "source": "mes"})
+        try:
+            with mock.patch.object(access, "role_permissions", return_value={"production": "read"}):
+                tools, _ = access.filter_tools(select_tools(classify_intent(text), ERP_ANALYTICS_TOOLS))
+        finally:
+            set_current_user(None)
+        names = {t.__name__ for t in tools}
+        self.assertIn("get_mes_production_and_wip_summary", names)
+        self.assertNotIn("get_cam_setup_and_tooling_advice", names)
 
 
 class TestOnlyFiguresTheUserGave(unittest.TestCase):

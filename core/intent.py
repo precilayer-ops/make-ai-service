@@ -33,7 +33,10 @@ _NC_GENERATORS = {"generate_haas_nc_program", "lint_nc_program"}
 # Words that show the person is working on a machining program. Without one of them (and not an NC intent) the
 # generators are not offered, so "open ncrs" or "who owns them" can never turn into a G-code program.
 _NC_HINT = re.compile(r"\b(nc|cnc|g-?code|gcode|haas|fanuc|program|facing|drill(ing)?|holes?|pockets?|toolpath|g\d{1,3}|m\d{1,3})\b", _I)
-_NC_TOOLS = {"get_manufacturing_master_data", "get_cam_setup_and_tooling_advice", "get_mes_resources_and_inventory", "generate_haas_nc_program", "lint_nc_program"}
+# get_mes_production_and_wip_summary finds a named part or job in MES (status, material, quantity): a MES sign-in has no
+# other way to look one up, since get_cam_setup_and_tooling_advice reads MAKE.
+_NC_TOOLS = {"get_manufacturing_master_data", "get_cam_setup_and_tooling_advice", "get_mes_resources_and_inventory",
+             "get_mes_production_and_wip_summary", "generate_haas_nc_program", "lint_nc_program"}
 
 
 def classify_intent(text: str) -> str:
