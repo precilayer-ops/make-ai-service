@@ -105,6 +105,10 @@ class YieldMatchesMesRules(unittest.TestCase):
         r = get_quality_period_report(period="this quarter", machine="umc500")
         self.assertTrue(all(m["machine"] == "UMC-1" for m in r["by_machine"]))
         self.assertIn("by_machine", r["rules"])
+        self.assertNotIn("machine_note", r)
+        r = get_quality_period_report(period="this quarter", machine="no such machine xyz")
+        self.assertEqual(r["by_machine"], [])
+        self.assertIn("No machine called", r["machine_note"])
 
 
 if __name__ == "__main__":

@@ -411,9 +411,12 @@ def get_quality_period_report(period: Optional[str] = None, machine: Optional[st
         finals = {p["projectId"]: (p.get("finalProducedQty") or 0, p.get("finalRejectedQty") or 0) for p in db["pl_projects"].find(
             {"projectId": {"$in": ids}, "finalProducedQty": {"$exists": True, "$ne": None}}, {"projectId": 1, "finalProducedQty": 1, "finalRejectedQty": 1})}
         by_machine = yield_by_machine(logs, finals, _machine_names(db))
+        machine_note = None
         if machine and machine.strip():
             wanted = set(resolve_machine_codes(db, machine))
             by_machine = [r for r in by_machine if r["machine"] in wanted]
+            if not wanted:
+                machine_note = f"No machine called '{machine}' was found in the machine list, so by_machine is empty."
         return serialize_mongo({
             "instance": "MES", "source_database": "MES", "database": db_name,
             "period": label, "machine_filter": machine or None,
@@ -430,6 +433,7 @@ def get_quality_period_report(period: Optional[str] = None, machine: Optional[st
                 "reject_rate_percent": round(100 * q["rejected"] / q["produced"], 2) if q["produced"] else None,
             },
             "by_machine": by_machine,
+            **({"machine_note": machine_note} if machine_note else {}),
             "rules": "Pass rate = passed / (passed + failed) inspections dated in the period. Reject rate = rejected quantity / produced quantity on projects with finished quantities updated in the period. Open NCR and CAPA lists are current, not limited to the period. "
                      "by_machine follows the MES Time Tracking report's By Resource table, over finished time logs clocked in during the period (all time when no period is given; the Reports page defaults to the last 30 days): "
                      "a job with final counts shares them out over its logs by each log's produced count (or hours when no log has a count), otherwise each log's own counts are used. "
@@ -1544,7 +1548,7 @@ def get_dispatch_report(period: Optional[str] = None, project: Optional[str] = N
 
 def get_on_hold_jobs(limit: int = 30) -> Dict[str, Any]:
     """
-    Jobs on hold now and why: jobs in the On Hold status (when, by whom and from which status they were put on hold, their
+    Jobs on hold now and why: jobs On Hold, counted as the MES dashboard counts them (when, by whom and from which status they were put on hold, their
     notes and open NCRs) and QC holds on the QC board with the reason QC entered. Use for "which projects are on hold and
     why", "why is 1031BA-1498 on hold", "what is held in QC".
 
@@ -1559,8 +1563,10 @@ def get_on_hold_jobs(limit: int = 30) -> Dict[str, Any]:
         db = get_mes_db()
         db_name = db.name
         cap = max(1, min(int(limit or 30), 100))
-        jobs = list(db["pl_projects"].find({"status": "On Hold"}, {"projectId": 1, "partName": 1, "totalQty": 1, "dueDate": 1, "statusChangedAt": 1, "notes": 1, "changelog": 1})
-                    .sort("statusChangedAt", -1))
+        jobs = list(db["pl_projects"].aggregate([
+            {"$addFields": {"_effective": _EFFECTIVE_STATUS}}, {"$match": {"_effective": "On Hold"}}, {"$sort": {"statusChangedAt": -1}},
+            {"$project": {"projectId": 1, "partName": 1, "totalQty": 1, "dueDate": 1, "statusChangedAt": 1, "notes": 1, "changelog": 1, "manufacturingMode": 1, "supplierName": 1}},
+        ]))
         ids = [j["projectId"] for j in jobs if j.get("projectId")]
         ncrs: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
         for n in db["pl_ncrs"].find({"jobKey": {"$in": ids}, "status": {"$in": ["open", "investigating", "action_pending"]}}, {"_id": 0, "ncrNumber": 1, "jobKey": 1, "status": 1, "defect": 1}):
@@ -1571,6 +1577,7 @@ def get_on_hold_jobs(limit: int = 30) -> Dict[str, Any]:
             rows.append({"project": j.get("projectId"), "part": j.get("partName"), "quantity": j.get("totalQty"), "due": j.get("dueDate"),
                          "on_hold_since": (ev or {}).get("at") or j.get("statusChangedAt"), "put_on_hold_by": (ev or {}).get("by"),
                          "previous_status": (ev or {}).get("from_status"), "notes": (j.get("notes") or "").strip() or None,
+                         **({"outsourced_to": j.get("supplierName")} if j.get("manufacturingMode") == "Outsourced" else {}),
                          "open_ncrs": ncrs.get(j.get("projectId"), [])})
         held = list(db["qualityinspections"].find({"qcBoardStage": "on_hold", "deletedAt": None}, {"_id": 0, "inspectionNumber": 1, "jobKey": 1, "inspectionType": 1, "qcHold": 1})
                     .sort("qcHold.at", -1).limit(cap))

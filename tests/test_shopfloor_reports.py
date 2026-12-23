@@ -331,10 +331,10 @@ class LiveDispatchHoldAndWear(unittest.TestCase):
         self.assertEqual(r["dispatched_count"], self.db["pl_projects"].count_documents({"status": "Dispatched", "completedAt": {"$gte": start, "$lt": end}}))
         self.assertTrue(all(start <= datetime.fromisoformat(j["dispatched_at"]) < end for j in r["jobs"]))
 
-    def test_every_on_hold_job_is_listed_and_no_reason_is_invented(self):
-        from services.shopfloor_reports import get_on_hold_jobs
+    def test_on_hold_jobs_match_the_dashboard_and_no_reason_is_invented(self):
+        from services.shopfloor_reports import get_mes_dashboard_summary, get_on_hold_jobs
         r = get_on_hold_jobs(limit=100)
-        self.assertEqual(r["on_hold_jobs_count"], self.db["pl_projects"].count_documents({"status": "On Hold"}))
+        self.assertEqual(r["on_hold_jobs_count"], get_mes_dashboard_summary()["on_hold_jobs"])
         self.assertTrue(all("reason" not in j for j in r["on_hold_jobs"]))
         self.assertEqual(r["qc_holds_count"], self.db["qualityinspections"].count_documents({"qcBoardStage": "on_hold", "deletedAt": None}))
 
