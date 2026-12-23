@@ -10,7 +10,8 @@ Checks:
     and percentages (1.02%) when a tool was used, must equal a number in the evidence to the precision shown (a figure
     shown to the paisa must match to the paisa; 12.4 lakh may differ by 0.05 lakh). Wording that says "about" or
     "approximately" gets a 1% margin. A sentence that says it is a calculation (total, difference, average ...) must
-    still match a returned figure, or be the exact sum or difference of two returned figures: a label such as
+    still match a returned figure, or be the exact sum or difference of two returned figures, or the result of a division
+    the sentence writes out ("₹7,22,62,132.53 total / 333 POs") between two returned figures: a label such as
     "Total Cost" is not a licence for a wrong number.
 Evidence = everything earlier in the conversation: tool results, tool inputs, the user's words and earlier replies.
 """
@@ -45,6 +46,9 @@ _APPROX = re.compile(r"\b(approx\w*|about|roughly|around|estimate\w*|nearly|almo
 _CALC = re.compile(r"\b(total\w*|sum\w*|add\w*|combin\w*|altogether|together|average\w*|avg|calculat\w*|differ\w*|per unit|each|"
                    r"margin\w*|saving\w*|increas\w*|decreas\w*|less|minus|net|remain\w*|outstanding|balance)\b", re.I)
 _MIN_PARTNER = 100.0  # the two figures of a sum or difference must be money-sized, not counts
+# A division written out in the answer: "<figure> [words] / <figure>" or "... divided by ...".
+_DIV_RE = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*(lakhs?|crores?|cr|million|mn)?[^\d/÷\n]{0,40}?(?:/|÷|\bdivided by\b)\s*"
+                     r"(?:₹|\$|€|£|Rs\.?|INR|USD|EUR)?\s*(\d[\d,]*(?:\.\d+)?)", re.I)
 
 
 def _texts(content: Any, tools_only: bool = False) -> List[str]:
@@ -105,6 +109,18 @@ def _sum_or_difference(sorted_vals: List[float], x: float, tol: float) -> bool:
     return False
 
 
+def _shown_division(sentence: str, sorted_vals: List[float], x: float, tol: float) -> bool:
+    """x is the result of a division the sentence writes out, between two returned figures."""
+    for m in _DIV_RE.finditer(sentence):
+        try:
+            (a, ta), (b, tb) = _shown(m.group(1), _SCALE.get((m.group(2) or "").lower(), 1.0)), _shown(m.group(3))
+        except ValueError:
+            continue
+        if b > 0 and _close(sorted_vals, a, ta) and _close(sorted_vals, b, tb) and abs(x - a / b) <= tol + 1e-9:
+            return True
+    return False
+
+
 def _sentence_of(text: str, pos: int) -> str:
     start = max(text.rfind(".", 0, pos), text.rfind("\n", 0, pos))
     end_candidates = [e for e in (text.find("\n", pos), text.find(". ", pos)) if e != -1]
@@ -147,7 +163,8 @@ def find_unsupported(answer: str, evidence: str, tools_used: bool = True) -> Tup
         sentence = _sentence_of(answer, pos)
         if _APPROX.search(sentence) and _close(ev_nums, val, max(tol, abs(val) * 0.01)):
             return True
-        return bool(_CALC.search(sentence)) and not percent and _sum_or_difference(ev_nums, val, tol)
+        return not percent and ((bool(_CALC.search(sentence)) and _sum_or_difference(ev_nums, val, tol))
+                                or _shown_division(sentence, ev_nums, val, tol))
 
     for m in _MONEY_RE.finditer(answer):
         money_spans.append(m.span())

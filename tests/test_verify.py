@@ -214,6 +214,15 @@ class TestFiguresMustMatchToTheirPrecision(unittest.TestCase):
         self.assertEqual(_flagged("Spend in weeks 48,49,50 was ₹11,202,426.51"), [])
         self.assertEqual(_flagged("PO cost 11,202,462.51, logistics 1,283,766.95"), ["11,202,462.51"])
 
+    def test_a_division_the_answer_writes_out_is_checked(self):
+        """On prod 'Average PO Value: ₹2,17,003.40 (₹7,22,62,132.53 total PO value / 333 POs)' was flagged though the division is exact."""
+        ev = json.dumps({"total_po_value": 72262132.53, "po_count": 333})
+        self.assertEqual(_flagged("Average PO Value: ₹2,17,003.40 (₹7,22,62,132.53 total PO value / 333 POs)", ev), [])
+        self.assertEqual(_flagged("Average: ₹2,17,003.40 (₹7,22,62,132.53 ÷ 333)", ev), [])
+        self.assertEqual(_flagged("Average PO Value: ₹2,17,003.41 (₹7,22,62,132.53 total PO value / 333 POs)", ev), ["₹2,17,003.41"])
+        self.assertEqual(_flagged("Average PO Value: ₹2,17,003.40 (₹7,22,62,132.53 / 332 POs)", ev), ["₹2,17,003.40"])  # 332 was not returned
+        self.assertEqual(_flagged("Average PO Value: ₹2,17,003.40", ev), ["₹2,17,003.40"])  # a division not shown is not guessed
+
     def test_a_percentage_above_a_thousand_is_read_whole(self):
         """On prod the sales conversion ratio 1,046.79% was read as 046.79% and wrongly flagged, adding a 'could not match' note."""
         ev = json.dumps({"sales_conversion": {"summary": {"quote_to_order_ratio_ex_tax": 1046.79}}})

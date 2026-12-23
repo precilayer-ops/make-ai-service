@@ -501,7 +501,7 @@ def trace_reference(reference: str, limit: int = 10) -> Dict[str, Any]:
 
     Returns:
         found, customer, quotation (versions), orders (page status, customer PO, delivery, shipping address), invoices (page status,
-        amounts, tracking), mes_jobs (status, due date, quantities), supplier_pos (supplier, status, delivery dates, bills) and
+        amounts, shipped and delivered dates, carrier, tracking, and the lines each one shipped), mes_jobs (status, due date, quantities), supplier_pos (supplier, status, delivery dates, bills) and
         where_it_is, a one-line summary of the furthest stage reached.
     """
     try:
@@ -571,11 +571,15 @@ def trace_reference(reference: str, limit: int = 10) -> Dict[str, Any]:
             "shipping_address": addr(o.get("shippingAddress")),
             "shipping_contact": " ".join(filter(None, [(o.get("shippingAddress") or {}).get("firstName"), (o.get("shippingAddress") or {}).get("lastName")])) or None,
         } for o in orders][:cap]
+        # An invoice line names the order's part by its id in the quotation (partItemId = partsData[]._id).
+        part_names = {str(p.get("_id")): p.get("linePartName") or (p.get("selectedFile") or {}).get("originalname") or p.get("description")
+                      for o in orders for q in o["quote"] for p in q.get("partsData") or []}
         out_invoices = [{
             "invoice": i.get("invoiceNumber"), "order": next((o.get("RefId") for o in orders if o["_id"] == i.get("salesOrderId")), None),
             "on_page_cards": _on_cards(inv_cards, _INVOICE_CARD_NAMES, i) or [str(i.get("status") or "")], "total_incl_tax": float(i.get("invoiceTotalAmount") or 0),
             "created": _day(i.get("createdAt")), "sent": _day(i.get("sentDate")), "shipped": _day(i.get("shippedDate")), "delivered": _day(i.get("deliveryDate")),
             "carrier": i.get("shippingCarrier"), "tracking_link": i.get("deliveryTrackingLink"), "tracking_status": i.get("trackingStatus"),
+            "lines": [{"part": part_names.get(str(ln.get("partItemId"))), "shipped_qty": ln.get("shippedQty")} for ln in i.get("partsData") or []],
         } for i in invoices][:cap]
         out_jobs = [{
             "job": j.get("projectId"), "part": j.get("partName"), "status": j.get("status"), "due": _day(j.get("dueDate")), "priority": j.get("priority"),
@@ -610,7 +614,8 @@ def trace_reference(reference: str, limit: int = 10) -> Dict[str, Any]:
             "orders": out_orders, "invoices": out_invoices, "mes_jobs": out_jobs, "supplier_pos": out_pos,
             "counts": {"orders": len(orders), "invoices": len(invoices), "mes_jobs": len(jobs), "supplier_pos": len(pos)},
             "where_it_is": "; ".join(stages),
-            "note": "status_on_page is the status the Sales Orders page shows for the order; on_page_cards lists every card the record is counted on (an order can be on In Progress and Invoiced at once). A missing stage means no record exists there yet.",
+            "note": "status_on_page is the status the Sales Orders page shows for the order; on_page_cards lists every card the record is counted on (an order can be on In Progress and Invoiced at once). A missing stage means no record exists there yet. "
+                    "A line shipped on its invoice's shipped date: asked when lines shipped, list each invoice's lines (part and shipped_qty) with that date; an invoice with no shipped date has not been marked shipped.",
         }
     except Exception as e:  # noqa: BLE001
         logger.error(f"Error in trace_reference: {e}")
@@ -1267,7 +1272,8 @@ def get_spend_dashboard_sections(start_date: Optional[str] = None, end_date: Opt
                           "NOT the purchase order summary tool. Average PO value = total / number of purchase orders; active suppliers = suppliers with at least one such PO; by_customer "
                           "links a PO to a customer through its quotation. SALES CONVERSION: sent_quotes = quotes marked logged and sent, created in the period, valued at ship method 1; "
                           "sales_orders = the orders the spend dashboard counts. quote_to_order_ratio = sent quotes / sales orders x 100 (this is the dashboard's 'Sales Conversion "
-                          "Ratio' card, e.g. 1046.8% = 10.47x, and it can exceed 100%); order_to_quote_ratio = orders / quotes x 100 (the 'Order / Quote Ratio (Standard)' column). "
+                          "Ratio' card, e.g. 1046.8% = 10.47x, and it can exceed 100%); order_to_quote_ratio = orders / quotes x 100 (the 'Order / Quote Ratio (Standard)' column). When asked for the conversion ratio, give both: "
+                          "the card's quote_to_order_ratio first, named as the card names it, then the order_to_quote_ratio. "
                           "PROCESS TIMING = average days from quote created to sent (quotes sent in the period), from invoice sent to paid (invoices paid and created in the period) and from "
                           "supplier bill created to remittance (bills paid and created in the period). Figures stop at the end date's midnight, like the spend figures. "
                           "Say which figure is with or without tax for the conversion values.",
