@@ -445,6 +445,11 @@ async def send_message_stream(
     if not conv or conv.get("is_deleted") or conv.get("user_id") != current_user["id"]:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
 
+    # Only an administrator may pick the model or routing tier, or replace the system prompt. Anyone else (a MES
+    # sign-in of any role) gets the defaults: the chat panel never sends these, so a request that does was crafted.
+    if current_user.get("userType") != "admin":
+        req = req.model_copy(update={"model": None, "system_instruction": None, "provider_mode": None})
+
     # 2. Save User Message
     user_msg_id = str(uuid.uuid4())
     user_msg_doc = {
