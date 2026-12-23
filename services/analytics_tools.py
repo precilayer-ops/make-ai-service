@@ -400,8 +400,9 @@ def classify_invoices(invoices: List[Dict[str, Any]]) -> Dict[str, List[Dict[str
 
 
 def outstanding_invoices(cards: Dict[str, List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
-    """Invoices issued to the customer and not yet paid: the Sent card (already unpaid) and Approved invoices not marked paid."""
-    return cards["sent"] + [i for i in cards["approved"] if not i.get("isPaid")]
+    """Invoices issued to the customer and not yet paid: the Sent card (already unpaid), and Approved and Shipment notified
+    invoices not marked paid. The three cards never share an invoice."""
+    return cards["sent"] + [i for k in ("approved", "shipment_notified") for i in cards[k] if not i.get("isPaid")]
 
 
 def get_customer_invoice_status_summary(year: Optional[int] = None, limit: int = 10) -> Dict[str, Any]:
@@ -410,7 +411,7 @@ def get_customer_invoice_status_summary(year: Optional[int] = None, limit: int =
     approved, shipment notified, sent (sent and not yet paid) and paid, each with its count and total amount.
     Use this for any question about customer invoices: how many are paid, sent, unpaid, approved or draft, and how
     much is outstanding. 'Sent' on that page means sent to the customer and still unpaid. Outstanding is Sent (unpaid) plus
-    Approved invoices not yet paid. All time unless a year is given.
+    Approved and Shipment notified invoices not yet paid. All time unless a year is given.
 
     Args:
         year: Optional calendar year of the invoice creation date. Omit for all time, like the page.
@@ -433,7 +434,8 @@ def get_customer_invoice_status_summary(year: Optional[int] = None, limit: int =
 
         cap = max(1, min(int(limit or 10), 50))
         unpaid = outstanding_invoices(cards)
-        sent_ids = {id(i) for i in cards["sent"]}
+        card_of = {id(i): name for k, name in (("sent", "Sent (unpaid)"), ("shipment_notified", "Shipment notified"), ("approved", "Approved"))
+                   for i in cards[k]}
         listed = sorted(unpaid, key=lambda r: float(r.get("invoiceTotalAmount") or 0), reverse=True)[:cap]
         users = {u["_id"]: u for u in db["users"].find({"_id": {"$in": [r.get("userId") for r in listed]}}, {"firstName": 1, "lastName": 1})}
         return {
@@ -445,13 +447,13 @@ def get_customer_invoice_status_summary(year: Optional[int] = None, limit: int =
                 "shipment_notified": "shipping email sent and the invoice itself not sent",
                 "approved": "status approved and no shipping email yet",
                 "paid": "marked paid (a paid invoice is also on All)",
-                "outstanding": "issued and not yet paid: the Sent card plus Approved invoices not marked paid. Draft and "
-                               "Shipment notified invoices are not counted.",
+                "outstanding": "issued and not yet paid: the Sent card plus Approved and Shipment notified invoices not marked "
+                               "paid. Draft invoices are not counted.",
             },
             "outstanding": {"count": len(unpaid), "total_incl_tax": total(unpaid)},
             "outstanding_invoices": [{
                 "invoice_number": r.get("invoiceNumber"),
-                "card": "Sent (unpaid)" if id(r) in sent_ids else "Approved",
+                "card": card_of[id(r)],
                 "customer": " ".join(filter(None, [(users.get(r.get("userId")) or {}).get("firstName"), (users.get(r.get("userId")) or {}).get("lastName")])) or None,
                 "total_incl_tax": float(r.get("invoiceTotalAmount") or 0),
                 "created": r["createdAt"].date().isoformat() if isinstance(r.get("createdAt"), datetime) else None,

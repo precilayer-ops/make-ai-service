@@ -178,12 +178,13 @@ class InvoicePageParity(unittest.TestCase):
             self.assertEqual(_mine(invoices), page, f"seed {seed}")
             self.assertTrue(all(v["count"] > 0 for v in page.values()))
 
-    def test_outstanding_is_sent_unpaid_plus_approved_not_paid(self):
+    def test_outstanding_is_sent_unpaid_plus_approved_and_shipment_notified_not_paid(self):
         inv = lambda n, **kw: {"invoiceNumber": n, **kw}  # noqa: E731
         invoices = [inv("S1", status="sent", isSent=True), inv("S2", status="sent", isSent=True, isPaid=True),
                     inv("A1", status="approved"), inv("A2", status="approved", isPaid=True),
-                    inv("N1", status="approved", isShippingEmailSent=True), inv("D1", status="draft"), inv("P1", status="paid", isPaid=True)]
-        self.assertEqual(sorted(i["invoiceNumber"] for i in outstanding_invoices(classify_invoices(invoices))), ["A1", "S1"])
+                    inv("N1", status="approved", isShippingEmailSent=True), inv("N2", status="approved", isShippingEmailSent=True, isPaid=True),
+                    inv("D1", status="draft"), inv("P1", status="paid", isPaid=True)]
+        self.assertEqual(sorted(i["invoiceNumber"] for i in outstanding_invoices(classify_invoices(invoices))), ["A1", "N1", "S1"])
 
     @unittest.skipIf(_DB is None, "database not reachable")
     def test_live_invoices_match_the_page_rules(self):
