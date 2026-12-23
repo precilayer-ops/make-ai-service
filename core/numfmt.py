@@ -10,9 +10,9 @@ Applies to an amount written with the rupee sign, and, in an answer that has one
 
 import re
 
-# A grouped figure ends in a group of three or more digits ("48,49,50" is a list, not a number), and never takes in the comma
-# that follows it ("₹1,234, ₹5,678").
-_RUPEE_AMOUNT = re.compile(r"(₹\s?)(\d+(?:,\d+)*,\d{3,}|\d+)(\.\d+)?")
+# A grouped figure ends in a group of three or more digits ("48,49,50" is a list, not a number) unless a decimal part follows
+# ("₹24,52,58,30.04" is one amount), and never takes in the comma that follows it ("₹1,234, ₹5,678").
+_RUPEE_AMOUNT = re.compile(r"(₹\s?)(\d+(?:,\d+)*,\d{3,}|\d+(?:,\d+)+(?=\.\d)|\d+)(\.\d+)?")
 _BARE_GROUPED = re.compile(r"(?<![\w.,/-])(\d{1,3}(?:,\d+)*,\d{3,})(\.\d+)?(?!\w|,\d|\.\d)")
 
 

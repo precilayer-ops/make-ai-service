@@ -36,6 +36,7 @@ TOOL_STATUS = {
     "get_quality_period_report": "Checking quality figures for the period",
     "get_shift_roster": "Checking the shift roster",
     "get_mes_dashboard_summary": "Checking the MES dashboard figures",
+    "get_mes_gp_by_account": "Reading the MES GP by account report",
     "get_my_work": "Looking up your shifts and jobs",
     "get_mes_users_summary": "Checking MES users and roles",
     "get_operator_hours": "Checking operator time logs",

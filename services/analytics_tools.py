@@ -2245,6 +2245,7 @@ from services.code_intel import CODE_INTEL_TOOLS
 from services.nc_tools import NC_TOOLS
 from services.codebase_tools import CODEBASE_TOOLS
 from services.cross_db_tools import CROSS_DB_TOOLS
+from services.mes_gp_report import get_mes_gp_by_account
 from services.mes_tools import MES_TOOLS
 from services.shopfloor_reports import SHOPFLOOR_TOOLS
 
@@ -2401,6 +2402,7 @@ ERP_ANALYTICS_TOOLS = [
     estimate_cad_part_cost,
     *MES_TOOLS,
     *SHOPFLOOR_TOOLS,
+    get_mes_gp_by_account,
     *CROSS_DB_TOOLS,
     *CAM_ADVISOR_TOOLS,
     *CODEBASE_TOOLS,

@@ -30,6 +30,7 @@ TOOL_PAGES: Dict[str, Tuple[str, List[str]]] = {
     "get_operator_hours": ("hours and clock-ins", ["time_tracking"]),
     "get_clocked_in_now": ("hours and clock-ins", ["time_tracking"]),
     "get_quoted_vs_actual_variance": ("costs", ["reports"]),
+    "get_mes_gp_by_account": ("sales value and gross profit", ["reports"]),
     "estimate_cad_part_cost": ("costs", ["reports"]),
     "get_customer_order_rankings": ("sales, quotes and customers", ["customers"]),
     "get_sales_order_status_summary": ("sales, quotes and customers", ["customers"]),
@@ -59,7 +60,9 @@ MAKE_DATA_TOOLS = {
 GENERIC_DB_TOOLS = {"query_database_records", "aggregate_database_records"}  # for a MES sign-in they only ever read MES
 MES_ONLY_NOTE = ("\n\nDATA SCOPE: this chat is signed in from MES, so it answers from MES shop-floor data only. MAKE (ERP) data "
                  "(sales orders, quotes, customers, invoices, purchase orders, suppliers, item masters and costs) is not available here. "
-                 "If asked, say it is available in the MAKE assistant; never answer it from memory or guess.")
+                 "If asked, say it is available in the MAKE assistant; never answer it from memory or guess. MES's own GP Analysis "
+                 "by Account report is MES data: give sales value, gross profit and GP % from it (get_mes_gp_by_account), saying "
+                 "its sales value is MES's estimate from job target costs, not invoiced sales.")
 
 # Tools that may still answer about the person's own records ("my hours", "my shift") without the screen.
 PERSONAL_OK = {"get_shift_roster", "get_operator_hours", "get_clocked_in_now"}
