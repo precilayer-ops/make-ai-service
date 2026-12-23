@@ -17,6 +17,8 @@ logger = logging.getLogger(__name__)
 TOOL_PAGES: Dict[str, Tuple[str, List[str]]] = {
     "get_mes_production_and_wip_summary": ("production and WIP", ["production", "project_tracker", "job_orders", "dashboard"]),
     "get_mes_dashboard_summary": ("production and WIP", ["production", "project_tracker", "job_orders", "dashboard"]),
+    "get_dispatch_report": ("production and WIP", ["production", "project_tracker", "job_orders", "dashboard"]),
+    "get_on_hold_jobs": ("production and WIP", ["production", "project_tracker", "job_orders", "dashboard"]),
     "get_mes_quality_and_ncr_insights": ("quality", ["qc_inspections", "qms_ncrs", "quality_issues"]),
     "get_quality_period_report": ("quality", ["qc_inspections", "qms_ncrs", "quality_issues"]),
     "get_mes_resources_and_inventory": ("machines, material and tools", ["resources", "preventive_maintenance", "raw_materials", "tool_library"]),

@@ -18,6 +18,11 @@ class Periods(unittest.TestCase):
         s, e, _ = parse_period("last 30 days", TODAY)
         self.assertEqual((s, e), (datetime(2026, 11, 17), datetime(2026, 12, 17)))
 
+    def test_quarters(self):
+        self.assertEqual(parse_period("this quarter", TODAY)[:2], (datetime(2026, 10, 1), datetime(2027, 1, 1)))
+        self.assertEqual(parse_period("last quarter", TODAY)[:2], (datetime(2026, 7, 1), datetime(2026, 10, 1)))
+        self.assertEqual(parse_period("last quarter", datetime(2027, 2, 3))[:2], (datetime(2026, 10, 1), datetime(2027, 1, 1)))
+
     def test_last_month_in_january_goes_to_previous_year(self):
         s, e, _ = parse_period("last month", datetime(2027, 1, 10))
         self.assertEqual((s, e), (datetime(2026, 12, 1), datetime(2027, 1, 1)))
@@ -284,3 +289,58 @@ class LiveNcrOwners(unittest.TestCase):
             self.assertNotIn("ownerId", n)
             self.assertIn("owner", n)
             self.assertTrue(n["owner"] is None or isinstance(n["owner"], str))
+
+
+class JobProgressAndStatusChanges(unittest.TestCase):
+    def test_parts_left_follow_the_kiosk_rule(self):
+        from services.shopfloor_reports import job_quantities
+        r = job_quantities({"projectId": "J", "totalQty": 25, "status": "In Production"}, {"produced": 18, "rejected": 3})
+        self.assertEqual((r["made_so_far"], r["rejected_so_far"], r["left_to_make"], r["left_for_good_parts"]), (18, 3, 7, 10))
+        self.assertEqual(job_quantities({"projectId": "J", "totalQty": 5}, None)["left_to_make"], 5)
+        self.assertEqual(job_quantities({"projectId": "J", "totalQty": 5}, {"produced": 7, "rejected": 0})["left_to_make"], 0)
+
+    def test_a_job_with_final_quantities_has_nothing_left(self):
+        from services.shopfloor_reports import job_quantities
+        r = job_quantities({"projectId": "J", "totalQty": 10, "finalProducedQty": 10, "finalRejectedQty": 1}, {"produced": 4, "rejected": 0})
+        self.assertEqual((r["final_produced"], r["final_rejected"], r["left_to_make"], r["made_so_far"]), (10, 1, 0, None))
+
+    def test_the_latest_move_into_a_status_is_found_in_the_changelog(self):
+        from services.shopfloor_reports import last_status_change
+        log = [{"at": 1, "by": "a", "note": "Status: Planned → On Hold"}, {"at": 2, "by": "b", "note": "Status: On Hold → Planned"},
+               {"at": 3, "by": "c", "note": "Planned RM: — → Round Bar"}, {"at": 4, "by": "d", "note": "Status: Ready for Production → On Hold"},
+               {"at": 5, "by": "Bulk dispatch script", "note": "Status: Ready to Dispatch → Dispatched (bulk close from Ready to Dispatch; dated 2026-10-01)"}]
+        self.assertEqual(last_status_change(log, "On Hold"), {"at": 4, "by": "d", "from_status": "Ready for Production", "note": log[3]["note"]})
+        self.assertEqual(last_status_change(log, "Dispatched")["from_status"], "Ready to Dispatch")
+        self.assertIsNone(last_status_change(log, "Cancelled"))
+        self.assertIsNone(last_status_change(None, "On Hold"))
+
+
+class LiveDispatchHoldAndWear(unittest.TestCase):
+    def setUp(self):
+        try:
+            from services.mes_tools import get_mes_db
+            self.db = get_mes_db()
+            self.db["pl_projects"].count_documents({"status": "On Hold"})
+        except Exception as exc:  # noqa: BLE001
+            self.skipTest(f"MES not reachable: {exc}")
+
+    def test_dispatches_are_dated_by_completion_like_the_job_page(self):
+        from services.shopfloor_reports import get_dispatch_report, parse_period
+        start, end, _ = parse_period("last 30 days")
+        r = get_dispatch_report("last 30 days", limit=100)
+        self.assertEqual(r["dispatched_count"], self.db["pl_projects"].count_documents({"status": "Dispatched", "completedAt": {"$gte": start, "$lt": end}}))
+        self.assertTrue(all(start <= datetime.fromisoformat(j["dispatched_at"]) < end for j in r["jobs"]))
+
+    def test_every_on_hold_job_is_listed_and_no_reason_is_invented(self):
+        from services.shopfloor_reports import get_on_hold_jobs
+        r = get_on_hold_jobs(limit=100)
+        self.assertEqual(r["on_hold_jobs_count"], self.db["pl_projects"].count_documents({"status": "On Hold"}))
+        self.assertTrue(all("reason" not in j for j in r["on_hold_jobs"]))
+        self.assertEqual(r["qc_holds_count"], self.db["qualityinspections"].count_documents({"qcBoardStage": "on_hold", "deletedAt": None}))
+
+    def test_wear_and_minimum_stock_are_answered_from_what_mes_records(self):
+        from services.shopfloor_reports import get_raw_material_report, get_tooling_report
+        t = get_tooling_report()
+        self.assertEqual(len(t["worn_tools_on_machines"]), self.db["pl_machine_tool_slots"].count_documents({"edgeStatus": {"$in": ["WORN", "CHIPPED", "SPENT"]}}))
+        self.assertIn("does not track tool life", t["wear_note"])
+        self.assertIn("no minimum", get_raw_material_report()["minimum_stock_note"])
