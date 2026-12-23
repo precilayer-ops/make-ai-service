@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 import re
+from contextvars import ContextVar
 from typing import Any, Dict, List, Optional, Tuple
 
 # material keyword -> (cutting speed m/min, feed per tooth mm for the face mill, drill feed mm/rev per mm of dia)
@@ -30,6 +31,38 @@ _AXIS_RE = re.compile(r"([XYZIJKRQ])\s*(-?\d*\.?\d*)", re.I)
 _WORD_RE = re.compile(r"([A-Z])\s*(-?\d+\.?\d*|-?\.\d+)", re.I)
 _CYCLES = {"81", "82", "83", "73", "84", "85", "86", "76"}
 _FEED_MOTION = {"1", "2", "3"}
+_NUMBER_RE = re.compile(r"\d+(?:\.\d+)?")
+
+# What the generator may build from in this chat request: the user's messages plus every tool result so far.
+# Unset outside a chat request (direct calls), where there is nothing to check against.
+_sources: ContextVar[Optional[List[str]]] = ContextVar("nc_sources", default=None)
+
+
+def start_sources(user_texts: List[str]) -> None:
+    """Begin a chat request: the generator may use only figures from these user messages and later tool results."""
+    _sources.set([t for t in user_texts if t])
+
+
+def add_source(text: str) -> None:
+    """Record a tool result of this request as a place figures may come from."""
+    sources = _sources.get()
+    if sources is not None:
+        sources.append(text)
+
+
+def _not_given(figures: List[float], material: str) -> List[str]:
+    """Figures and material that appear in no user message and no tool result of this request."""
+    sources = _sources.get()
+    if sources is None:
+        return []
+    text = " ".join(sources).lower()
+    given = {float(n) for n in _NUMBER_RE.findall(text)}
+    missing = list(dict.fromkeys(f"{abs(v):g}" for v in figures if abs(v) not in given))
+    words = re.findall(r"[a-z0-9]{3,}", (material or "").lower())
+    keys = next((k for k, _ in _CUT_DATA if any(x in material.lower() for x in k)), ())
+    if not any(w in text for w in words) and not any(k in text for k in keys):
+        missing.append(f"material '{material}'")
+    return missing
 
 
 def _cut_data(material: str) -> Tuple[float, float, float]:
@@ -66,7 +99,7 @@ def generate_haas_nc_program(
     stock_y_mm: float,
     stock_z_mm: float,
     holes: str,
-    material: str = "Aluminum 6061-T6",
+    material: str,
     facing_depth_mm: float = 0.5,
     program_number: int = 1000,
 ) -> Dict[str, Any]:
@@ -74,14 +107,16 @@ def generate_haas_nc_program(
 
     Only for simple parts: one face-milling pass set plus drilled holes. For profiles, pockets or
     anything else, write the program and check it with lint_nc_program. Cutting data is a PLACEHOLDER.
+    Every stock size, hole and material must come from the user or a data tool result: this tool cannot read
+    a part's geometry. If any is missing, ask the user for it; never fill one in.
 
     Args:
         part_name: Name shown in the program header comment.
         stock_x_mm: Stock length along X in mm (work zero is the X0 Y0 corner, Z0 on the top face).
         stock_y_mm: Stock width along Y in mm.
         stock_z_mm: Stock thickness in mm.
-        holes: REQUIRED. Every drilled hole the user gave, as 'x,y,diameter,depth' separated by semicolons, e.g. '20,15,6.5,12; 60,15,6.5,12'. Use an empty string only if there are no holes.
-        material: Material (e.g. 'Aluminum 6061-T6', 'Stainless Steel 304').
+        holes: REQUIRED. Every drilled hole the user gave, each as 'x,y,diameter,depth', separated by semicolons. Use an empty string only if there are no holes.
+        material: The material the user gave.
         facing_depth_mm: Material removed from the top face (default 0.5).
         program_number: Haas O-number (default 1000).
     """
@@ -90,6 +125,14 @@ def generate_haas_nc_program(
     if not 0 < facing_depth_mm < stock_z_mm:
         return {"status": "error", "error": "facing_depth_mm must be between 0 and the stock thickness."}
     hole_list = _parse_holes(holes)
+    missing = _not_given([stock_x_mm, stock_y_mm, stock_z_mm] + [v for h in hole_list for v in h], material)
+    if missing:
+        return {
+            "status": "error",
+            "error": "Not given by the user or any tool result: " + ", ".join(missing) + ". This tool cannot read a "
+                     "part's geometry. Ask the user for the stock size (X, Y, Z in mm), each hole's X, Y, diameter "
+                     "and depth, and the material. Do not fill them in or show a program.",
+        }
     for x, y, d, depth in hole_list:
         if not (0 <= x <= stock_x_mm and 0 <= y <= stock_y_mm):
             return {"status": "error", "error": f"Hole at X{x} Y{y} is outside the stock."}
