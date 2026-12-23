@@ -399,19 +399,25 @@ def classify_invoices(invoices: List[Dict[str, Any]]) -> Dict[str, List[Dict[str
     }
 
 
+def outstanding_invoices(cards: Dict[str, List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
+    """Invoices issued to the customer and not yet paid: the Sent card (already unpaid) and Approved invoices not marked paid."""
+    return cards["sent"] + [i for i in cards["approved"] if not i.get("isPaid")]
+
+
 def get_customer_invoice_status_summary(year: Optional[int] = None, limit: int = 10) -> Dict[str, Any]:
     """
     The card counts of the admin Customer Invoices page, with exactly the rules that page uses: all invoices, draft,
     approved, shipment notified, sent (sent and not yet paid) and paid, each with its count and total amount.
     Use this for any question about customer invoices: how many are paid, sent, unpaid, approved or draft, and how
-    much is outstanding. 'Sent' on that page means sent to the customer and still unpaid. All time unless a year is given.
+    much is outstanding. 'Sent' on that page means sent to the customer and still unpaid. Outstanding is Sent (unpaid) plus
+    Approved invoices not yet paid. All time unless a year is given.
 
     Args:
         year: Optional calendar year of the invoice creation date. Omit for all time, like the page.
-        limit: Maximum number of sent-and-unpaid invoices to list with the customer's name (default 10, largest first).
+        limit: Maximum number of outstanding invoices to list with the customer's name (default 10, largest first).
 
     Returns:
-        invoices_page: per card the count and total_incl_tax; sent_unpaid_invoices: the largest ones with customer names.
+        invoices_page: per card the count and total_incl_tax; outstanding: its count and total; outstanding_invoices: the largest.
     """
     try:
         db = get_analytics_db()
@@ -426,8 +432,10 @@ def get_customer_invoice_status_summary(year: Optional[int] = None, limit: int =
             return round(sum(float(r.get("invoiceTotalAmount") or 0) for r in rows), 2)
 
         cap = max(1, min(int(limit or 10), 50))
-        sent = sorted(cards["sent"], key=lambda r: float(r.get("invoiceTotalAmount") or 0), reverse=True)[:cap]
-        users = {u["_id"]: u for u in db["users"].find({"_id": {"$in": [r.get("userId") for r in sent]}}, {"firstName": 1, "lastName": 1})}
+        unpaid = outstanding_invoices(cards)
+        sent_ids = {id(i) for i in cards["sent"]}
+        listed = sorted(unpaid, key=lambda r: float(r.get("invoiceTotalAmount") or 0), reverse=True)[:cap]
+        users = {u["_id"]: u for u in db["users"].find({"_id": {"$in": [r.get("userId") for r in listed]}}, {"firstName": 1, "lastName": 1})}
         return {
             "scope": str(year) if year else "all time",
             "currency": cur.get("currency_symbol", ""),
@@ -437,13 +445,17 @@ def get_customer_invoice_status_summary(year: Optional[int] = None, limit: int =
                 "shipment_notified": "shipping email sent and the invoice itself not sent",
                 "approved": "status approved and no shipping email yet",
                 "paid": "marked paid (a paid invoice is also on All)",
+                "outstanding": "issued and not yet paid: the Sent card plus Approved invoices not marked paid. Draft and "
+                               "Shipment notified invoices are not counted.",
             },
-            "sent_unpaid_invoices": [{
+            "outstanding": {"count": len(unpaid), "total_incl_tax": total(unpaid)},
+            "outstanding_invoices": [{
                 "invoice_number": r.get("invoiceNumber"),
+                "card": "Sent (unpaid)" if id(r) in sent_ids else "Approved",
                 "customer": " ".join(filter(None, [(users.get(r.get("userId")) or {}).get("firstName"), (users.get(r.get("userId")) or {}).get("lastName")])) or None,
                 "total_incl_tax": float(r.get("invoiceTotalAmount") or 0),
                 "created": r["createdAt"].date().isoformat() if isinstance(r.get("createdAt"), datetime) else None,
-            } for r in sent],
+            } for r in listed],
         }
     except Exception as e:  # noqa: BLE001
         logger.error(f"Error in get_customer_invoice_status_summary: {e}")
