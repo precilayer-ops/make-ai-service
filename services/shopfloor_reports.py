@@ -593,8 +593,9 @@ def get_clocked_in_now(
             as the MES production report). Older open entries are listed as likely forgotten clock-outs.
 
     Returns:
-        working_now (open entries inside the window), likely_forgotten_clock_outs (older open entries), and, when a
-        project or machine is given, the last completed entries on it.
+        timers_running (every open timer, as the MES dashboard's Shop Floor Now panel lists them), working_now (open
+        entries inside the window), likely_forgotten_clock_outs (older open entries), and, when a project or machine is
+        given, the last completed entries on it.
     """
     db_name = None
     try:
@@ -633,12 +634,15 @@ def get_clocked_in_now(
         result: Dict[str, Any] = {
             "instance": "MES", "source_database": "MES", "database": db_name,
             "machine_filter": machine or None, "project_filter": project or None, "operator_filter": operator or None,
+            "timers_running_count": len(open_rows),
             "working_now_count": len(working), "people_working_now": len({_person_key(r["operator"]) for r in working}),
             "working_now": working[:50],
             "likely_forgotten_clock_outs_count": len(forgotten), "people_with_forgotten_clock_outs": len({_person_key(r["operator"]) for r in forgotten}),
             "likely_forgotten_clock_outs": forgotten[:50],
             "rule": f"Working now = clocked in on the kiosk within the last {window:g} hours with no clock-out (the MES production report rule). "
-                    "Older open entries are probably missed clock-outs, not people working now. Counts are entries; one person can have several open entries.",
+                    "Older open entries are probably missed clock-outs, not people working now. Counts are entries; one person can have several open entries. "
+                    "The MES dashboard's Shop Floor Now panel lists every open timer (timers_running_count): asked who has a timer running, give that "
+                    "count and name them, then say which are probably missed clock-outs; never say no timer is running when there are open ones.",
         }
         if match.get("projectId") or match.get("machineCode"):
             closed = {**match, "clockOutTime": {"$ne": None}}
@@ -804,7 +808,9 @@ def get_mes_dashboard_summary() -> Dict[str, Any]:
                 "overdue_jobs": "Due date has passed and the job is not Unplanned, On Hold, Dispatched or Cancelled.",
                 "production_overdue_jobs": "Production due date (whole day) has passed with no production completion or final count, and the job is not yet in QC, dispatch or cancelled.",
                 "open_quality_jobs": "Rework, remake or repair jobs not yet dispatched or cancelled.",
-                "needs_attention_jobs": "Overdue, unplanned past due, or on hold.",
+                "needs_attention_jobs": "Overdue, unplanned past due, or on hold: the dashboard's Needs Attention panel (by board).",
+                "needs_attention_label": "The dashboard shows two figures named Needs Attention: the top tile is overdue_jobs and the panel is "
+                                         "needs_attention_jobs. Asked how many need attention, give both and say which is which.",
                 "note": "This is not the same as 'projects in the production list'. The Project Tracker counts Unplanned jobs as active as well.",
             },
         })

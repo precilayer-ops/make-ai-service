@@ -134,9 +134,7 @@ async def root():
         "docs": "/docs",
         "health": "/health",
         "endpoints": {
-            "chat": "/api/v1/ai/chat",
-            "chat_stream": "/api/v1/ai/chat/stream",
-            "chat_stream_test": "/api/v1/ai/chat/stream/test"
+            "conversations": "/api/v1/ai/conversations"
         }
     }
 

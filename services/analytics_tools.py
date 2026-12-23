@@ -1,5 +1,5 @@
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 import json
 import logging
 import re
@@ -366,7 +366,8 @@ def get_sales_order_status_summary(year: Optional[int] = None, limit: int = 25) 
             "quotation_references": {
                 **quotations_on_no_card(quotes, datetime.utcnow()),
                 "note": "A plain count of quotation references (get_rfq_quote_summary) can be higher than the Quotations page's All card: "
-                        "the page counts only quotations on one of its cards. For 'how many quotations' use quotations_page.all.",
+                        "the page counts only quotations on one of its cards. For 'how many quotations' give the page's All card. Bring up this "
+                        "difference only if the user asks why two counts differ, and never name these fields.",
             },
             "rules": {
                 "in_progress": "Open, not completed, no open issue, no shipped date, and quantities not all invoiced or an invoice that is neither shipped nor delivered.",
@@ -398,19 +399,32 @@ def classify_invoices(invoices: List[Dict[str, Any]]) -> Dict[str, List[Dict[str
     }
 
 
+# An invoice is draft, then approved, then sent; Zoho sets viewed once the customer opens it, and paid ends it.
+_ISSUED = ("approved", "sent", "viewed")
+
+
+def outstanding_invoices(invoices: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Invoices issued to the customer and not yet paid: status approved, sent or viewed, and not marked paid. That is the
+    Sent card, the unpaid Approved and Shipment notified invoices, and viewed ones (on no card but All); drafts are not
+    issued, even when a shipping email went out."""
+    return [i for i in invoices if i.get("status") in _ISSUED and not i.get("isPaid")]
+
+
 def get_customer_invoice_status_summary(year: Optional[int] = None, limit: int = 10) -> Dict[str, Any]:
     """
     The card counts of the admin Customer Invoices page, with exactly the rules that page uses: all invoices, draft,
     approved, shipment notified, sent (sent and not yet paid) and paid, each with its count and total amount.
     Use this for any question about customer invoices: how many are paid, sent, unpaid, approved or draft, and how
-    much is outstanding. 'Sent' on that page means sent to the customer and still unpaid. All time unless a year is given.
+    much is outstanding or overdue. 'Sent' on that page means sent to the customer and still unpaid. Outstanding is every
+    issued invoice (approved, sent or viewed) not yet paid; overdue is outstanding past its due date. All time unless a
+    year is given.
 
     Args:
         year: Optional calendar year of the invoice creation date. Omit for all time, like the page.
-        limit: Maximum number of sent-and-unpaid invoices to list with the customer's name (default 10, largest first).
+        limit: Maximum number of outstanding invoices to list with the customer's name (default 10, largest first).
 
     Returns:
-        invoices_page: per card the count and total_incl_tax; sent_unpaid_invoices: the largest ones with customer names.
+        invoices_page: per card the count and total_incl_tax; outstanding and overdue: count and total; the largest of each listed.
     """
     try:
         db = get_analytics_db()
@@ -425,8 +439,27 @@ def get_customer_invoice_status_summary(year: Optional[int] = None, limit: int =
             return round(sum(float(r.get("invoiceTotalAmount") or 0) for r in rows), 2)
 
         cap = max(1, min(int(limit or 10), 50))
-        sent = sorted(cards["sent"], key=lambda r: float(r.get("invoiceTotalAmount") or 0), reverse=True)[:cap]
-        users = {u["_id"]: u for u in db["users"].find({"_id": {"$in": [r.get("userId") for r in sent]}}, {"firstName": 1, "lastName": 1})}
+        unpaid = outstanding_invoices(invoices)
+        card_of = {id(i): name for k, name in (("sent", "Sent (unpaid)"), ("shipment_notified", "Shipment notified"), ("approved", "Approved"))
+                   for i in cards[k]}
+        listed = sorted(unpaid, key=lambda r: float(r.get("invoiceTotalAmount") or 0), reverse=True)[:cap]
+        now = datetime.utcnow()
+        overdue = [r for r in unpaid if isinstance(r.get("dueDate"), datetime) and r["dueDate"] < now]
+        listed_overdue = sorted(overdue, key=lambda r: r["dueDate"])[:cap]
+        users = {u["_id"]: u for u in db["users"].find({"_id": {"$in": [r.get("userId") for r in listed + listed_overdue]}}, {"firstName": 1, "lastName": 1})}
+
+        def row(r):
+            due = r.get("dueDate")
+            return {
+                "invoice_number": r.get("invoiceNumber"),
+                "card": card_of.get(id(r), "All only"),
+                "status": r.get("status"),
+                "customer": " ".join(filter(None, [(users.get(r.get("userId")) or {}).get("firstName"), (users.get(r.get("userId")) or {}).get("lastName")])) or None,
+                "total_incl_tax": float(r.get("invoiceTotalAmount") or 0),
+                "created": r["createdAt"].date().isoformat() if isinstance(r.get("createdAt"), datetime) else None,
+                "due": due.date().isoformat() if isinstance(due, datetime) else None,
+                "days_overdue": (now - due).days if isinstance(due, datetime) and due < now else None,
+            }
         return {
             "scope": str(year) if year else "all time",
             "currency": cur.get("currency_symbol", ""),
@@ -436,13 +469,16 @@ def get_customer_invoice_status_summary(year: Optional[int] = None, limit: int =
                 "shipment_notified": "shipping email sent and the invoice itself not sent",
                 "approved": "status approved and no shipping email yet",
                 "paid": "marked paid (a paid invoice is also on All)",
+                "outstanding": "issued and not yet paid: status approved, sent or viewed (the customer opened it) and not "
+                               "marked paid. That is the Sent card, unpaid Approved and Shipment notified invoices, and viewed "
+                               "ones, which are on no card but All. Drafts are not counted.",
+                "overdue": "outstanding invoices whose due date (set when the invoice is sent: the payment term after it) has "
+                           "passed; an outstanding invoice with no due date is not overdue.",
             },
-            "sent_unpaid_invoices": [{
-                "invoice_number": r.get("invoiceNumber"),
-                "customer": " ".join(filter(None, [(users.get(r.get("userId")) or {}).get("firstName"), (users.get(r.get("userId")) or {}).get("lastName")])) or None,
-                "total_incl_tax": float(r.get("invoiceTotalAmount") or 0),
-                "created": r["createdAt"].date().isoformat() if isinstance(r.get("createdAt"), datetime) else None,
-            } for r in sent],
+            "outstanding": {"count": len(unpaid), "total_incl_tax": total(unpaid)},
+            "outstanding_invoices": [row(r) for r in listed],
+            "overdue": {"count": len(overdue), "total_incl_tax": total(overdue)},
+            "overdue_invoices": [row(r) for r in listed_overdue],
         }
     except Exception as e:  # noqa: BLE001
         logger.error(f"Error in get_customer_invoice_status_summary: {e}")
@@ -501,7 +537,7 @@ def trace_reference(reference: str, limit: int = 10) -> Dict[str, Any]:
 
     Returns:
         found, customer, quotation (versions), orders (page status, customer PO, delivery, shipping address), invoices (page status,
-        amounts, tracking), mes_jobs (status, due date, quantities), supplier_pos (supplier, status, delivery dates, bills) and
+        amounts, shipped and delivered dates, carrier, tracking, and the lines each one shipped), mes_jobs (status, due date, quantities), supplier_pos (supplier, status, delivery dates, bills) and
         where_it_is, a one-line summary of the furthest stage reached.
     """
     try:
@@ -571,11 +607,15 @@ def trace_reference(reference: str, limit: int = 10) -> Dict[str, Any]:
             "shipping_address": addr(o.get("shippingAddress")),
             "shipping_contact": " ".join(filter(None, [(o.get("shippingAddress") or {}).get("firstName"), (o.get("shippingAddress") or {}).get("lastName")])) or None,
         } for o in orders][:cap]
+        # An invoice line names the order's part by its id in the quotation (partItemId = partsData[]._id).
+        part_names = {str(p.get("_id")): p.get("linePartName") or (p.get("selectedFile") or {}).get("originalname") or p.get("description")
+                      for o in orders for q in o["quote"] for p in q.get("partsData") or []}
         out_invoices = [{
             "invoice": i.get("invoiceNumber"), "order": next((o.get("RefId") for o in orders if o["_id"] == i.get("salesOrderId")), None),
             "on_page_cards": _on_cards(inv_cards, _INVOICE_CARD_NAMES, i) or [str(i.get("status") or "")], "total_incl_tax": float(i.get("invoiceTotalAmount") or 0),
             "created": _day(i.get("createdAt")), "sent": _day(i.get("sentDate")), "shipped": _day(i.get("shippedDate")), "delivered": _day(i.get("deliveryDate")),
             "carrier": i.get("shippingCarrier"), "tracking_link": i.get("deliveryTrackingLink"), "tracking_status": i.get("trackingStatus"),
+            "lines": [{"part": part_names.get(str(ln.get("partItemId"))), "shipped_qty": ln.get("shippedQty")} for ln in i.get("partsData") or []],
         } for i in invoices][:cap]
         out_jobs = [{
             "job": j.get("projectId"), "part": j.get("partName"), "status": j.get("status"), "due": _day(j.get("dueDate")), "priority": j.get("priority"),
@@ -610,7 +650,8 @@ def trace_reference(reference: str, limit: int = 10) -> Dict[str, Any]:
             "orders": out_orders, "invoices": out_invoices, "mes_jobs": out_jobs, "supplier_pos": out_pos,
             "counts": {"orders": len(orders), "invoices": len(invoices), "mes_jobs": len(jobs), "supplier_pos": len(pos)},
             "where_it_is": "; ".join(stages),
-            "note": "status_on_page is the status the Sales Orders page shows for the order; on_page_cards lists every card the record is counted on (an order can be on In Progress and Invoiced at once). A missing stage means no record exists there yet.",
+            "note": "status_on_page is the status the Sales Orders page shows for the order; on_page_cards lists every card the record is counted on (an order can be on In Progress and Invoiced at once). A missing stage means no record exists there yet. "
+                    "A line shipped on its invoice's shipped date: asked when lines shipped, list each invoice's lines (part and shipped_qty) with that date; an invoice with no shipped date has not been marked shipped.",
         }
     except Exception as e:  # noqa: BLE001
         logger.error(f"Error in trace_reference: {e}")
@@ -1267,7 +1308,8 @@ def get_spend_dashboard_sections(start_date: Optional[str] = None, end_date: Opt
                           "NOT the purchase order summary tool. Average PO value = total / number of purchase orders; active suppliers = suppliers with at least one such PO; by_customer "
                           "links a PO to a customer through its quotation. SALES CONVERSION: sent_quotes = quotes marked logged and sent, created in the period, valued at ship method 1; "
                           "sales_orders = the orders the spend dashboard counts. quote_to_order_ratio = sent quotes / sales orders x 100 (this is the dashboard's 'Sales Conversion "
-                          "Ratio' card, e.g. 1046.8% = 10.47x, and it can exceed 100%); order_to_quote_ratio = orders / quotes x 100 (the 'Order / Quote Ratio (Standard)' column). "
+                          "Ratio' card, e.g. 1046.8% = 10.47x, and it can exceed 100%); order_to_quote_ratio = orders / quotes x 100 (the 'Order / Quote Ratio (Standard)' column). When asked for the conversion ratio, give both: "
+                          "the card's quote_to_order_ratio first, named as the card names it, then the order_to_quote_ratio. "
                           "PROCESS TIMING = average days from quote created to sent (quotes sent in the period), from invoice sent to paid (invoices paid and created in the period) and from "
                           "supplier bill created to remittance (bills paid and created in the period). Figures stop at the end date's midnight, like the spend figures. "
                           "Say which figure is with or without tax for the conversion values.",
@@ -1335,46 +1377,20 @@ def get_milestone_summary(status: Optional[str] = None, criticality: Optional[st
 def get_customer_order_rankings(
     year: Optional[int] = None,
     top_n: int = 10,
-    overdue_only: bool = False,
     sort_by: str = "count",
 ) -> Dict[str, Any]:
     """
-    Retrieve customer order rankings (top clients by order count/spend) OR overdue sales orders (`overdue_only=True`).
+    Retrieve customer order rankings (top clients by order count/spend). Not for overdue orders (get_erp_dashboard_summary)
+    or overdue invoices (get_customer_invoice_status_summary).
     Args:
         year: Optional calendar year filter (e.g. 2026).
         top_n: Max records to return (default 10).
-        overdue_only: Set True when asked specifically about overdue sales orders (SOs) / past-due invoices.
         sort_by: "count" ranks by number of orders (default); "value" ranks by total order value. Use "value" when the
             question says order value, spend, revenue or biggest customers by money.
     """
     try:
         db = get_analytics_db()
         curr = get_org_currency()
-        now_dt = datetime.utcnow()
-        closed_inv_statuses = ["paid", "completed", "delivered", "cancelled", "canceled", "closed"]
-        overdue_inv_filter = {
-            "dueDate": {"$lt": now_dt},
-            "status": {"$nin": closed_inv_statuses},
-        }
-        overdue_so_count = db["invoices"].count_documents(overdue_inv_filter)
-        overdue_so_sample = list(
-            db["invoices"]
-            .find(
-                overdue_inv_filter,
-                {"_id": 1, "salesOrderId": 1, "invoiceNo": 1, "status": 1, "dueDate": 1, "deliveryDate": 1, "shippedDate": 1, "totalAmount": 1},
-            )
-            .sort("dueDate", 1)
-            .limit(min(top_n, 25))
-        )
-
-        if overdue_only:
-            return serialize_mongo({
-                "instance": settings.INSTANCE_NAME,
-                "currency": curr["currency"],
-                "currency_symbol": curr["currency_symbol"],
-                "overdue_sales_orders_count": overdue_so_count,
-                "overdue_sales_orders": overdue_so_sample,
-            })
 
         # Sales orders as the dashboard counts them: refunded and cancelled orders are left out, and the amount is the
         # quotation value in the organization currency (price1).
@@ -1444,8 +1460,6 @@ def get_customer_order_rankings(
             "counted_orders": "sales orders that are not refunded or cancelled; amounts in the organization currency",
             "top_customers": rankings,
             "total_active_ordering_customers": len(rankings),
-            "overdue_sales_orders_count": overdue_so_count,
-            "overdue_sales_orders_sample": overdue_so_sample,
         })
     except Exception as e:
         logger.error(f"Error in get_customer_order_rankings: {e}")
@@ -1769,6 +1783,7 @@ def get_purchase_order_summary(status: Optional[str] = None, supplier_name: Opti
     - Which suppliers have open orders, active POs, or current jobs?
     - Supplier spending, supplier breakdown, or PO status overview (draft, awaiting acceptance, order processing, shipped, billed).
     - Details or list of purchase orders (e.g. S-PLS-*, S-PIPL_*).
+    It has no delivery due dates: for overdue, late or delayed POs use get_supplier_scorecard_and_delay_radar, never a status.
 
     Args:
         status: Optional filter by PO status (e.g. 'Order Processing', 'Awaiting PO Acceptance', 'Shipped', 'Delivered').
@@ -2239,6 +2254,8 @@ from services.code_intel import CODE_INTEL_TOOLS
 from services.nc_tools import NC_TOOLS
 from services.codebase_tools import CODEBASE_TOOLS
 from services.cross_db_tools import CROSS_DB_TOOLS
+from services.erp_dashboard import get_erp_dashboard_summary
+from services.mes_gp_report import get_mes_gp_by_account
 from services.mes_tools import MES_TOOLS
 from services.shopfloor_reports import SHOPFLOOR_TOOLS
 
@@ -2377,6 +2394,7 @@ def aggregate_database_records(
 
 ERP_ANALYTICS_TOOLS = [
     get_customer_order_rankings,
+    get_erp_dashboard_summary,
     get_sales_order_status_summary,
     get_customer_invoice_status_summary,
     trace_reference,
@@ -2395,6 +2413,7 @@ ERP_ANALYTICS_TOOLS = [
     estimate_cad_part_cost,
     *MES_TOOLS,
     *SHOPFLOOR_TOOLS,
+    get_mes_gp_by_account,
     *CROSS_DB_TOOLS,
     *CAM_ADVISOR_TOOLS,
     *CODEBASE_TOOLS,

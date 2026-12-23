@@ -24,10 +24,10 @@ from core.guardrails import (
     should_force_tool,
     wants_technical,
 )
-from core.intent import followup_note, nc_context, resolve_intent, select_tools
+from core.intent import callable_tools, followup_note, nc_context, resolve_intent, select_tools
 from core.progress import BACKUP_MODEL, CORRECTING, READING, START, StatusTracker, tool_status
 from core.numfmt import indian_grouping
-from core.verify import VERIFY_INTENTS, check_answer, closing_note, repair_notice
+from core.verify import check_answer, checks_apply, closing_note, repair_figures, repair_notice
 from core.prompts import UPLOAD_DIR, get_system_instruction_async, today_note
 from schemas.chat import ChatMessage, ChatResponse
 from core.access import denied_tool_reply, filter_tools
@@ -559,6 +559,8 @@ class LLMRouter:
                     logger.info("Model hit the length limit with no answer; retrying once with a short-answer request")
                     _add_user_text(working_msgs, _SHORT_RETRY)
                     continue
+                if tool_config is not None:
+                    clean_text = repair_figures(clean_text, working_msgs, len(messages), usage_totals["tool_names"], intent)
                 refs, amounts = check_answer(clean_text, working_msgs, len(messages), usage_totals["tool_names"], intent) if tool_config is not None else ([], [])
                 if (refs or amounts) and not repaired and round_idx < _MAX_TOOL_ROUNDS - 1:
                     repaired = True
@@ -622,9 +624,11 @@ class LLMRouter:
             else:
                 logger.info(f"Chat intent={intent}")
                 start_sources(earlier_user_texts(prompt, messages) + [user_text])
-                allowed_tools, access_note = filter_tools(select_tools(intent, ERP_ANALYTICS_TOOLS, nc_context(user_text, earlier_user_texts(prompt, messages))))
+                permitted, access_note = filter_tools(ERP_ANALYTICS_TOOLS)
+                allowed_tools = select_tools(intent, permitted, nc_context(user_text, earlier_user_texts(prompt, messages)))
                 sys_prompt += access_note
-                tool_config, registry = build_bedrock_tool_config(allowed_tools)
+                tool_config, _ = build_bedrock_tool_config(allowed_tools)
+                registry = callable_tools(allowed_tools, permitted)
             temp_val = float(temperature if temperature is not None else 0.2)
             last_err: Optional[Exception] = None
             carry = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
@@ -701,11 +705,12 @@ class LLMRouter:
             else:
                 logger.info(f"Chat intent={intent}")
                 start_sources(earlier_user_texts(prompt, messages) + [user_text])
-                allowed_tools, access_note = filter_tools(select_tools(intent, ERP_ANALYTICS_TOOLS, nc_context(user_text, earlier_user_texts(prompt, messages))))
+                permitted, access_note = filter_tools(ERP_ANALYTICS_TOOLS)
+                allowed_tools = select_tools(intent, permitted, nc_context(user_text, earlier_user_texts(prompt, messages)))
                 sys_prompt += access_note
-                tool_config, registry = build_bedrock_tool_config(allowed_tools)
+                tool_config, _ = build_bedrock_tool_config(allowed_tools)
+                registry = callable_tools(allowed_tools, permitted)
             require_code = intent == "app_howto"
-            verify_on = intent in VERIFY_INTENTS and tool_config is not None
             temp_val = float(temperature if temperature is not None else 0.2)
             client = self.bedrock_client
             allow_technical = wants_technical(user_text)
@@ -737,6 +742,7 @@ class LLMRouter:
                         # How-it-works answers are held until we know source code was read (else we send the model back).
                         hold_code = require_code and not nudged and not (_CODE_READ_TOOLS & set(usage_totals["tool_names"]))
                         # Live-data answers are held until checked against the tool results (see core/verify.py).
+                        verify_on = tool_config is not None and checks_apply(intent, usage_totals["tool_names"])
                         hold = hold_code or verify_on
                         held: List[str] = []
                         assistant_blocks: List[Dict[str, Any]] = []
@@ -817,6 +823,7 @@ class LLMRouter:
                         refs: List[str] = []
                         amounts: List[str] = []
                         if stop_reason != "tool_use" and verify_on:
+                            held = [repair_figures("".join(held), working_msgs, len(converse_msgs), usage_totals["tool_names"], intent)]
                             refs, amounts = check_answer("".join(held), working_msgs, len(converse_msgs), usage_totals["tool_names"], intent)
                             if (refs or amounts) and not repaired and round_idx < _MAX_TOOL_ROUNDS - 1:
                                 repaired = True

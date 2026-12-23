@@ -203,6 +203,10 @@ class LiveClockedIn(unittest.TestCase):
         open_n = self.db["timelogs"].count_documents({"clockOutTime": None})
         self.assertEqual(self.r["working_now_count"] + self.r["likely_forgotten_clock_outs_count"], open_n)
 
+    def test_timers_running_counts_every_open_timer_like_shop_floor_now(self):
+        # MES once said 0 timers were running while the dashboard's Shop Floor Now listed 9 (all older than a day).
+        self.assertEqual(self.r["timers_running_count"], self.db["timelogs"].count_documents({"clockOutTime": None}))
+
     def test_window_splits_by_age(self):
         for e in self.r["working_now"]:
             self.assertLessEqual(e["open_for_hours"], 24)

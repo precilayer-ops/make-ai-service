@@ -20,7 +20,7 @@ from datetime import timedelta
 try:
     from services.analytics_tools import (classify_quotations, classify_sales_orders, get_analytics_db,
                                           get_sales_order_status_summary, quotations_on_no_card)
-    from services.analytics_tools import classify_invoices, get_customer_invoice_status_summary
+    from services.analytics_tools import classify_invoices, get_customer_invoice_status_summary, outstanding_invoices
     from services.analytics_tools import (_PO_PAGE_PIPELINE, classify_purchase_orders, classify_rfq_offers, classify_supplier_bills,
                                           get_purchase_order_summary, get_sc_analytics_db, get_supplier_bill_status_summary,
                                           get_supplier_rfq_offer_summary)
@@ -177,6 +177,16 @@ class InvoicePageParity(unittest.TestCase):
             page = _run_invoice_rules(invoices)
             self.assertEqual(_mine(invoices), page, f"seed {seed}")
             self.assertTrue(all(v["count"] > 0 for v in page.values()))
+
+    def test_outstanding_is_every_issued_invoice_not_paid(self):
+        inv = lambda n, **kw: {"invoiceNumber": n, **kw}  # noqa: E731
+        invoices = [inv("S1", status="sent", isSent=True), inv("S2", status="sent", isSent=True, isPaid=True),
+                    inv("A1", status="approved"), inv("A2", status="approved", isPaid=True),
+                    inv("A3", status="approved", isSent=True),  # sent from Zoho: the status stays approved
+                    inv("N1", status="approved", isShippingEmailSent=True), inv("N2", status="approved", isShippingEmailSent=True, isPaid=True),
+                    inv("V1", status="viewed", isSent=True), inv("V2", status="viewed", isSent=True, isPaid=True),
+                    inv("D1", status="draft"), inv("D2", status="draft", isShippingEmailSent=True), inv("P1", status="paid", isPaid=True)]
+        self.assertEqual(sorted(i["invoiceNumber"] for i in outstanding_invoices(invoices)), ["A1", "A3", "N1", "S1", "V1"])
 
     @unittest.skipIf(_DB is None, "database not reachable")
     def test_live_invoices_match_the_page_rules(self):

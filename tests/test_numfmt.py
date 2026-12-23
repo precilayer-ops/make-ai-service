@@ -49,6 +49,11 @@ class TestIndianGrouping(unittest.TestCase):
         self.assertEqual(indian_grouping("Spend ₹12,345.00 in weeks 48,49,50."), "Spend ₹12,345.00 in weeks 48,49,50.")
         self.assertEqual(indian_grouping("Jobs 10,11,12 cost ₹1,000"), "Jobs 10,11,12 cost ₹1,000")
 
+    def test_pairs_from_the_left_are_regrouped_when_a_decimal_follows(self):
+        """Review: the MES GP answer wrote ₹24,52,58,30.04 for 24525830.04; a decimal point marks it as one amount."""
+        self.assertEqual(indian_grouping("Sales value ₹24,52,58,30.04 this year"), "Sales value ₹2,45,25,830.04 this year")
+        self.assertEqual(indian_grouping("Costs ₹48,49,50 and ₹10,11"), "Costs ₹48,49,50 and ₹10,11")  # no decimal: may be a list
+
     def test_it_is_idempotent(self):
         once = indian_grouping("₹1,470,005,300.00 | 12,345,678 |")
         self.assertEqual(indian_grouping(once), once)
