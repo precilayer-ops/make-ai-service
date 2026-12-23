@@ -1484,6 +1484,13 @@ def last_status_change(changelog: Optional[List[Dict[str, Any]]], to: str) -> Op
     return None
 
 
+def days_after_due(dispatched: Any, due: Any) -> Optional[int]:
+    """Calendar days from the customer due date to the dispatch (above 0 = after it); None without both dates."""
+    if not isinstance(dispatched, datetime) or not isinstance(due, datetime):
+        return None
+    return (dispatched.date() - due.date()).days
+
+
 def get_dispatch_report(period: Optional[str] = None, project: Optional[str] = None, limit: int = 40) -> Dict[str, Any]:
     """
     Jobs dispatched in a period, by the date MES records as the job's dispatch (its completion date), with part, quantity,
@@ -1496,7 +1503,8 @@ def get_dispatch_report(period: Optional[str] = None, project: Optional[str] = N
         limit: Maximum jobs to list (default 40, newest first).
 
     Returns:
-        dispatched_count, quantity, the jobs, and how many dispatched jobs have no dispatch date.
+        dispatched_count, quantity and the jobs; for one job that is not dispatched, its current status; for all time,
+        how many dispatched jobs have no dispatch date.
     """
     db_name = None
     try:
@@ -1524,6 +1532,7 @@ def get_dispatch_report(period: Optional[str] = None, project: Optional[str] = N
             bulk = bool(ev and _BULK_DISPATCH.search(str(ev.get("by") or "")))
             rows.append({"project": j.get("projectId"), "part": j.get("partName"), "part_number": j.get("partNumber"), "quantity": j.get("totalQty") or 0,
                          "customer": customers.get((j.get("projectId") or "").split("-")[0]), "due": j.get("dueDate"), "dispatched_at": j.get("completedAt"),
+                         "days_after_due": days_after_due(j.get("completedAt"), j.get("dueDate")),
                          "closed_by_bulk_script": bulk, **({"bulk_script_note": ev["note"]} if bulk else {}),
                          **({"shipment": shipments[str(j["_id"])]} if str(j["_id"]) in shipments else {})})
         cap = max(1, min(int(limit or 40), 100))
@@ -1537,9 +1546,15 @@ def get_dispatch_report(period: Optional[str] = None, project: Optional[str] = N
                     "Jobs dispatched before MES recorded that date have none and cannot be placed in a period. "
                     "closed_by_bulk_script marks jobs a clean-up script moved to Dispatched with an estimated date (its note says how it was dated): "
                     "say these were closed in bulk, not shipped that day. Shipment details exist only where a dispatch schedule was entered. "
+                    "days_after_due is the dispatch day minus the customer due day: above 0 means dispatched that many days after the due date, 0 or below by the due date, "
+                    "blank when a date is missing. Use it, never work it out yourself, and do not call it the MES on time delivery figure: "
+                    "the Reports page judges on time by when production finished against the production due date, not by dispatch. "
                     "Periods are whole days in UTC.",
         }
-        if project or start is None:
+        if project and not rows:
+            out["not_dispatched"] = [{"project": j.get("projectId"), "part": j.get("partName"), "status": j.get("status")}
+                                     for j in db["pl_projects"].find({"$or": project_query_clauses(project)}, {"projectId": 1, "partName": 1, "status": 1}).limit(10)]
+        elif start is None and not project:
             out["dispatched_jobs_without_a_dispatch_date"] = db["pl_projects"].count_documents({"status": "Dispatched", "completedAt": {"$not": {"$type": "date"}}})
         return serialize_mongo(out)
     except Exception as e:  # noqa: BLE001
@@ -1548,9 +1563,9 @@ def get_dispatch_report(period: Optional[str] = None, project: Optional[str] = N
 
 def get_on_hold_jobs(limit: int = 30) -> Dict[str, Any]:
     """
-    Jobs on hold now and why: jobs On Hold, counted as the MES dashboard counts them (when, by whom and from which status they were put on hold, their
-    notes and open NCRs) and QC holds on the QC board with the reason QC entered. Use for "which projects are on hold and
-    why", "why is 1031BA-1498 on hold", "what is held in QC".
+    Jobs on hold now and why: jobs On Hold, counted as the MES dashboard counts them (when, by whom and from which status
+    they were put on hold, their notes and open NCRs) and QC holds on the QC board with the reason QC entered. Use for
+    "which projects are on hold and why", "why is 1031BA-1498 on hold", "what is held in QC".
 
     Args:
         limit: Maximum jobs to list in each group (default 30).

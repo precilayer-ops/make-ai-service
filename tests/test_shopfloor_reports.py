@@ -292,6 +292,15 @@ class LiveNcrOwners(unittest.TestCase):
 
 
 class JobProgressAndStatusChanges(unittest.TestCase):
+    def test_days_after_due_compares_calendar_days(self):
+        from services.shopfloor_reports import days_after_due
+        due = datetime(2026, 12, 18)
+        self.assertEqual(days_after_due(datetime(2026, 12, 22, 10, 37), due), 4)
+        self.assertEqual(days_after_due(datetime(2026, 12, 18, 23, 59), due), 0)
+        self.assertEqual(days_after_due(datetime(2026, 12, 15, 9, 0), due), -3)
+        self.assertIsNone(days_after_due(None, due))
+        self.assertIsNone(days_after_due(datetime(2026, 12, 22), None))
+
     def test_parts_left_follow_the_kiosk_rule(self):
         from services.shopfloor_reports import job_quantities
         r = job_quantities({"projectId": "J", "totalQty": 25, "status": "In Production"}, {"produced": 18, "rejected": 3})
@@ -330,6 +339,18 @@ class LiveDispatchHoldAndWear(unittest.TestCase):
         r = get_dispatch_report("last 30 days", limit=100)
         self.assertEqual(r["dispatched_count"], self.db["pl_projects"].count_documents({"status": "Dispatched", "completedAt": {"$gte": start, "$lt": end}}))
         self.assertTrue(all(start <= datetime.fromisoformat(j["dispatched_at"]) < end for j in r["jobs"]))
+
+    def test_one_job_lookup_gives_its_own_status_not_the_shop_wide_count(self):
+        from services.shopfloor_reports import get_dispatch_report
+        live = self.db["pl_projects"].find_one({"status": {"$nin": ["Dispatched", "Cancelled"]}}, {"projectId": 1, "status": 1})
+        r = get_dispatch_report(project=live["projectId"])
+        self.assertEqual(r["dispatched_count"], 0)
+        self.assertIn({"project": live["projectId"], "status": live["status"]}, [{"project": j["project"], "status": j["status"]} for j in r["not_dispatched"]])
+        self.assertNotIn("dispatched_jobs_without_a_dispatch_date", r)
+        done = self.db["pl_projects"].find_one({"status": "Dispatched", "completedAt": {"$type": "date"}}, {"projectId": 1})
+        r = get_dispatch_report(project=done["projectId"])
+        self.assertIn(done["projectId"], [j["project"] for j in r["jobs"]])
+        self.assertNotIn("not_dispatched", r)
 
     def test_on_hold_jobs_match_the_dashboard_and_no_reason_is_invented(self):
         from services.shopfloor_reports import get_mes_dashboard_summary, get_on_hold_jobs
