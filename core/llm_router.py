@@ -31,6 +31,7 @@ from core.verify import VERIFY_INTENTS, check_answer, closing_note, repair_notic
 from core.prompts import UPLOAD_DIR, get_system_instruction_async, today_note
 from schemas.chat import ChatMessage, ChatResponse
 from core.access import denied_tool_reply, filter_tools
+from services.nc_tools import add_source, start_sources
 from services.analytics_tools import ERP_ANALYTICS_TOOLS
 
 logger = logging.getLogger("make_ai_service.llm_router")
@@ -275,6 +276,7 @@ def _execute_tool(registry: Dict[str, Callable[..., Any]], name: str, tool_input
     try:
         res = fn(**(tool_input or {}))
         out = json.dumps(res, default=str)
+        add_source(out)
         if len(out) > 32000:
             return json.dumps({
                 "truncated": True,
@@ -619,6 +621,7 @@ class LLMRouter:
                 tool_config, registry = None, {}
             else:
                 logger.info(f"Chat intent={intent}")
+                start_sources(earlier_user_texts(prompt, messages) + [user_text])
                 allowed_tools, access_note = filter_tools(select_tools(intent, ERP_ANALYTICS_TOOLS, nc_context(user_text, earlier_user_texts(prompt, messages))))
                 sys_prompt += access_note
                 tool_config, registry = build_bedrock_tool_config(allowed_tools)
@@ -697,6 +700,7 @@ class LLMRouter:
                 tool_config, registry = None, {}
             else:
                 logger.info(f"Chat intent={intent}")
+                start_sources(earlier_user_texts(prompt, messages) + [user_text])
                 allowed_tools, access_note = filter_tools(select_tools(intent, ERP_ANALYTICS_TOOLS, nc_context(user_text, earlier_user_texts(prompt, messages))))
                 sys_prompt += access_note
                 tool_config, registry = build_bedrock_tool_config(allowed_tools)

@@ -1,3 +1,5 @@
+import contextvars
+import json
 import os
 import re
 import sys
@@ -9,7 +11,8 @@ if BASE_DIR not in sys.path:
 
 from core.intent import classify_intent, select_tools
 from services.analytics_tools import ERP_ANALYTICS_TOOLS
-from services.nc_tools import generate_haas_nc_program, lint_nc_program
+from core.llm_router import _execute_tool
+from services.nc_tools import generate_haas_nc_program, lint_nc_program, start_sources
 
 
 def codes(res):
@@ -47,9 +50,9 @@ class TestGenerator(unittest.TestCase):
         self.assertIn("G80", prog)
 
     def test_rejects_hole_outside_stock_and_too_deep(self):
-        self.assertEqual(generate_haas_nc_program("x", 50, 50, 10, "80,10,5,5")["status"], "error")
-        self.assertEqual(generate_haas_nc_program("x", 50, 50, 10, "10,10,5,15")["status"], "error")
-        self.assertEqual(generate_haas_nc_program("x", 0, 50, 10, "")["status"], "error")
+        self.assertEqual(generate_haas_nc_program("x", 50, 50, 10, "80,10,5,5", "Steel")["status"], "error")
+        self.assertEqual(generate_haas_nc_program("x", 50, 50, 10, "10,10,5,15", "Steel")["status"], "error")
+        self.assertEqual(generate_haas_nc_program("x", 0, 50, 10, "", "Steel")["status"], "error")
 
     def test_stainless_runs_slower_than_aluminum(self):
         def spindle(mat):
@@ -90,6 +93,57 @@ class TestRegistration(unittest.TestCase):
         intent = classify_intent("Write an NC program for a bracket on the Haas")
         self.assertEqual(intent, "nc_cam")
         self.assertIn("lint_nc_program", {t.__name__ for t in select_tools(intent, ERP_ANALYTICS_TOOLS)})
+
+
+class TestOnlyFiguresTheUserGave(unittest.TestCase):
+    """The generator cannot read a part's geometry: in a chat it builds only from figures the user typed or a tool returned."""
+
+    @staticmethod
+    def _in_chat(user_texts, call):
+        def run():
+            start_sources(user_texts)
+            return call()
+        return contextvars.Context().run(run)
+
+    def test_made_up_part_is_refused(self):
+        # MES dev, 2026-12-23: no sizes given, and the model sent the old docstring example holes and the default material.
+        res = self._in_chat(
+            ["Give me CAM setup and tooling advice for part 1025BA-1420: which tools, feeds and speeds should we use?"],
+            lambda: generate_haas_nc_program("1025BA-1420", 100, 60, 20, "20,15,6.5,12; 60,15,6.5,12", "Aluminum 6061-T6"),
+        )
+        self.assertEqual(res["status"], "error")
+        self.assertNotIn("program", res)
+        for missing in ("100", "60", "20", "6.5", "12", "material 'Aluminum 6061-T6'"):
+            self.assertIn(missing, res["error"])
+        self.assertIn("Ask the user", res["error"])
+
+    def test_figures_the_user_typed_are_used(self):
+        res = self._in_chat(
+            ["Face a 100 x 60 x 20 mm aluminium 6061 block", "and drill two 6.5 mm holes 12 deep at X20 Y15 and X60 Y15"],
+            lambda: generate_haas_nc_program("Block", 100, 60, 20, "20,15,6.5,12; 60,15,6.5,12", "Aluminum 6061-T6"),
+        )
+        self.assertEqual(res["status"], "ok", res)
+
+    def test_figures_a_data_tool_returned_are_used(self):
+        def part_data():
+            return {"bboxDx_mm": 100, "bboxDy_mm": 60, "bboxDz_mm": 20, "material": "Steel 1018", "holes": [[20, 15, 6.5, 12]]}
+        registry = {"part_data": part_data, "generate_haas_nc_program": generate_haas_nc_program}
+
+        def run():
+            _execute_tool(registry, "part_data", {})
+            return json.loads(_execute_tool(registry, "generate_haas_nc_program", {
+                "part_name": "P1", "stock_x_mm": 100, "stock_y_mm": 60, "stock_z_mm": 20,
+                "holes": "20,15,6.5,12", "material": "Steel 1018"}))
+        res = self._in_chat(["Write the NC program for part P1"], run)
+        self.assertEqual(res["status"], "ok", res)
+
+    def test_one_made_up_hole_is_refused(self):
+        res = self._in_chat(
+            ["Face a 100 x 60 x 20 mm steel block and drill a 6.5 mm hole 12 deep at X20 Y15"],
+            lambda: generate_haas_nc_program("Block", 100, 60, 20, "20,15,6.5,12; 45,30,6.5,12", "Steel"),
+        )
+        self.assertEqual(res["status"], "error")
+        self.assertIn("Not given by the user or any tool result: 45, 30.", res["error"])
 
 
 if __name__ == "__main__":
