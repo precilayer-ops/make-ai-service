@@ -1,6 +1,6 @@
 import unittest
 
-from services.mes_tools import normalize_status, project_query_clauses
+from services.mes_tools import ncr_project_code, ncrs_by_account, normalize_status, project_query_clauses
 
 
 class StatusWords(unittest.TestCase):
@@ -46,3 +46,21 @@ class MakeReferences(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NcrsByCustomer(unittest.TestCase):
+    def test_project_code_from_the_job_key_or_the_external_reference(self):
+        self.assertEqual(ncr_project_code({"jobKey": "904AG-1196"}), "904AG")
+        self.assertEqual(ncr_project_code({"externalJobRef": "106TF26121 - Substrate block"}), "106TF")
+        self.assertIsNone(ncr_project_code({"externalJobRef": "Cover block"}))
+        self.assertIsNone(ncr_project_code({}))
+
+    def test_counted_per_account_with_the_customer_names_of_its_codes(self):
+        ncrs = [{"jobKey": "957BA-1"}, {"jobKey": "957BA-2"}, {"jobKey": "190BA-3"}, {"jobKey": "904AG-4"},
+                {"externalJobRef": "Loose part"}]
+        codes = [{"code": "957BA", "customer": "Abhishek"}, {"code": "190BA", "notes": "Job\nCustomer: Shubham"}]
+        self.assertEqual(ncrs_by_account(ncrs, codes), [
+            {"account": "BA", "ncrs": 3, "customers": ["Abhishek", "Shubham"], "project_codes": {"957BA": 2, "190BA": 1}},
+            {"account": "AG", "ncrs": 1, "customers": [], "project_codes": {"904AG": 1}},
+            {"account": "no project recorded", "ncrs": 1, "customers": [], "project_codes": {}},
+        ])

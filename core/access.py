@@ -63,7 +63,10 @@ MES_ONLY_NOTE = ("\n\nDATA SCOPE: this chat is signed in from MES, so it answers
                  "(sales orders, quotes, customers, invoices, purchase orders, suppliers, item masters and costs) is not available here. "
                  "If asked, say it is available in the MAKE assistant; never answer it from memory or guess. MES's own GP Analysis "
                  "by Account report is MES data: give sales value, gross profit and GP % from it (get_mes_gp_by_account), saying "
-                 "its sales value is MES's estimate from job target costs, not invoiced sales.")
+                 "its sales value is MES's estimate from job target costs, not invoiced sales. MES project codes (such as 40GN) "
+                 "come from MAKE quotations, but MES holds no quotation or order values: never give a MES job's target "
+                 "cost or sales value as a quotation's or an order's value; for questions about quotations say they are "
+                 "in the MAKE assistant.")
 
 # Tools that may still answer about the person's own records ("my hours", "my shift") without the screen.
 PERSONAL_OK = {"get_shift_roster", "get_operator_hours", "get_clocked_in_now"}

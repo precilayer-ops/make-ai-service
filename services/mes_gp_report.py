@@ -6,12 +6,11 @@ lot_cost_for_job the shared raw-material rules (shared/rmCost.ts) and gp_by_acco
 page for the same filters. tests/page_parity/gp_by_account.js runs the MES code itself to check that.
 """
 import math
-import re
 from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from services.mes_tools import _mes_error_response, get_mes_db
+from services.mes_tools import _mes_error_response, account_from_project_code, customer_by_code, get_mes_db
 from services.shopfloor_reports import _js_round2, parse_period
 
 PAGE_DEFAULT_STATUSES = ["In QC", "QC", "In External Processing", "Ready to Dispatch", "Dispatched"]
@@ -91,17 +90,6 @@ def lots_by_job(lots: List[Dict[str, Any]]) -> Dict[str, List[Dict[str, Any]]]:
         for j in jobs:
             by_job.setdefault(j, []).append(lot)
     return by_job
-
-
-def customer_by_code(codes: List[Dict[str, Any]]) -> Dict[str, str]:
-    """Project code -> customer name, falling back to the 'Customer:' line of its notes."""
-    out: Dict[str, str] = {}
-    for d in codes:
-        m = re.search(r"^Customer:[ \t]*(.+)$", d.get("notes") or "", re.M)
-        name = re.sub(r"\s+", " ", str(d.get("customer") or (m.group(1) if m else ""))).strip()
-        if name:
-            out[d["code"]] = name
-    return out
 
 
 def log_window(f: Dict[str, Any]) -> Optional[Tuple[Optional[datetime], Optional[datetime]]]:
@@ -188,12 +176,6 @@ def job_costs(projects: List[Dict[str, Any]], logs: List[Dict[str, Any]], machin
                      "rmCost": _js_round2(rm_full * share), "totalCost": _js_round2(ext_full * share + resource + crew),
                      "targetCost": _js_round2(target), "noTarget": no_target, "isQualityCost": quality})
     return rows
-
-
-def account_from_project_code(code: str) -> str:
-    """Project codes are '<serial><account>', e.g. 885BA -> BA."""
-    m = re.fullmatch(r"\d*(.+)", code or "")
-    return (m.group(1) if m else code or "Unknown").upper()
 
 
 def _totals() -> Dict[str, Any]:

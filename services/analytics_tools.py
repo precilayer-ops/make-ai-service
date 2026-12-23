@@ -410,15 +410,16 @@ def get_customer_invoice_status_summary(year: Optional[int] = None, limit: int =
     The card counts of the admin Customer Invoices page, with exactly the rules that page uses: all invoices, draft,
     approved, shipment notified, sent (sent and not yet paid) and paid, each with its count and total amount.
     Use this for any question about customer invoices: how many are paid, sent, unpaid, approved or draft, and how
-    much is outstanding. 'Sent' on that page means sent to the customer and still unpaid. Outstanding is Sent (unpaid) plus
-    Approved and Shipment notified invoices not yet paid. All time unless a year is given.
+    much is outstanding or overdue. 'Sent' on that page means sent to the customer and still unpaid. Outstanding is Sent
+    (unpaid) plus Approved and Shipment notified invoices not yet paid; overdue is outstanding past its due date. All time
+    unless a year is given.
 
     Args:
         year: Optional calendar year of the invoice creation date. Omit for all time, like the page.
         limit: Maximum number of outstanding invoices to list with the customer's name (default 10, largest first).
 
     Returns:
-        invoices_page: per card the count and total_incl_tax; outstanding: its count and total; outstanding_invoices: the largest.
+        invoices_page: per card the count and total_incl_tax; outstanding and overdue: count and total; the largest of each listed.
     """
     try:
         db = get_analytics_db()
@@ -437,7 +438,22 @@ def get_customer_invoice_status_summary(year: Optional[int] = None, limit: int =
         card_of = {id(i): name for k, name in (("sent", "Sent (unpaid)"), ("shipment_notified", "Shipment notified"), ("approved", "Approved"))
                    for i in cards[k]}
         listed = sorted(unpaid, key=lambda r: float(r.get("invoiceTotalAmount") or 0), reverse=True)[:cap]
-        users = {u["_id"]: u for u in db["users"].find({"_id": {"$in": [r.get("userId") for r in listed]}}, {"firstName": 1, "lastName": 1})}
+        now = datetime.utcnow()
+        overdue = [r for r in unpaid if isinstance(r.get("dueDate"), datetime) and r["dueDate"] < now]
+        listed_overdue = sorted(overdue, key=lambda r: r["dueDate"])[:cap]
+        users = {u["_id"]: u for u in db["users"].find({"_id": {"$in": [r.get("userId") for r in listed + listed_overdue]}}, {"firstName": 1, "lastName": 1})}
+
+        def row(r):
+            due = r.get("dueDate")
+            return {
+                "invoice_number": r.get("invoiceNumber"),
+                "card": card_of[id(r)],
+                "customer": " ".join(filter(None, [(users.get(r.get("userId")) or {}).get("firstName"), (users.get(r.get("userId")) or {}).get("lastName")])) or None,
+                "total_incl_tax": float(r.get("invoiceTotalAmount") or 0),
+                "created": r["createdAt"].date().isoformat() if isinstance(r.get("createdAt"), datetime) else None,
+                "due": due.date().isoformat() if isinstance(due, datetime) else None,
+                "days_overdue": (now - due).days if isinstance(due, datetime) and due < now else None,
+            }
         return {
             "scope": str(year) if year else "all time",
             "currency": cur.get("currency_symbol", ""),
@@ -449,15 +465,13 @@ def get_customer_invoice_status_summary(year: Optional[int] = None, limit: int =
                 "paid": "marked paid (a paid invoice is also on All)",
                 "outstanding": "issued and not yet paid: the Sent card plus Approved and Shipment notified invoices not marked "
                                "paid. Draft invoices are not counted.",
+                "overdue": "outstanding invoices whose due date (set when the invoice is sent: the payment term after it) has "
+                           "passed; an outstanding invoice with no due date is not overdue.",
             },
             "outstanding": {"count": len(unpaid), "total_incl_tax": total(unpaid)},
-            "outstanding_invoices": [{
-                "invoice_number": r.get("invoiceNumber"),
-                "card": card_of[id(r)],
-                "customer": " ".join(filter(None, [(users.get(r.get("userId")) or {}).get("firstName"), (users.get(r.get("userId")) or {}).get("lastName")])) or None,
-                "total_incl_tax": float(r.get("invoiceTotalAmount") or 0),
-                "created": r["createdAt"].date().isoformat() if isinstance(r.get("createdAt"), datetime) else None,
-            } for r in listed],
+            "outstanding_invoices": [row(r) for r in listed],
+            "overdue": {"count": len(overdue), "total_incl_tax": total(overdue)},
+            "overdue_invoices": [row(r) for r in listed_overdue],
         }
     except Exception as e:  # noqa: BLE001
         logger.error(f"Error in get_customer_invoice_status_summary: {e}")
@@ -1356,46 +1370,20 @@ def get_milestone_summary(status: Optional[str] = None, criticality: Optional[st
 def get_customer_order_rankings(
     year: Optional[int] = None,
     top_n: int = 10,
-    overdue_only: bool = False,
     sort_by: str = "count",
 ) -> Dict[str, Any]:
     """
-    Retrieve customer order rankings (top clients by order count/spend) OR overdue sales orders (`overdue_only=True`).
+    Retrieve customer order rankings (top clients by order count/spend). Not for overdue orders (get_erp_dashboard_summary)
+    or overdue invoices (get_customer_invoice_status_summary).
     Args:
         year: Optional calendar year filter (e.g. 2026).
         top_n: Max records to return (default 10).
-        overdue_only: Set True when asked specifically about overdue sales orders (SOs) / past-due invoices.
         sort_by: "count" ranks by number of orders (default); "value" ranks by total order value. Use "value" when the
             question says order value, spend, revenue or biggest customers by money.
     """
     try:
         db = get_analytics_db()
         curr = get_org_currency()
-        now_dt = datetime.utcnow()
-        closed_inv_statuses = ["paid", "completed", "delivered", "cancelled", "canceled", "closed"]
-        overdue_inv_filter = {
-            "dueDate": {"$lt": now_dt},
-            "status": {"$nin": closed_inv_statuses},
-        }
-        overdue_so_count = db["invoices"].count_documents(overdue_inv_filter)
-        overdue_so_sample = list(
-            db["invoices"]
-            .find(
-                overdue_inv_filter,
-                {"_id": 1, "salesOrderId": 1, "invoiceNo": 1, "status": 1, "dueDate": 1, "deliveryDate": 1, "shippedDate": 1, "totalAmount": 1},
-            )
-            .sort("dueDate", 1)
-            .limit(min(top_n, 25))
-        )
-
-        if overdue_only:
-            return serialize_mongo({
-                "instance": settings.INSTANCE_NAME,
-                "currency": curr["currency"],
-                "currency_symbol": curr["currency_symbol"],
-                "overdue_sales_orders_count": overdue_so_count,
-                "overdue_sales_orders": overdue_so_sample,
-            })
 
         # Sales orders as the dashboard counts them: refunded and cancelled orders are left out, and the amount is the
         # quotation value in the organization currency (price1).
@@ -1465,8 +1453,6 @@ def get_customer_order_rankings(
             "counted_orders": "sales orders that are not refunded or cancelled; amounts in the organization currency",
             "top_customers": rankings,
             "total_active_ordering_customers": len(rankings),
-            "overdue_sales_orders_count": overdue_so_count,
-            "overdue_sales_orders_sample": overdue_so_sample,
         })
     except Exception as e:
         logger.error(f"Error in get_customer_order_rankings: {e}")

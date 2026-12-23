@@ -126,7 +126,7 @@ class TestRouterRepair(unittest.TestCase):
             return asyncio.run(router.generate_chat(prompt="How many overdue sales orders do we have?"))
 
     def test_invented_reference_is_corrected_once(self):
-        call = _resp([{"toolUse": {"toolUseId": "a", "name": "get_customer_order_rankings", "input": {"overdue_only": True}}}], "tool_use")
+        call = _resp([{"toolUse": {"toolUseId": "a", "name": "get_customer_order_rankings", "input": {}}}], "tool_use")
         bad = _resp([{"text": "SO-2024-0099 and SO-2024-0012 are overdue."}])
         good = _resp([{"text": "SO-2024-0012 is overdue."}])
         router, calls = self._router([call, bad, good])
