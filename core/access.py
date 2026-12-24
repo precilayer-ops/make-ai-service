@@ -17,6 +17,8 @@ logger = logging.getLogger(__name__)
 TOOL_PAGES: Dict[str, Tuple[str, List[str]]] = {
     "get_mes_production_and_wip_summary": ("production and WIP", ["production", "project_tracker", "job_orders", "dashboard"]),
     "get_mes_dashboard_summary": ("production and WIP", ["production", "project_tracker", "job_orders", "dashboard"]),
+    "get_dispatch_report": ("production and WIP", ["production", "project_tracker", "job_orders", "dashboard"]),
+    "get_on_hold_jobs": ("production and WIP", ["production", "project_tracker", "job_orders", "dashboard"]),
     "get_mes_quality_and_ncr_insights": ("quality", ["qc_inspections", "qms_ncrs", "quality_issues"]),
     "get_quality_period_report": ("quality", ["qc_inspections", "qms_ncrs", "quality_issues"]),
     "get_mes_resources_and_inventory": ("machines, material and tools", ["resources", "preventive_maintenance", "raw_materials", "tool_library"]),
@@ -66,7 +68,8 @@ MES_ONLY_NOTE = ("\n\nDATA SCOPE: this chat is signed in from MES, so it answers
                  "its sales value is MES's estimate from job target costs, not invoiced sales. MES project codes (such as 40GN) "
                  "come from MAKE quotations, but MES holds no quotation or order values: never give a MES job's target "
                  "cost or sales value as a quotation's or an order's value; for questions about quotations say they are "
-                 "in the MAKE assistant.")
+                 "in the MAKE assistant. Milestones are MAKE sales order deliverables and MES has none: asked about "
+                 "milestones, say they are in the MAKE assistant; never present jobs, holds, maintenance or NCRs as milestones.")
 
 # Tools that may still answer about the person's own records ("my hours", "my shift") without the screen.
 PERSONAL_OK = {"get_shift_roster", "get_operator_hours", "get_clocked_in_now"}

@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from core.db import serialize_mongo
 from core.identity import current_user, is_me, operator_names
-from services.mes_tools import _mes_error_response, get_mes_db, resolve_machine_codes
+from services.mes_tools import _mes_error_response, customer_by_code, get_mes_db, project_query_clauses, resolve_machine_codes
 
 logger = logging.getLogger("make_ai_service.shopfloor")
 
@@ -27,6 +27,11 @@ def _day(d: datetime) -> datetime:
     return datetime(d.year, d.month, d.day)
 
 
+def ist_today() -> datetime:
+    """Today's date in India, where the shop is. MES date filters read a picked date as that UTC calendar day."""
+    return _day(datetime.utcnow() + timedelta(hours=5, minutes=30))
+
+
 def _month_bounds(year: int, month: int) -> Tuple[datetime, datetime]:
     start = datetime(year, month, 1)
     return start, datetime(year + (month == 12), (month % 12) + 1, 1)
@@ -35,7 +40,7 @@ def _month_bounds(year: int, month: int) -> Tuple[datetime, datetime]:
 def parse_period(text: Optional[str], today: Optional[datetime] = None) -> Tuple[Optional[datetime], Optional[datetime], str]:
     """(start, end exclusive, label) for a plain-words period. (None, None, 'all time') when empty or not understood."""
     t = (text or "").strip().lower()
-    now = _day(today or datetime.utcnow())
+    now = _day(today or ist_today())
     if not t or t in ("all", "all time", "ever", "overall"):
         return None, None, "all time"
     if t == "today":
@@ -74,6 +79,13 @@ def parse_period(text: Optional[str], today: Optional[datetime] = None) -> Tuple
         return datetime(now.year, 1, 1), datetime(now.year + 1, 1, 1), f"this year ({now.year})"
     if t == "last year":
         return datetime(now.year - 1, 1, 1), datetime(now.year, 1, 1), f"last year ({now.year - 1})"
+    if t in ("this quarter", "quarter", "current quarter", "last quarter"):
+        q = (now.month - 1) // 3 - (1 if t == "last quarter" else 0)
+        y, q = now.year + q // 4, q % 4
+        s, _ = _month_bounds(y, 3 * q + 1)
+        e = _month_bounds(y, 3 * q + 3)[1]
+        word = "last" if t == "last quarter" else "this"
+        return s, e, f"{word} quarter ({calendar.month_abbr[3 * q + 1]} to {calendar.month_abbr[3 * q + 3]} {y})"
     m = re.match(r"^(?:last|past)\s+(\d{1,3})\s+(day|week|month)s?$", t)
     if m:
         n, unit = int(m.group(1)), m.group(2)
@@ -227,7 +239,7 @@ def get_maintenance_report(machine: Optional[str] = None, period: Optional[str] 
     try:
         db = get_mes_db()
         db_name = db.name
-        today = _day(datetime.utcnow())
+        today = ist_today()
         start, end, label = parse_period(period)
         codes: List[str] = resolve_machine_codes(db, machine) if machine and machine.strip() else []
         cap = max(1, min(int(limit or 20), 50))
@@ -279,15 +291,77 @@ def get_maintenance_report(machine: Optional[str] = None, period: Optional[str] 
         return _mes_error_response("get_maintenance_report", e, db_name)
 
 
+def _js_round_pct(x: float) -> float:
+    """Math.round(x * 10000) / 100 as JavaScript rounds it: a fraction as a percent to 2 places."""
+    return math.floor(x * 10000 + 0.5) / 100
+
+
+def resolve_log_quantities(logs: List[Dict[str, Any]], finals: Dict[str, Tuple[float, float]]):
+    """The MES Time Tracking report's JO-final-first rule (buildJoFinalScaler). A job with final produced and rejected counts
+    shares them out over its logs in the window by each log's produced count, or by hours when no log has a count; a job
+    with no final keeps each log's own counts. Returns resolve(log) -> (produced, rejected, scaled)."""
+    sums: Dict[str, List[float]] = {}
+    for log in logs:
+        pid = log.get("projectId")
+        if pid:
+            cur = sums.setdefault(pid, [0.0, 0.0])
+            cur[0] += log.get("qtyProduced") or 0
+            cur[1] += log.get("totalHours") or 0
+
+    def resolve(log: Dict[str, Any]) -> Tuple[float, float, bool]:
+        lp, lr = log.get("qtyProduced") or 0, log.get("qtyRejected") or 0
+        final = finals.get(log.get("projectId") or "")
+        if not final:
+            return lp, lr, False
+        p_sum, h_sum = sums.get(log["projectId"], [0.0, 0.0])
+        if p_sum > 0:
+            share = lp / p_sum
+        elif h_sum > 0:
+            share = (log.get("totalHours") or 0) / h_sum
+        else:
+            return lp, lr, False
+        return final[0] * share, final[1] * share, True
+    return resolve
+
+
+def yield_by_machine(logs: List[Dict[str, Any]], finals: Dict[str, Tuple[float, float]], names: Dict[str, str]) -> List[Dict[str, Any]]:
+    """Per machine produced and rejected parts, first pass yield % and scrap % as the MES Time Tracking report's By Resource
+    table works them out. Logs with no count of their own and no job final add hours only."""
+    resolve = resolve_log_quantities(logs, finals)
+    rows: Dict[str, Dict[str, Any]] = {}
+    for log in logs:
+        code = log.get("machineCode") or "No Resource"
+        produced, rejected, scaled = resolve(log)
+        has_qty = log.get("qtyProduced") is not None or scaled
+        r = rows.setdefault(code, {"machine": code, "name": names.get(code), "hours": 0.0, "logs": 0, "produced": 0.0, "rejected": 0.0, "logs_with_quantities": 0})
+        r["hours"] += log.get("totalHours") or 0
+        r["logs"] += 1
+        if has_qty:
+            r["produced"] += produced
+            r["rejected"] += rejected
+            r["logs_with_quantities"] += 1
+    out = []
+    for r in rows.values():
+        p, rej = r["produced"], r["rejected"]
+        aware, n = r["logs_with_quantities"], r["logs"]
+        out.append({**r, "hours": _js_round2(r["hours"]), "produced": _js_round2(p), "rejected": _js_round2(rej),
+                    "first_pass_yield_percent": _js_round_pct((p - rej) / p) if p > 0 else None,
+                    "scrap_percent": _js_round_pct(rej / p) if p > 0 else None,
+                    "quantity_data": "complete" if aware == n else "partial" if aware else "legacy"})
+    return sorted(out, key=lambda r: (-r["rejected"], -r["produced"], r["machine"]))
+
+
 def get_quality_period_report(period: Optional[str] = None, machine: Optional[str] = None) -> Dict[str, Any]:
     """
     Quality figures for a period: inspections passed and failed by type, NCRs opened (by month and severity) and open
-    NCR ages, CAPAs open and overdue, and the reject rate from finished quantities. Use for "scrap rate this month",
-    "NCR trend by month", "inspection pass rate", "how many open NCRs and how old", "overdue CAPAs", "first pass yield".
+    NCR ages, CAPAs open and overdue, the reject rate from finished quantities, and per machine produced and rejected
+    parts with first pass yield % and scrap % (by_machine, the MES Time Tracking report's By Resource rule). Use for
+    "scrap rate this month", "NCR trend by month", "inspection pass rate", "how many open NCRs and how old", "overdue
+    CAPAs", "first pass yield", "FPY by machine", "which machine made the most rejects".
 
     Args:
-        period: Plain words ('this month', 'last month', 'november', 'this year', 'last 90 days'). Empty = all time.
-        machine: Optional machine code or name; limits the reject rate to projects that run on it.
+        period: Plain words ('this month', 'last month', 'this quarter', 'november', 'this year', 'last 90 days'). Empty = all time.
+        machine: Optional machine code or name; limits the reject rate and by_machine to that machine.
 
     Returns:
         Counts and rates with the rule used for each.
@@ -297,7 +371,7 @@ def get_quality_period_report(period: Optional[str] = None, machine: Optional[st
         db = get_mes_db()
         db_name = db.name
         start, end, label = parse_period(period)
-        today = _day(datetime.utcnow())
+        today = ist_today()
 
         insp = list(db["qualityinspections"].aggregate([
             {"$match": {**_date_filter("inspectionDate", start, end), "deletedAt": None}},
@@ -325,7 +399,11 @@ def get_quality_period_report(period: Optional[str] = None, machine: Optional[st
             td = c.get("targetDate")
             c["overdue"] = bool(td and td < today)
 
-        proj_match: Dict[str, Any] = {"finalProducedQty": {"$gt": 0}, **_date_filter("updatedAt", start, end)}
+        # Finished as the MES dashboard counts it: Prod Complete Date, else when the final count was captured.
+        proj_match: Dict[str, Any] = {"finalProducedQty": {"$gt": 0}}
+        if start is not None and end is not None:
+            proj_match["$or"] = [_date_filter("prodCompleteDate", start, end),
+                                 {"prodCompleteDate": None, **_date_filter("finalQtyCapturedAt", start, end)}]
         if machine and machine.strip():
             codes = resolve_machine_codes(db, machine)
             proj_match["operations.machineCode"] = {"$in": codes} if codes else {"$regex": re.escape(machine.strip()), "$options": "i"}
@@ -335,6 +413,19 @@ def get_quality_period_report(period: Optional[str] = None, machine: Optional[st
                         "accepted": {"$sum": {"$ifNull": ["$finalAcceptedQty", 0]}}, "rejected": {"$sum": {"$ifNull": ["$finalRejectedQty", 0]}}}},
         ]))
         q = qty[0] if qty else {"projects": 0, "produced": 0, "accepted": 0, "rejected": 0}
+
+        logs = list(db["timelogs"].find({"clockOutTime": {"$exists": True}, **_date_filter("clockInTime", start, end)},
+                                        {"projectId": 1, "machineCode": 1, "totalHours": 1, "qtyProduced": 1, "qtyRejected": 1}))
+        ids = list({l["projectId"] for l in logs if l.get("projectId")})
+        finals = {p["projectId"]: (p.get("finalProducedQty") or 0, p.get("finalRejectedQty") or 0) for p in db["pl_projects"].find(
+            {"projectId": {"$in": ids}, "finalProducedQty": {"$exists": True, "$ne": None}}, {"projectId": 1, "finalProducedQty": 1, "finalRejectedQty": 1})}
+        by_machine = yield_by_machine(logs, finals, _machine_names(db))
+        machine_note = None
+        if machine and machine.strip():
+            wanted = set(resolve_machine_codes(db, machine))
+            by_machine = [r for r in by_machine if r["machine"] in wanted]
+            if not wanted:
+                machine_note = f"No machine called '{machine}' was found in the machine list, so by_machine is empty."
         return serialize_mongo({
             "instance": "MES", "source_database": "MES", "database": db_name,
             "period": label, "machine_filter": machine or None,
@@ -349,8 +440,17 @@ def get_quality_period_report(period: Optional[str] = None, machine: Optional[st
             "finished_quantities": {
                 "projects": q["projects"], "produced": q["produced"], "accepted": q["accepted"], "rejected": q["rejected"],
                 "reject_rate_percent": round(100 * q["rejected"] / q["produced"], 2) if q["produced"] else None,
+                "about": "Final counts captured per job on jobs finished in the period. MES does not record which machine these parts or rejects came from, so never name a machine (or No Resource) for them.",
             },
-            "rules": "Pass rate = passed / (passed + failed) inspections dated in the period. Reject rate = rejected quantity / produced quantity on projects with finished quantities updated in the period. Open NCR and CAPA lists are current, not limited to the period.",
+            "by_machine": by_machine,
+            "by_machine_about": "Parts recorded on kiosk time logs clocked in during the period, per machine. Not the same parts as finished_quantities.",
+            **({"machine_note": machine_note} if machine_note else {}),
+            "rules": "Pass rate = passed / (passed + failed) inspections dated in the period. Reject rate = rejected quantity / produced quantity on jobs finished in the period (Prod Complete Date, else when the final count was captured). Open NCR and CAPA lists are current, not limited to the period. "
+                     "by_machine follows the MES Time Tracking report's By Resource table, over finished time logs clocked in during the period (all time when no period is given; the Reports page defaults to the last 30 days): "
+                     "a job with final counts shares them out over its logs by each log's produced count (or hours when no log has a count), otherwise each log's own counts are used. "
+                     "First pass yield % = (produced - rejected) / produced; scrap % = rejected / produced; both are blank for a machine with no counts. "
+                     "quantity_data is complete when every log has counts, partial when some do and legacy when none do: say so when it is not complete, because those figures cover only part of the machine's time. The Reports page opens with only jobs in five statuses selected, so its By Resource table can read lower; by_machine covers every job. "
+                     "finished_quantities and by_machine are different figures: finished_quantities is the final counts captured on jobs finished in the period, by_machine is the parts recorded on kiosk time logs in the period. Name each for what it is; never add them together or put a finished_quantities figure on a machine.",
         })
     except Exception as e:  # noqa: BLE001
         return _mes_error_response("get_quality_period_report", e, db_name)
@@ -413,7 +513,7 @@ def get_shift_roster(
     try:
         db = get_mes_db()
         db_name = db.name
-        today = _day(datetime.utcnow())
+        today = ist_today()
         if not operator and is_me(machine):
             operator = machine
         machine = None if is_me(machine) else machine
@@ -519,10 +619,10 @@ def get_operator_hours(
     try:
         db = get_mes_db()
         db_name = db.name
-        # A model sometimes puts "me" in the wrong argument; "me" is never a project, machine or activity.
+        # A model sometimes puts "me" or the period ("yesterday") in the wrong argument; neither is a project, machine or activity.
         if not operator:
             operator = next((v for v in (project, machine, activity) if is_me(v)), operator)
-        project, machine, activity = (None if is_me(v) else v for v in (project, machine, activity))
+        project, machine, activity = (None if is_me(v) or parse_period(v)[0] else v for v in (project, machine, activity))
         start, end, label = parse_period(period)
         match: Dict[str, Any] = _date_filter("clockInTime", start, end)
         op_rx, op_err = _operator_regex(db, operator)
@@ -534,7 +634,6 @@ def get_operator_hours(
             codes = resolve_machine_codes(db, machine)
             match["machineCode"] = {"$in": codes} if codes else {"$regex": re.escape(machine.strip()), "$options": "i"}
         if project and project.strip():
-            from services.mes_tools import project_query_clauses
             ids = [p["projectId"] for p in db["pl_projects"].find({"$or": project_query_clauses(project)}, {"projectId": 1}).limit(200)]
             match["projectId"] = {"$in": ids or ["__none__"]}
         if activity and activity.strip():
@@ -556,6 +655,7 @@ def get_operator_hours(
             open_rows.append({**o, "open_for_hours": round(age, 1) if age is not None else None, "likely_forgotten": bool(age is not None and age > (open_entries_hours or 12))})
         unapproved = db["timelogs"].count_documents({**closed, "approved": {"$ne": True}})
         t = tot[0] if tot else {"n": 0, "h": 0}
+        forgotten = [r for r in open_rows if r["likely_forgotten"]]
         return serialize_mongo({
             "instance": "MES", "source_database": "MES", "database": db_name,
             "period": label, "operator_filter": operator or None, "machine_filter": machine or None, "project_filter": project or None, "activity_filter": activity or None,
@@ -564,13 +664,34 @@ def get_operator_hours(
             "groups": [{"group": (_display_name(g["_id"]) if group_by in (None, "operator") else (g["_id"] if g["_id"] is not None else "Unspecified")),
                         "entries": g["entries"], "hours": round(float(g["hours"]), 1)} for g in groups],
             "open_entries_count": len(open_rows),
-            "likely_forgotten_clock_outs": [r for r in open_rows if r["likely_forgotten"]][:25],
+            "likely_forgotten_clock_outs_count": len(forgotten),
+            "people_with_likely_forgotten_clock_outs": len({_person_key(r.get("operatorName")) for r in forgotten}),
+            "likely_forgotten_clock_outs": forgotten[:25],
             "open_entries_now": [r for r in open_rows if not r["likely_forgotten"]][:25],
             "entries_not_approved": unapproved,
             "note": "Hours are summed from completed kiosk entries by clock-in date. Open entries are not counted in the totals. Operator names are the display names on the time logs.",
         })
     except Exception as e:  # noqa: BLE001
         return _mes_error_response("get_operator_hours", e, db_name)
+
+
+JOB_QUANTITIES_RULE = (
+    "As the MES kiosk counts them: made so far = the produced quantity on the job's finished time logs (a timer still running "
+    "adds nothing until it is stopped); left to make = ordered - made so far. Rejected parts are part of made so far, so "
+    "left_for_good_parts = ordered - (made - rejected) is how many more good parts are needed. When the job's final "
+    "quantities are captured, those are the job's result and nothing is left to make on it.")
+
+
+def job_quantities(job: Dict[str, Any], made: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Ordered, made so far and left to make for one job, by the MES kiosk's rule (JOB_QUANTITIES_RULE)."""
+    ordered = job.get("totalQty") or 0
+    out = {"project": job.get("projectId"), "part": job.get("partName"), "status": job.get("status"), "ordered": ordered}
+    if job.get("finalProducedQty") is not None:
+        return {**out, "final_produced": job["finalProducedQty"], "final_rejected": job.get("finalRejectedQty") or 0,
+                "made_so_far": None, "left_to_make": 0, "left_for_good_parts": 0}
+    produced, rejected = (made or {}).get("produced", 0), (made or {}).get("rejected", 0)
+    return {**out, "made_so_far": produced, "rejected_so_far": rejected,
+            "left_to_make": max(ordered - produced, 0), "left_for_good_parts": max(ordered - (produced - rejected), 0)}
 
 
 def get_clocked_in_now(
@@ -581,8 +702,9 @@ def get_clocked_in_now(
 ) -> Dict[str, Any]:
     """
     Who is working right now: people clocked in on the kiosk with no clock-out yet, with the job, machine and activity
-    they started. Use for "who is working on the current parts", "who is on VMC-2 now", "who is clocked in",
-    "is anyone working on 1031BA-1492", "who is running jobs right now". The shift roster is a plan, not proof that
+    they started, and each job's parts ordered, made so far and left to make. Use for "who is working on the current
+    parts", "who is on VMC-2 now", "who is clocked in", "is anyone working on 1031BA-1492", "who is running jobs right
+    now", "how many parts are left on the job running on UMC500". The shift roster is a plan, not proof that
     someone is working; use this tool for what is actually happening.
 
     Args:
@@ -594,8 +716,8 @@ def get_clocked_in_now(
 
     Returns:
         timers_running (every open timer, as the MES dashboard's Shop Floor Now panel lists them), working_now (open
-        entries inside the window), likely_forgotten_clock_outs (older open entries), and, when a project or machine is
-        given, the last completed entries on it.
+        entries inside the window), likely_forgotten_clock_outs (older open entries), job_quantities, and, when a
+        project or machine is given, the last completed entries on it.
     """
     db_name = None
     try:
@@ -614,7 +736,6 @@ def get_clocked_in_now(
             codes = resolve_machine_codes(db, machine)
             match["machineCode"] = {"$in": codes} if codes else {"$regex": re.escape(machine.strip()), "$options": "i"}
         if project and project.strip():
-            from services.mes_tools import project_query_clauses
             ids = [p["projectId"] for p in db["pl_projects"].find({"$or": project_query_clauses(project)}, {"projectId": 1}).limit(200)]
             match["projectId"] = {"$in": ids or ["__none__"]}
         names = _machine_names(db)
@@ -650,6 +771,16 @@ def get_clocked_in_now(
                 {**row(o), "clocked_out_at": o.get("clockOutTime"), "open_for_hours": None}
                 for o in db["timelogs"].find(closed, {**fields, "clockOutTime": 1}).sort("clockOutTime", -1).limit(5)
             ]
+        ids = list(dict.fromkeys(r["project"] for r in working + result.get("last_completed_entries", []) if r.get("project")))[:20]
+        if ids:
+            made = {a["_id"]: a for a in db["timelogs"].aggregate([
+                {"$match": {"projectId": {"$in": ids}, "clockOutTime": {"$exists": True}}},
+                {"$group": {"_id": "$projectId", "produced": {"$sum": {"$ifNull": ["$qtyProduced", 0]}}, "rejected": {"$sum": {"$ifNull": ["$qtyRejected", 0]}}}},
+            ])}
+            jobs = db["pl_projects"].find({"projectId": {"$in": ids}}, {"projectId": 1, "partName": 1, "status": 1, "totalQty": 1, "finalProducedQty": 1, "finalRejectedQty": 1})
+            running = {r["project"] for r in working}
+            result["job_quantities"] = [{**job_quantities(j, made.get(j["projectId"])), "running_now": j["projectId"] in running} for j in jobs]
+            result["job_quantities_rule"] = JOB_QUANTITIES_RULE
         return serialize_mongo(result)
     except Exception as e:  # noqa: BLE001
         return _mes_error_response("get_clocked_in_now", e, db_name)
@@ -676,7 +807,7 @@ def get_my_work(days_ahead: int = 3) -> Dict[str, Any]:
         names = operator_names(db, user)
         if not names:
             return NOT_SIGNED_IN
-        today = _day(datetime.utcnow())
+        today = ist_today()
         end = today + timedelta(days=1 + max(0, min(int(days_ahead or 3), 14)))
         rx, _ = _operator_regex(db, "me")
         machines = {str(m["_id"]): m.get("code") for m in db["pl_machines"].find({}, {"code": 1})}
@@ -1164,7 +1295,7 @@ def get_raw_material_report(search: Optional[str] = None, job: Optional[str] = N
     Raw material stock with its traceability: heat number, lot number, batch, material certificate number, test certificate
     documents, supplier, PO, rack and location, and the jobs it was linked to. Use for "what material is job 608TS-277 made from",
     "which heat or lot number", "material certificate for ...", "which stock came from supplier X", "what aluminium 6061 do we
-    have", "material on hold", "stock ordered but not received".
+    have", "material on hold", "stock ordered but not received", "which raw materials are below minimum stock".
 
     Args:
         search: Words from the stock id, material, grade, heat, lot, batch or certificate number, supplier, PO number, rack or location.
@@ -1211,6 +1342,7 @@ def get_raw_material_report(search: Optional[str] = None, job: Optional[str] = N
                              "about": "These are the Raw Materials page's header cards over ALL stock, whatever the search or filter. Active items exclude Fully Used, Returned and Rejected. Active stock value is the total price of stock that is available (In Stock and not on hold or quarantined; split lots of held stock are excluded too) plus returned stock. MES does hold this value: give it when asked and never say it is unavailable. Use this for any whole-stock count or value instead of adding up by_status."},
             "stock": stock,
             "note": "Heat, lot, batch and certificate numbers are shown as recorded; a blank means it was not entered for that stock. Never say a job has no material unless linked_jobs search returned nothing.",
+            "minimum_stock_note": "MES keeps no minimum or reorder level for raw material, so it cannot say which materials are below minimum stock. Say so plainly and give the stock on hand instead; never invent a minimum.",
         })
     except Exception as e:  # noqa: BLE001
         return _mes_error_response("get_raw_material_report", e, db_name)
@@ -1255,7 +1387,7 @@ def get_tooling_report(search: Optional[str] = None, status: Optional[str] = Non
     The Tool Library: cutting tool stock by status, where each tool assembly is (on which machine and slot, or in spare at which crib
     location), what is loaded on a machine, and recent tool movements (regrind, repair, scrap). Use for "how many end mills do we
     have", "tools out for regrind", "scrapped tools", "which tools are low in stock", "where is assembly EM-10 stored", "what tools
-    are loaded on VMC-1", "tool crib stock value". It uses the Tool Library page's own rules; do not add up tool counts yourself.
+    are loaded on VMC-1", "tool crib stock value", "which tools are worn out". It uses the Tool Library page's own rules; do not add up tool counts yourself.
 
     Args:
         search: Words from a tool or assembly name, manufacturer, kind (DRILL, TAP, MILL_CUTTER...), assembly code or crib location.
@@ -1313,13 +1445,14 @@ def get_tooling_report(search: Optional[str] = None, status: Optional[str] = Non
                                  "cutting_tool_stock": {label: td.get(k) or 0 for k, label in _TOOL_BUCKETS} if td else None})
         note = None
         loaded: List[Dict[str, Any]] = []
+        machine_ids: Optional[set] = None
         if machine and machine.strip():
             codes = set(resolve_machine_codes(db, machine))
             if not codes:
                 note = f"No machine called '{machine}' was found in the machine list."
-            ids = {str(m["_id"]) for m in machines if m.get("code") in codes}
+            machine_ids = {str(m["_id"]) for m in machines if m.get("code") in codes}
             asm_by_id = {str(a["_id"]): a for a in assemblies}
-            for s in sorted((s for s in slots if str(s.get("machineId")) in ids and s.get("toolAssemblyId")), key=lambda s: (s.get("toolNumber") or 0, s.get("slotNumber") or 0)):
+            for s in sorted((s for s in slots if str(s.get("machineId")) in machine_ids and s.get("toolAssemblyId")), key=lambda s: (s.get("toolNumber") or 0, s.get("slotNumber") or 0)):
                 a = asm_by_id.get(str(s["toolAssemblyId"])) or {}
                 loaded.append({"machine": (machine_by_id.get(str(s["machineId"])) or {}).get("code"), "slot": s.get("slotNumber"), "tool_number": s.get("toolNumber"),
                                "assembly": a.get("assemblyCode"), "name": a.get("name")})
@@ -1332,10 +1465,17 @@ def get_tooling_report(search: Optional[str] = None, status: Optional[str] = Non
         for m in db["pl_tool_movements"].find(mv_match).sort("createdAt", -1).limit(10):
             movements.append({"date": m.get("createdAt"), "tool": (def_by_id.get(str(m.get("toolDefinitionId"))) or {}).get("name"), "quantity": m.get("quantity"),
                               "from": m.get("fromStatus"), "to": m.get("toStatus"), "reason": m.get("reason"), "job": m.get("jobId"), "by": m.get("performedBy")})
+        asm_code = {str(a["_id"]): a.get("assemblyCode") for a in assemblies}
+        worn = [{"machine": (machine_by_id.get(str(s.get("machineId"))) or {}).get("code"), "slot": s.get("slotNumber"), "tool_number": s.get("toolNumber"),
+                 "assembly": asm_code.get(str(s.get("toolAssemblyId"))), "edge_status": s["edgeStatus"]}
+                for s in slots if s.get("edgeStatus") in ("WORN", "CHIPPED", "SPENT") and (machine_ids is None or str(s.get("machineId")) in machine_ids)]
         out = {
             "instance": "MES", "source_database": "MES", "database": db_name, "summary": summary,
             "matching_cutting_tools": len(tools), "cutting_tools": tool_rows, "assemblies": asm_rows[:cap], "loaded_on_machine": loaded,
-            "latest_movements": movements,
+            "latest_movements": movements, "worn_tools_on_machines": worn,
+            "wear_note": "MES does not track tool life. Wear is recorded only as a machine slot's edge status (OK, worn, chipped or spent): "
+                         f"{sum(1 for s in slots if s.get('edgeStatus'))} of {len(slots)} slots have one recorded. When worn_tools_on_machines is empty, "
+                         "say no worn tools are recorded, not that none are worn, and give the tools at regrind, at repair and scrapped instead.",
             "definition": "Quantities are the Tool Library page's own: available, in use, at regrind, at repair, scrapped; total owned is their sum. "
                           "Low stock means available <= the reorder level (5 when none is set), so a tool with no stock counts. An assembly is On Machine only when a machine "
                           "slot holds it, otherwise In Spare at its crib location. Quantities belong to the cutting tool, not to each assembly.",
@@ -1347,4 +1487,149 @@ def get_tooling_report(search: Optional[str] = None, status: Optional[str] = Non
         return _mes_error_response("get_tooling_report", e, db_name)
 
 
-SHOPFLOOR_TOOLS = [get_mes_users_summary, get_downtime_report, get_machine_utilisation_report, get_tooling_report, get_inspection_report, get_raw_material_report, get_maintenance_report, get_quality_period_report, get_shift_roster, get_operator_hours, get_clocked_in_now, get_my_work, get_mes_dashboard_summary]
+_BULK_DISPATCH = re.compile(r"script", re.I)
+_FIELD_CHANGE = re.compile(r"^(.+?): (.+?) → (.+?)(?: \(.*)?$", re.M)
+
+
+def last_status_change(changelog: Optional[List[Dict[str, Any]]], to: str, field: str = "Status") -> Optional[Dict[str, Any]]:
+    """The latest changelog entry that moved the job's `field` ("Status", or "External Stage" for an outsourced job) to `to`:
+    when, who, from which value and the entry's note. MES writes one "Field: old → new" line per changed field."""
+    for c in reversed(changelog or []):
+        for m in _FIELD_CHANGE.finditer(c.get("note") or ""):
+            if m.group(1) == field and m.group(3).strip() == to:
+                return {"at": c.get("at"), "by": c.get("by"), "from_status": m.group(2).strip(), "note": c.get("note")}
+    return None
+
+
+def days_after_due(dispatched: Any, due: Any) -> Optional[int]:
+    """Calendar days from the customer due date to the dispatch (above 0 = after it); None without both dates."""
+    if not isinstance(dispatched, datetime) or not isinstance(due, datetime):
+        return None
+    return (dispatched.date() - due.date()).days
+
+
+def get_dispatch_report(period: Optional[str] = None, project: Optional[str] = None, limit: int = 40) -> Dict[str, Any]:
+    """
+    Jobs dispatched in a period, by the date MES records as the job's dispatch (its completion date), with part, quantity,
+    customer and any shipment details (invoice, carrier, tracking) from the dispatch schedule. Use for "what was
+    dispatched yesterday", "dispatches this week", "how many jobs shipped last month", "when was 1031BA-1492 dispatched".
+    Parts dispatched are not parts produced: for how many parts were made in a period use get_quality_period_report.
+
+    Args:
+        period: Plain words ('today', 'yesterday', 'this week', 'last month', 'november'). Empty = the last 7 days.
+        project: Optional MES project id or MAKE order reference to look up one job's dispatch.
+        limit: Maximum jobs to list (default 40, newest first).
+
+    Returns:
+        dispatched_count, quantity and the jobs; for one job that is not dispatched, its current status; for all time,
+        how many dispatched jobs have no dispatch date.
+    """
+    db_name = None
+    try:
+        db = get_mes_db()
+        db_name = db.name
+        start, end, label = parse_period(period or "last 7 days")
+        match: Dict[str, Any] = {"status": "Dispatched"}
+        if project and project.strip():
+            match["$or"] = project_query_clauses(project)
+        else:
+            match["completedAt"] = {"$gte": start, "$lt": end} if start else {"$type": "date"}
+        jobs = list(db["pl_projects"].find(match, {"projectId": 1, "partName": 1, "partNumber": 1, "totalQty": 1, "fulfillment.dispatchedQty": 1, "dueDate": 1,
+                                                   "completedAt": 1, "changelog": 1})
+                    .sort("completedAt", -1))
+        codes = {(j.get("projectId") or "").split("-")[0] for j in jobs}
+        customers = customer_by_code(list(db["pl_project_codes"].find({"code": {"$in": list(codes)}}, {"code": 1, "customer": 1, "notes": 1})))
+        shipments: Dict[str, Dict[str, Any]] = {}
+        for fam in db["pl_project_family_dispatches"].find({"familyCode": {"$in": list(codes)}}, {"schedules": 1}):
+            for sch in fam.get("schedules") or []:
+                for it in sch.get("items") or []:
+                    shipments[str(it.get("projectRef"))] = {"invoice": sch.get("invoiceNumber"), "carrier": sch.get("carrier"),
+                                                            "tracking": (sch.get("trackingNumber") or "").strip() or None, "shipment_date": sch.get("dispatchDate")}
+        rows = []
+        for j in jobs:
+            ev = last_status_change(j.get("changelog"), "Dispatched")
+            bulk = bool(ev and _BULK_DISPATCH.search(str(ev.get("by") or "")))
+            shipped = (j.get("fulfillment") or {}).get("dispatchedQty") or 0
+            rows.append({"project": j.get("projectId"), "part": j.get("partName"), "part_number": j.get("partNumber"),
+                         "quantity": shipped or j.get("totalQty") or 0, "ordered": j.get("totalQty") or 0,
+                         "customer": customers.get((j.get("projectId") or "").split("-")[0]), "due": j.get("dueDate"), "dispatched_at": j.get("completedAt"),
+                         "days_after_due": days_after_due(j.get("completedAt"), j.get("dueDate")),
+                         "closed_by_bulk_script": bulk, **({"bulk_script_note": ev["note"]} if bulk else {}),
+                         **({"shipment": shipments[str(j["_id"])]} if str(j["_id"]) in shipments else {})})
+        cap = max(1, min(int(limit or 40), 100))
+        out = {
+            "instance": "MES", "source_database": "MES", "database": db_name,
+            "period": None if project else label, "project_filter": project or None,
+            "dispatched_count": len(rows), "quantity": sum(r["quantity"] for r in rows),
+            "closed_by_bulk_script_count": sum(1 for r in rows if r["closed_by_bulk_script"]),
+            "jobs": rows[:cap],
+            "rule": "A job's dispatch date is the moment it moved to Dispatched (completedAt, the date MES shows as Dispatched on the job). "
+                    "quantity is the dispatched quantity MES recorded from the dispatch schedule, or the ordered quantity when none was recorded. "
+                    "Jobs dispatched before MES recorded that date have none and cannot be placed in a period. "
+                    "closed_by_bulk_script marks jobs a clean-up script moved to Dispatched with an estimated date (its note says how it was dated): "
+                    "say these were closed in bulk, not shipped that day. Shipment details exist only where a dispatch schedule was entered. "
+                    "days_after_due is the dispatch day minus the customer due day: above 0 means dispatched that many days after the due date, 0 or below by the due date, "
+                    "blank when a date is missing. Use it, never work it out yourself, and do not call it the MES on time delivery figure: "
+                    "the Reports page judges on time by when production finished against the production due date, not by dispatch. "
+                    "Periods are whole days in UTC.",
+        }
+        if project and not rows:
+            out["not_dispatched"] = [{"project": j.get("projectId"), "part": j.get("partName"), "status": j.get("status")}
+                                     for j in db["pl_projects"].find({"$or": project_query_clauses(project)}, {"projectId": 1, "partName": 1, "status": 1}).limit(10)]
+        elif start is None and not project:
+            out["dispatched_jobs_without_a_dispatch_date"] = db["pl_projects"].count_documents({"status": "Dispatched", "completedAt": {"$not": {"$type": "date"}}})
+        return serialize_mongo(out)
+    except Exception as e:  # noqa: BLE001
+        return _mes_error_response("get_dispatch_report", e, db_name)
+
+
+def get_on_hold_jobs(limit: int = 30) -> Dict[str, Any]:
+    """
+    Jobs on hold now and why: jobs On Hold, counted as the MES dashboard counts them (when, by whom and from which status
+    they were put on hold, their notes and open NCRs) and QC holds on the QC board with the reason QC entered. Use for
+    "which projects are on hold and why", "why is 1031BA-1498 on hold", "what is held in QC".
+
+    Args:
+        limit: Maximum jobs to list in each group (default 30).
+
+    Returns:
+        on_hold_jobs and qc_holds with what MES records about each.
+    """
+    db_name = None
+    try:
+        db = get_mes_db()
+        db_name = db.name
+        cap = max(1, min(int(limit or 30), 100))
+        jobs = list(db["pl_projects"].aggregate([
+            {"$addFields": {"_effective": _EFFECTIVE_STATUS}}, {"$match": {"_effective": "On Hold"}}, {"$sort": {"statusChangedAt": -1}},
+            {"$project": {"projectId": 1, "partName": 1, "totalQty": 1, "dueDate": 1, "statusChangedAt": 1, "notes": 1, "changelog": 1, "manufacturingMode": 1, "supplierName": 1}},
+        ]))
+        ids = [j["projectId"] for j in jobs if j.get("projectId")]
+        ncrs: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+        for n in db["pl_ncrs"].find({"jobKey": {"$in": ids}, "status": {"$in": ["open", "investigating", "action_pending"]}}, {"_id": 0, "ncrNumber": 1, "jobKey": 1, "status": 1, "defect": 1}):
+            ncrs[n["jobKey"]].append({k: n.get(k) for k in ("ncrNumber", "status", "defect")})
+        rows = []
+        for j in jobs[:cap]:
+            outsourced = j.get("manufacturingMode") == "Outsourced"
+            ev = last_status_change(j.get("changelog"), "On Hold", "External Stage" if outsourced else "Status")
+            rows.append({"project": j.get("projectId"), "part": j.get("partName"), "quantity": j.get("totalQty"), "due": j.get("dueDate"),
+                         "on_hold_since": (ev or {}).get("at") or j.get("statusChangedAt"), "put_on_hold_by": (ev or {}).get("by"),
+                         "previous_status": (ev or {}).get("from_status"), "notes": (j.get("notes") or "").strip() or None,
+                         **({"outsourced_to": j.get("supplierName")} if outsourced else {}),
+                         "open_ncrs": ncrs.get(j.get("projectId"), [])})
+        held = list(db["qualityinspections"].find({"qcBoardStage": "on_hold", "deletedAt": None}, {"_id": 0, "inspectionNumber": 1, "jobKey": 1, "inspectionType": 1, "qcHold": 1})
+                    .sort("qcHold.at", -1).limit(cap))
+        qc = [{"project": i.get("jobKey"), "inspection": i.get("inspectionNumber"), "type": i.get("inspectionType"),
+               "reason": ((i.get("qcHold") or {}).get("reason") or "").strip() or None, "held_at": (i.get("qcHold") or {}).get("at"),
+               "held_by": (i.get("qcHold") or {}).get("byLabel")} for i in held]
+        return serialize_mongo({
+            "instance": "MES", "source_database": "MES", "database": db_name,
+            "on_hold_jobs_count": len(jobs), "on_hold_jobs": rows, "qc_holds_count": len(qc), "qc_holds": qc,
+            "rule": "MES has no hold-reason field for a job put On Hold, so never invent a reason: give when, by whom and from which status "
+                    "it was put on hold, its notes and any open NCRs, and say no reason was recorded. QC holds carry the reason QC entered: quote it.",
+        })
+    except Exception as e:  # noqa: BLE001
+        return _mes_error_response("get_on_hold_jobs", e, db_name)
+
+
+SHOPFLOOR_TOOLS = [get_mes_users_summary, get_downtime_report, get_machine_utilisation_report, get_tooling_report, get_inspection_report, get_raw_material_report, get_maintenance_report, get_quality_period_report, get_shift_roster, get_operator_hours, get_clocked_in_now, get_my_work, get_mes_dashboard_summary, get_dispatch_report, get_on_hold_jobs]
