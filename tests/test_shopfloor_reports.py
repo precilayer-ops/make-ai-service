@@ -219,6 +219,15 @@ class LiveClockedIn(unittest.TestCase):
         for e in self.r["likely_forgotten_clock_outs"]:
             self.assertGreater(e["open_for_hours"], 24)
 
+    def test_operator_hours_count_forgotten_clock_outs_as_entries_and_as_people(self):
+        from services.shopfloor_reports import get_operator_hours
+        r = get_operator_hours()
+        rows = r["likely_forgotten_clock_outs"]
+        if r["likely_forgotten_clock_outs_count"] > len(rows):
+            self.skipTest("more forgotten entries than the tool lists")
+        self.assertEqual(r["likely_forgotten_clock_outs_count"], len(rows))
+        self.assertEqual(r["people_with_likely_forgotten_clock_outs"], len({"".join(c for c in (o.get("operatorName") or "").lower() if c.isalnum()) for o in rows}))
+
     def test_a_period_word_in_the_project_argument_is_not_a_project_filter(self):
         from services.shopfloor_reports import get_operator_hours
         r = get_operator_hours(period="last 30 days", project="last 30 days")

@@ -77,7 +77,8 @@ def today_note() -> str:
     """Today's date, so "this year", "this quarter" or "last month" are never guessed from the model's training years."""
     now = datetime.utcnow() + timedelta(hours=5, minutes=30)
     return (f"\n\nTODAY: {now:%A} {now.day} {now:%B %Y} (India). The current year is {now.year}. Use it for 'this year', "
-            "'this quarter', 'this month', 'last month' and any other date; never assume an earlier year.")
+            "'this quarter', 'this month', 'last month' and any other date; never assume an earlier year. Times in tool "
+            "results are India time (+05:30); give them as they are.")
 
 
 async def get_system_instruction_async() -> str:

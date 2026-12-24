@@ -655,6 +655,7 @@ def get_operator_hours(
             open_rows.append({**o, "open_for_hours": round(age, 1) if age is not None else None, "likely_forgotten": bool(age is not None and age > (open_entries_hours or 12))})
         unapproved = db["timelogs"].count_documents({**closed, "approved": {"$ne": True}})
         t = tot[0] if tot else {"n": 0, "h": 0}
+        forgotten = [r for r in open_rows if r["likely_forgotten"]]
         return serialize_mongo({
             "instance": "MES", "source_database": "MES", "database": db_name,
             "period": label, "operator_filter": operator or None, "machine_filter": machine or None, "project_filter": project or None, "activity_filter": activity or None,
@@ -663,7 +664,9 @@ def get_operator_hours(
             "groups": [{"group": (_display_name(g["_id"]) if group_by in (None, "operator") else (g["_id"] if g["_id"] is not None else "Unspecified")),
                         "entries": g["entries"], "hours": round(float(g["hours"]), 1)} for g in groups],
             "open_entries_count": len(open_rows),
-            "likely_forgotten_clock_outs": [r for r in open_rows if r["likely_forgotten"]][:25],
+            "likely_forgotten_clock_outs_count": len(forgotten),
+            "people_with_likely_forgotten_clock_outs": len({_person_key(r.get("operatorName")) for r in forgotten}),
+            "likely_forgotten_clock_outs": forgotten[:25],
             "open_entries_now": [r for r in open_rows if not r["likely_forgotten"]][:25],
             "entries_not_approved": unapproved,
             "note": "Hours are summed from completed kiosk entries by clock-in date. Open entries are not counted in the totals. Operator names are the display names on the time logs.",
