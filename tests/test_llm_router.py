@@ -127,6 +127,43 @@ class TestBedrockLLMRouter(unittest.TestCase):
         self.assertTrue(any(e.get("text") == "Found open POs." for e in events))
         self.assertTrue(any(e.get("done") is True and e.get("model") == settings.BEDROCK_FAST_MODEL for e in events))
 
+    def test_an_empty_cut_before_any_lookup_asks_for_the_lookup(self):
+        # Qwen, forced to call a tool, sometimes runs out of room with nothing to show; the retry must still ask for the lookup.
+        seen = []
+
+        def last_user_text(messages):
+            return " ".join(b.get("text", "") for b in messages[-1]["content"])
+
+        class FakeClient:
+            def converse(self, modelId, messages, system, inferenceConfig, toolConfig):
+                seen.append(last_user_text(messages))
+                if len(seen) == 1:
+                    return {"stopReason": "max_tokens", "output": {"message": {"role": "assistant", "content": []}}}
+                return {"stopReason": "end_turn", "output": {"message": {"role": "assistant", "content": [{"text": "Draft."}]}}}
+
+            def converse_stream(self, modelId, messages, system, inferenceConfig, toolConfig):
+                seen.append(last_user_text(messages))
+                stop = "max_tokens" if len(seen) == 1 else "end_turn"
+                text = [] if stop == "max_tokens" else [
+                    {"contentBlockStart": {"contentBlockIndex": 0, "start": {}}},
+                    {"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"text": "Draft."}}},
+                    {"contentBlockStop": {"contentBlockIndex": 0}}]
+                return {"stream": [*text, {"messageStop": {"stopReason": stop}}]}
+
+        async def stream(router):
+            return [item async for item in router.generate_chat_stream(prompt="Write an email to the supplier about the late PO")]
+
+        for run in (lambda r: asyncio.run(r.generate_chat(prompt="Write an email to the supplier about the late PO")),
+                    lambda r: asyncio.run(stream(r))):
+            seen.clear()
+            router = LLMRouter()
+            router._bedrock_client = FakeClient()
+            with patch.object(router, "is_bedrock_configured", return_value=True), \
+                 patch("core.llm_router.get_system_instruction_async", new=AsyncMock(return_value="sys")):
+                run(router)
+            self.assertEqual(len(seen), 2)
+            self.assertIn("before calling any tool", seen[1])
+
     def test_raises_when_bedrock_unconfigured(self):
         router = LLMRouter()
         with patch.object(router, "is_bedrock_configured", return_value=False):

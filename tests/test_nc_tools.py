@@ -133,6 +133,25 @@ class TestOnlyFiguresTheUserGave(unittest.TestCase):
             self.assertIn(missing, res["error"])
         self.assertIn("Ask the user", res["error"])
 
+    def test_facing_alone_needs_no_thickness(self):
+        # Question bank qb-040: the model read "2 mm deep" as the stock thickness, then had none to give.
+        res = self._in_chat(
+            ["Write a Haas program to face a 100 x 50 mm aluminium block 2 mm deep with a 50 mm face mill"],
+            lambda: generate_haas_nc_program("Block", 100, 50, 0, "", "aluminium", facing_depth_mm=2),
+        )
+        self.assertEqual(res["status"], "ok", res)
+        self.assertTrue(res["lint"]["passed"], res["lint"]["issues"])
+        self.assertIn("(STOCK 100.0 X 50.0 MM - ALUMINIUM)", res["program"])
+        self.assertIn("G01 Z-2.0 ", res["program"])
+
+    def test_holes_still_need_the_thickness(self):
+        res = self._in_chat(
+            ["Face a 100 x 60 mm steel block and drill a 6.5 mm hole 12 deep at X20 Y15"],
+            lambda: generate_haas_nc_program("Block", 100, 60, 0, "20,15,6.5,12", "Steel"),
+        )
+        self.assertEqual(res["status"], "error")
+        self.assertIn("stock thickness", res["error"])
+
     def test_figures_the_user_typed_are_used(self):
         res = self._in_chat(
             ["Face a 100 x 60 x 20 mm aluminium 6061 block", "and drill two 6.5 mm holes 12 deep at X20 Y15 and X60 Y15"],

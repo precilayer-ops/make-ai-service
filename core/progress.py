@@ -14,6 +14,7 @@ TOOL_STATUS = {
     "get_spend_dashboard_sections": "Working out purchase spend, conversion and timing",
     "get_milestone_summary": "Checking sales order milestones",
     "get_sales_order_status_summary": "Checking order stages and open quotations",
+    "get_quotation_values": "Ranking quotations by value",
     "get_erp_dashboard_summary": "Reading the ERP dashboard panels",
     "get_customer_invoice_status_summary": "Checking customer invoices",
     "trace_reference": "Tracing the reference across quotes, orders, invoices, jobs and purchase orders",
