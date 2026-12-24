@@ -1,5 +1,6 @@
 import unittest
 from datetime import datetime
+from unittest import mock
 
 from core.intent import classify_intent
 from services.shopfloor_reports import parse_period
@@ -218,6 +219,12 @@ class LiveClockedIn(unittest.TestCase):
         for e in self.r["likely_forgotten_clock_outs"]:
             self.assertGreater(e["open_for_hours"], 24)
 
+    def test_a_period_word_in_the_project_argument_is_not_a_project_filter(self):
+        from services.shopfloor_reports import get_operator_hours
+        r = get_operator_hours(period="last 30 days", project="last 30 days")
+        self.assertIsNone(r["project_filter"])
+        self.assertEqual(r["completed_entries"], get_operator_hours(period="last 30 days")["completed_entries"])
+
     def test_me_in_machine_argument_is_treated_as_operator(self):
         r = self.tool(machine="me")
         self.assertIsNone(r.get("machine_filter"))
@@ -237,12 +244,24 @@ class WeekdayPeriods(unittest.TestCase):
         self.assertEqual(parse_period("tomorrow", self.TODAY)[:2], (datetime(2026, 12, 21), datetime(2026, 12, 22)))
 
 
+class _LateEveningUtc(datetime):
+    @classmethod
+    def utcnow(cls):
+        return datetime(2026, 12, 23, 19, 7)  # 00:37 on 24 December in India
+
+
 class TodayNote(unittest.TestCase):
     def test_model_is_told_the_current_year(self):
         from core.prompts import today_note
         note = today_note()
         self.assertIn(str(datetime.utcnow().year), note)
         self.assertIn("never assume an earlier year", note)
+
+    def test_today_is_the_date_in_india(self):
+        from core.prompts import today_note
+        with mock.patch("services.shopfloor_reports.datetime", _LateEveningUtc), mock.patch("core.prompts.datetime", _LateEveningUtc):
+            self.assertEqual(parse_period("yesterday")[:2], (datetime(2026, 12, 23), datetime(2026, 12, 24)))
+            self.assertIn("Thursday 24 December 2026", today_note())
 
 
 class LiveUsersAndNcrs(unittest.TestCase):
@@ -383,3 +402,12 @@ class LiveDispatchHoldAndWear(unittest.TestCase):
         self.assertIn("does not track tool life", t["wear_note"])
         self.assertEqual(get_tooling_report(machine="no such machine xyz")["worn_tools_on_machines"], [])
         self.assertIn("no minimum", get_raw_material_report()["minimum_stock_note"])
+
+    def test_finished_quantities_are_jobs_finished_in_the_period_not_jobs_edited_in_it(self):
+        from services.shopfloor_reports import get_quality_period_report, parse_period
+        start, end, _ = parse_period("last 30 days")
+        finished = {"$ifNull": ["$prodCompleteDate", "$finalQtyCapturedAt"]}
+        jobs = list(self.db["pl_projects"].find({"finalProducedQty": {"$gt": 0}, "$expr": {"$and": [{"$gte": [finished, start]}, {"$lt": [finished, end]}]}},
+                                                {"finalProducedQty": 1}))
+        q = get_quality_period_report("last 30 days")["finished_quantities"]
+        self.assertEqual((q["projects"], q["produced"]), (len(jobs), sum(j["finalProducedQty"] for j in jobs)))

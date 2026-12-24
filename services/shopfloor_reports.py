@@ -27,6 +27,11 @@ def _day(d: datetime) -> datetime:
     return datetime(d.year, d.month, d.day)
 
 
+def ist_today() -> datetime:
+    """Today's date in India, where the shop is. MES date filters read a picked date as that UTC calendar day."""
+    return _day(datetime.utcnow() + timedelta(hours=5, minutes=30))
+
+
 def _month_bounds(year: int, month: int) -> Tuple[datetime, datetime]:
     start = datetime(year, month, 1)
     return start, datetime(year + (month == 12), (month % 12) + 1, 1)
@@ -35,7 +40,7 @@ def _month_bounds(year: int, month: int) -> Tuple[datetime, datetime]:
 def parse_period(text: Optional[str], today: Optional[datetime] = None) -> Tuple[Optional[datetime], Optional[datetime], str]:
     """(start, end exclusive, label) for a plain-words period. (None, None, 'all time') when empty or not understood."""
     t = (text or "").strip().lower()
-    now = _day(today or datetime.utcnow())
+    now = _day(today or ist_today())
     if not t or t in ("all", "all time", "ever", "overall"):
         return None, None, "all time"
     if t == "today":
@@ -234,7 +239,7 @@ def get_maintenance_report(machine: Optional[str] = None, period: Optional[str] 
     try:
         db = get_mes_db()
         db_name = db.name
-        today = _day(datetime.utcnow())
+        today = ist_today()
         start, end, label = parse_period(period)
         codes: List[str] = resolve_machine_codes(db, machine) if machine and machine.strip() else []
         cap = max(1, min(int(limit or 20), 50))
@@ -366,7 +371,7 @@ def get_quality_period_report(period: Optional[str] = None, machine: Optional[st
         db = get_mes_db()
         db_name = db.name
         start, end, label = parse_period(period)
-        today = _day(datetime.utcnow())
+        today = ist_today()
 
         insp = list(db["qualityinspections"].aggregate([
             {"$match": {**_date_filter("inspectionDate", start, end), "deletedAt": None}},
@@ -394,7 +399,11 @@ def get_quality_period_report(period: Optional[str] = None, machine: Optional[st
             td = c.get("targetDate")
             c["overdue"] = bool(td and td < today)
 
-        proj_match: Dict[str, Any] = {"finalProducedQty": {"$gt": 0}, **_date_filter("updatedAt", start, end)}
+        # Finished as the MES dashboard counts it: Prod Complete Date, else when the final count was captured.
+        proj_match: Dict[str, Any] = {"finalProducedQty": {"$gt": 0}}
+        if start is not None and end is not None:
+            proj_match["$or"] = [_date_filter("prodCompleteDate", start, end),
+                                 {"prodCompleteDate": None, **_date_filter("finalQtyCapturedAt", start, end)}]
         if machine and machine.strip():
             codes = resolve_machine_codes(db, machine)
             proj_match["operations.machineCode"] = {"$in": codes} if codes else {"$regex": re.escape(machine.strip()), "$options": "i"}
@@ -436,7 +445,7 @@ def get_quality_period_report(period: Optional[str] = None, machine: Optional[st
             "by_machine": by_machine,
             "by_machine_about": "Parts recorded on kiosk time logs clocked in during the period, per machine. Not the same parts as finished_quantities.",
             **({"machine_note": machine_note} if machine_note else {}),
-            "rules": "Pass rate = passed / (passed + failed) inspections dated in the period. Reject rate = rejected quantity / produced quantity on projects with finished quantities updated in the period. Open NCR and CAPA lists are current, not limited to the period. "
+            "rules": "Pass rate = passed / (passed + failed) inspections dated in the period. Reject rate = rejected quantity / produced quantity on jobs finished in the period (Prod Complete Date, else when the final count was captured). Open NCR and CAPA lists are current, not limited to the period. "
                      "by_machine follows the MES Time Tracking report's By Resource table, over finished time logs clocked in during the period (all time when no period is given; the Reports page defaults to the last 30 days): "
                      "a job with final counts shares them out over its logs by each log's produced count (or hours when no log has a count), otherwise each log's own counts are used. "
                      "First pass yield % = (produced - rejected) / produced; scrap % = rejected / produced; both are blank for a machine with no counts. "
@@ -504,7 +513,7 @@ def get_shift_roster(
     try:
         db = get_mes_db()
         db_name = db.name
-        today = _day(datetime.utcnow())
+        today = ist_today()
         if not operator and is_me(machine):
             operator = machine
         machine = None if is_me(machine) else machine
@@ -610,10 +619,10 @@ def get_operator_hours(
     try:
         db = get_mes_db()
         db_name = db.name
-        # A model sometimes puts "me" in the wrong argument; "me" is never a project, machine or activity.
+        # A model sometimes puts "me" or the period ("yesterday") in the wrong argument; neither is a project, machine or activity.
         if not operator:
             operator = next((v for v in (project, machine, activity) if is_me(v)), operator)
-        project, machine, activity = (None if is_me(v) else v for v in (project, machine, activity))
+        project, machine, activity = (None if is_me(v) or parse_period(v)[0] else v for v in (project, machine, activity))
         start, end, label = parse_period(period)
         match: Dict[str, Any] = _date_filter("clockInTime", start, end)
         op_rx, op_err = _operator_regex(db, operator)
@@ -795,7 +804,7 @@ def get_my_work(days_ahead: int = 3) -> Dict[str, Any]:
         names = operator_names(db, user)
         if not names:
             return NOT_SIGNED_IN
-        today = _day(datetime.utcnow())
+        today = ist_today()
         end = today + timedelta(days=1 + max(0, min(int(days_ahead or 3), 14)))
         rx, _ = _operator_regex(db, "me")
         machines = {str(m["_id"]): m.get("code") for m in db["pl_machines"].find({}, {"code": 1})}

@@ -2,7 +2,7 @@
 
 import asyncio
 import os
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from config import settings
 
@@ -75,8 +75,8 @@ def get_system_instruction() -> str:
 
 def today_note() -> str:
     """Today's date, so "this year", "this quarter" or "last month" are never guessed from the model's training years."""
-    now = datetime.utcnow()
-    return (f"\n\nTODAY: {now:%A} {now.day} {now:%B %Y} (UTC). The current year is {now.year}. Use it for 'this year', "
+    now = datetime.utcnow() + timedelta(hours=5, minutes=30)
+    return (f"\n\nTODAY: {now:%A} {now.day} {now:%B %Y} (India). The current year is {now.year}. Use it for 'this year', "
             "'this quarter', 'this month', 'last month' and any other date; never assume an earlier year.")
 
 
