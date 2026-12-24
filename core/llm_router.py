@@ -349,6 +349,12 @@ _SHORT_RETRY = (
     "Your last reply used up the length limit without giving an answer. Answer the question now in a short, direct "
     "reply (a few lines or a short list), without repeating yourself."
 )
+# The same when nothing has been looked up yet: a forced first round can run out of room without any tool call, and the
+# retry must not become an answer that skipped the lookup (a draft email with every detail left as a placeholder).
+_LOOKUP_RETRY = (
+    "Your last reply used up the length limit before calling any tool. If the question needs records, call the tool that "
+    "holds them first, with short arguments; then answer in a short, direct reply."
+)
 _CODE_NUDGE = (
     "You have not read the source code for this yet. Call find_in_code for this feature, then read_code_file on the "
     "best matching backend file, and answer only from what you read. If nothing relevant is found, say you could not verify it."
@@ -558,7 +564,7 @@ class LLMRouter:
                 if stop_reason == "max_tokens" and not clean_text and not retried_empty_cut and round_idx < _MAX_TOOL_ROUNDS - 1:
                     retried_empty_cut = True  # ran out of room without saying anything: ask once for a short direct reply
                     logger.info("Model hit the length limit with no answer; retrying once with a short-answer request")
-                    _add_user_text(working_msgs, _SHORT_RETRY)
+                    _add_user_text(working_msgs, _SHORT_RETRY if usage_totals["tool_names"] else _LOOKUP_RETRY)
                     continue
                 if tool_config is not None:
                     clean_text = repair_figures(clean_text, working_msgs, len(messages), usage_totals["tool_names"], intent)
@@ -818,7 +824,7 @@ class LLMRouter:
                         if stop_reason == "max_tokens" and not "".join(held).strip() and not retried_empty_cut and round_idx < _MAX_TOOL_ROUNDS - 1:
                             retried_empty_cut = True  # ran out of room without saying anything: ask once for a short direct reply
                             logger.info("Model hit the length limit with no answer; retrying once with a short-answer request")
-                            _add_user_text(working_msgs, _SHORT_RETRY)
+                            _add_user_text(working_msgs, _SHORT_RETRY if usage_totals["tool_names"] else _LOOKUP_RETRY)
                             continue
 
                         refs: List[str] = []

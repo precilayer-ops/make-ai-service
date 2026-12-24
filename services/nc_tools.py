@@ -114,18 +114,21 @@ def generate_haas_nc_program(
         part_name: Name shown in the program header comment.
         stock_x_mm: Stock length along X in mm (work zero is the X0 Y0 corner, Z0 on the top face).
         stock_y_mm: Stock width along Y in mm.
-        stock_z_mm: Stock thickness in mm.
+        stock_z_mm: Stock thickness in mm, or 0 if the user did not give it: facing alone does not need it, drilled holes do. "Face 2 mm deep" is facing_depth_mm, not the thickness.
         holes: REQUIRED. Every drilled hole the user gave, each as 'x,y,diameter,depth', separated by semicolons. Use an empty string only if there are no holes.
         material: The material the user gave.
-        facing_depth_mm: Material removed from the top face (default 0.5).
+        facing_depth_mm: Material removed from the top face, as the user gave it (default 0.5).
         program_number: Haas O-number (default 1000).
     """
-    if min(stock_x_mm, stock_y_mm, stock_z_mm) <= 0:
+    if min(stock_x_mm, stock_y_mm) <= 0 or stock_z_mm < 0:
         return {"status": "error", "error": "Stock dimensions must be positive."}
-    if not 0 < facing_depth_mm < stock_z_mm:
-        return {"status": "error", "error": "facing_depth_mm must be between 0 and the stock thickness."}
+    if facing_depth_mm <= 0 or (stock_z_mm and facing_depth_mm >= stock_z_mm):
+        return {"status": "error", "error": "facing_depth_mm must be more than 0 and less than the stock thickness."}
     hole_list = _parse_holes(holes)
-    missing = _not_given([stock_x_mm, stock_y_mm, stock_z_mm] + [v for h in hole_list for v in h], material)
+    if hole_list and not stock_z_mm:
+        return {"status": "error", "error": "Drilled holes need the stock thickness, to check each depth against it. Ask the user for it."}
+    given_stock = [stock_x_mm, stock_y_mm] + ([stock_z_mm] if stock_z_mm else [])
+    missing = _not_given(given_stock + [v for h in hole_list for v in h], material)
     if missing:
         return {
             "status": "error",
@@ -147,7 +150,7 @@ def generate_haas_nc_program(
     L: List[str] = [
         "%",
         f"O{int(program_number):05d} ({str(part_name).upper()[:30]})",
-        f"(STOCK {_f(stock_x_mm)} X {_f(stock_y_mm)} X {_f(stock_z_mm)} MM - {str(material).upper()[:30]})",
+        f"(STOCK {' X '.join(_f(v) for v in given_stock)} MM - {str(material).upper()[:30]})",
         "(PLACEHOLDER CUTTING DATA - VERIFY AND SIMULATE BEFORE RUNNING)",
         "(WORK ZERO X0 Y0 AT STOCK CORNER, Z0 TOP FACE, G54)",
         "G21 G17 G40 G49 G80 G90",
