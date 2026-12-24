@@ -50,6 +50,8 @@ class TestKnowledgeBase(unittest.TestCase):
         self.assertIn("lead_times_and_slas", result["available_topics"])
         self.assertIn("lead_times_and_slas", result["content"])
         self.assertLess(len(result["content"]), 8500)
+        self.assertIn("may not answer the question", result["note"])  # a search can miss: general practice may still answer it
+        self.assertNotIn("note", get_knowledge_reference(topic="lead_times_and_slas"))
 
         missing = get_knowledge_reference(topic="does_not_exist", query="lead time")
         self.assertIn("not found", missing["content"])

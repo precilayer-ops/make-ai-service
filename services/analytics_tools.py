@@ -325,7 +325,9 @@ def get_sales_order_status_summary(year: Optional[int] = None, limit: int = 25) 
     The card counts of the admin Sales Orders page and Quotations page, with exactly the rules those pages use.
     Use this when asked how many orders are in progress, on hold, shipped, delivered, invoiced, completed, cancelled or
     have open issues, how many quotations are draft, ready to order, completed or cancelled, or to list shipped orders.
-    These are the figures people see on those two screens (all time unless a year is given).
+    These are the figures people see on those two screens (all time unless a year is given). Shipped orders have already
+    shipped: for what is ready to ship use get_mes_production_and_wip_summary with status 'Ready to Dispatch', and for a
+    list of quotations with their customers and values use get_quotation_values.
 
     Args:
         year: Optional calendar year (orders by creation date, quotations by quotation date). Omit for all time, like the pages.
@@ -363,6 +365,7 @@ def get_sales_order_status_summary(year: Optional[int] = None, limit: int = 25) 
             "scope": str(int(year)) if year else "all time",
             "sales_orders_page": {k: len(v) for k, v in cards.items()},
             "quotations_page": classify_quotations(quotes, datetime.utcnow()),
+            "quotations_list": "Counts only. Asked to list the quotations, call get_quotation_values: it lists each quotation with its customer, company, date, card and value.",
             "quotation_references": {
                 **quotations_on_no_card(quotes, datetime.utcnow()),
                 "note": "A plain count of quotation references (get_rfq_quote_summary) can be higher than the Quotations page's All card: "
@@ -391,9 +394,10 @@ _DELIVERY_OPTIONS = {"rapid": 1, "standard": 2, "economy": 3}
 
 def get_quotation_values(year: Optional[int] = None, option: str = "rapid", limit: int = 10) -> Dict[str, Any]:
     """
-    Quotations ranked by value, with the totals the admin Quotations page shows for its three delivery options (RAPID,
-    STANDARD, ECONOMY): parts at that option's price times quantity, plus shipping, certification and tax. Use this when
-    asked which quotation has the highest value, for the largest or top quotations by value, or for a quotation's overall value.
+    Lists the quotations, each with its customer, company, date, card and value, ranked by value, with the totals the admin
+    Quotations page shows for its three delivery options (RAPID, STANDARD, ECONOMY): parts at that option's price times quantity, plus shipping, certification and tax. Use this when
+    asked which quotation has the highest value, for the largest or top quotations by value, for a list of quotations
+    with their customers and values, or for a quotation's overall value.
 
     Args:
         year: Optional calendar year of the quotation date. Omit for all time, like the page.
@@ -567,6 +571,30 @@ def get_customer_invoice_status_summary(year: Optional[int] = None, limit: int =
         }
     except Exception as e:  # noqa: BLE001
         logger.error(f"Error in get_customer_invoice_status_summary: {e}")
+        return {"error": str(e)}
+
+
+def get_zoho_invoice_sync_status(limit: int = 10) -> Dict[str, Any]:
+    """Invoice sync to Zoho Books as the admin Zoho Integration page counts it: how many invoices are pending, synced and
+    failed, and the failed ones with their error. Use for which invoices failed to sync to Zoho, Zoho sync errors, and how
+    many invoices have synced.
+    Args: limit (failed invoices to list, latest retry first; default 10, max 50)."""
+    try:
+        invoices = get_analytics_db()["invoices"]
+        counts = {s: invoices.count_documents({"zoho_sync_status": s}) for s in ("pending", "synced", "failed")}
+        failed = invoices.find({"zoho_sync_status": "failed"}, {"invoiceNumber": 1, "zoho_sync_error": 1, "zoho_sync_timestamp": 1,
+                                                                 "zoho_sync_retry_count": 1}).sort("zoho_sync_last_retry_at", -1).limit(min(max(int(limit or 10), 1), 50))
+        return {
+            "instance": settings.INSTANCE_NAME,
+            "page": "Admin > Zoho Integration, invoice sync",
+            "invoice_sync": counts,
+            "failed_invoices": [{"invoice": r.get("invoiceNumber"), "error": r.get("zoho_sync_error") or None, "last_attempt": r.get("zoho_sync_timestamp"),
+                                 "retries": r.get("zoho_sync_retry_count") or 0} for r in failed],
+            "rules": "Invoices by Zoho sync status, as the page counts them: every invoice starts pending until it syncs; invoices "
+                     "deleted in Zoho are in none of the three counts. When failed is 0, no invoice has failed to sync: say so.",
+        }
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"Error in get_zoho_invoice_sync_status: {e}")
         return {"error": str(e)}
 
 
@@ -2201,17 +2229,21 @@ def get_knowledge_reference(topic: str = "all", query: Optional[str] = None) -> 
     from core.knowledge_base import get_full_knowledge, get_knowledge_cache, search_knowledge
 
     available_topics = sorted(get_knowledge_cache().keys())
-    if query and query.strip():
-        content = search_knowledge(query=query, topic=topic)
-    else:
-        content = get_full_knowledge(topic)
-    return {
+    searched = bool(query and query.strip())
+    content = search_knowledge(query=query, topic=topic) if searched else get_full_knowledge(topic)
+    out = {
         "instance": settings.INSTANCE_NAME,
         "topic": topic,
         "query": query,
         "available_topics": available_topics,
         "content": content
     }
+    if searched:
+        out["note"] = ("These are the closest matching notes and may not answer the question. If they do not, say so; for general "
+                       "engineering, quality or safety practice (formulas, standards, measuring, machining, safety steps) then answer "
+                       "from general practice, labelled as such. Never present general practice as the company's own procedure, "
+                       "app behaviour or data.")
+    return out
 
 
 def get_manufacturing_master_data(
@@ -2340,6 +2372,7 @@ from services.nc_tools import NC_TOOLS
 from services.codebase_tools import CODEBASE_TOOLS
 from services.cross_db_tools import CROSS_DB_TOOLS
 from services.erp_dashboard import get_erp_dashboard_summary
+from services.mes_actual_vs_planned import get_mes_actual_vs_planned
 from services.mes_gp_report import get_mes_gp_by_account
 from services.mes_tools import MES_TOOLS
 from services.shopfloor_reports import SHOPFLOOR_TOOLS
@@ -2483,6 +2516,7 @@ ERP_ANALYTICS_TOOLS = [
     get_sales_order_status_summary,
     get_quotation_values,
     get_customer_invoice_status_summary,
+    get_zoho_invoice_sync_status,
     trace_reference,
     get_spend_and_margin_report,
     get_spend_dashboard_sections,
@@ -2500,6 +2534,7 @@ ERP_ANALYTICS_TOOLS = [
     *MES_TOOLS,
     *SHOPFLOOR_TOOLS,
     get_mes_gp_by_account,
+    get_mes_actual_vs_planned,
     *CROSS_DB_TOOLS,
     *CAM_ADVISOR_TOOLS,
     *CODEBASE_TOOLS,

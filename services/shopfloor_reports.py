@@ -413,6 +413,11 @@ def get_quality_period_report(period: Optional[str] = None, machine: Optional[st
                         "accepted": {"$sum": {"$ifNull": ["$finalAcceptedQty", 0]}}, "rejected": {"$sum": {"$ifNull": ["$finalRejectedQty", 0]}}}},
         ]))
         q = qty[0] if qty else {"projects": 0, "produced": 0, "accepted": 0, "rejected": 0}
+        finished_jobs = list(db["pl_projects"].aggregate([
+            {"$match": proj_match}, {"$addFields": {"finished": {"$ifNull": ["$prodCompleteDate", "$finalQtyCapturedAt"]}}},
+            {"$sort": {"finished": -1}}, {"$limit": 25},
+            {"$project": {"_id": 0, "projectId": 1, "partName": 1, "finalProducedQty": 1, "finalAcceptedQty": 1, "finalRejectedQty": 1, "finished": 1}},
+        ]))
 
         logs = list(db["timelogs"].find({"clockOutTime": {"$exists": True}, **_date_filter("clockInTime", start, end)},
                                         {"projectId": 1, "machineCode": 1, "totalHours": 1, "qtyProduced": 1, "qtyRejected": 1}))
@@ -440,7 +445,9 @@ def get_quality_period_report(period: Optional[str] = None, machine: Optional[st
             "finished_quantities": {
                 "projects": q["projects"], "produced": q["produced"], "accepted": q["accepted"], "rejected": q["rejected"],
                 "reject_rate_percent": round(100 * q["rejected"] / q["produced"], 2) if q["produced"] else None,
-                "about": "Final counts captured per job on jobs finished in the period. MES does not record which machine these parts or rejects came from, so never name a machine (or No Resource) for them.",
+                "jobs": [{"job": j.get("projectId"), "part": j.get("partName"), "produced": j.get("finalProducedQty"), "accepted": j.get("finalAcceptedQty") or 0,
+                          "rejected": j.get("finalRejectedQty") or 0, "finished": j.get("finished")} for j in finished_jobs],
+                "about": "Final counts captured per job on jobs finished in the period (jobs lists up to 25 of them, latest finished first). MES does not record which machine these parts or rejects came from, so never name a machine (or No Resource) for them.",
             },
             "by_machine": by_machine,
             "by_machine_about": "Parts recorded on kiosk time logs clocked in during the period, per machine. Not the same parts as finished_quantities.",
@@ -669,6 +676,7 @@ def get_operator_hours(
             "likely_forgotten_clock_outs": forgotten[:25],
             "open_entries_now": [r for r in open_rows if not r["likely_forgotten"]][:25],
             "entries_not_approved": unapproved,
+            "likely_forgotten_rule": f"An open entry is a likely forgotten clock-out when it has been open more than {open_entries_hours or 12:g} hours; give each one's open_for_hours as it is.",
             "note": "Hours are summed from completed kiosk entries by clock-in date. Open entries are not counted in the totals. Operator names are the display names on the time logs.",
         })
     except Exception as e:  # noqa: BLE001
@@ -879,6 +887,15 @@ _EFFECTIVE_STATUS = {  # outsourced jobs show their supplier stage, not the prod
         ]},
     ]
 }
+_NOT_OVERDUE = ["Unplanned", "On Hold", "Dispatched", "Cancelled"]
+
+
+def overdue_job(now: datetime) -> Dict[str, Any]:
+    """The MES dashboard's overdue rule as an expression: the due date has passed and the job is not Unplanned, On Hold,
+    Dispatched or Cancelled (by its effective status)."""
+    return {"$and": [{"$eq": [{"$type": "$dueDate"}, "date"]}, {"$lt": ["$dueDate", now]}, {"$not": [{"$in": [_EFFECTIVE_STATUS, _NOT_OVERDUE]}]}]}
+
+
 _POST_PRODUCTION = ["In QC", "QC", "QC Rejected", "Ready to Dispatch", "Dispatched", "Cancelled"]
 
 
@@ -899,7 +916,7 @@ def get_mes_dashboard_summary() -> Dict[str, Any]:
         now = datetime.utcnow()
         eff = _EFFECTIVE_STATUS
         past_due = {"dueDate": {"$type": "date", "$lt": now}}
-        overdue = {**past_due, "$expr": {"$not": [{"$in": [eff, ["Unplanned", "On Hold", "Dispatched", "Cancelled"]]}]}}
+        overdue = {**past_due, "$expr": {"$not": [{"$in": [eff, _NOT_OVERDUE]}]}}
         unplanned = {**past_due, "$expr": {"$eq": [eff, "Unplanned"]}}
         on_hold = {"$expr": {"$eq": [eff, "On Hold"]}}
         facet = {
@@ -1178,7 +1195,8 @@ def get_inspection_report(period: Optional[str] = None, status: Optional[str] = 
     Quality inspections the way the MES Inspections list shows them (archived inspections are hidden): counts by result and type,
     the pass rate, and the matching inspections with inspector, job, date and notes. Use for "which inspection failed last",
     "who was the inspector", "failed inspections this month", "inspections for job 608TS-277", "how many inspections are pending",
-    "inspections done by <name>". Do not use a free-form query for inspections.
+    "inspections done by <name>", "failed receiving inspections and their suppliers" (inspection_type 'receiving': a receiving
+    inspection names its supplier). Do not use a free-form query for inspections.
 
     Args:
         period: Plain words for the inspection date: 'today', 'this week', 'last month', 'november', '2026-11'. Empty means all time.
@@ -1217,11 +1235,11 @@ def get_inspection_report(period: Optional[str] = None, status: Optional[str] = 
             by_type[r["_id"].get("type") or "unknown"][r["_id"].get("status") or "unknown"] += r["n"]
         cap = max(1, min(int(limit or 10), 50))
         rows = list(db["qualityinspections"].find(match, {"inspectionNumber": 1, "jobKey": 1, "inspectionType": 1, "status": 1, "overallResult": 1, "inspectionDate": 1,
-                                                          "inspectorId": 1, "notes": 1, "isExternal": 1}).sort([("inspectionDate", -1), ("createdAt", -1)]).limit(cap))
+                                                          "inspectorId": 1, "notes": 1, "isExternal": 1, "supplierName": 1}).sort([("inspectionDate", -1), ("createdAt", -1)]).limit(cap))
         users = {u["_id"]: u for u in db["users"].find({"_id": {"$in": [r.get("inspectorId") for r in rows if r.get("inspectorId")]}}, {"firstName": 1, "lastName": 1, "username": 1})}
         listed = [{"inspection": (re.match(r"INS-\d+", r.get("inspectionNumber") or "") or [r.get("inspectionNumber")])[0], "job": r.get("jobKey"), "type": r.get("inspectionType"), "status": r.get("status"),
                    "result": r.get("overallResult"), "date": r.get("inspectionDate"), "inspector": _person_name(users.get(r.get("inspectorId"))),
-                   "notes": (r.get("notes") or "")[:200] or None} for r in rows]
+                   "supplier": r.get("supplierName") or None, "notes": (r.get("notes") or "")[:200] or None} for r in rows]
         out = {
             "instance": "MES", "source_database": "MES", "database": db_name, "period": label,
             "total": sum(by_status.values()), "by_status": dict(by_status),
@@ -1232,6 +1250,10 @@ def get_inspection_report(period: Optional[str] = None, status: Optional[str] = 
         }
         if note:
             out["inspector_note"] = note
+        if not out["total"] and any((v or "").strip() for v in (status, inspection_type, job, inspector)):
+            in_period = db["qualityinspections"].count_documents({"deletedAt": None, **_date_filter("inspectionDate", start, end)})
+            out["no_match_note"] = (f"No inspection matches these filters; {in_period} inspections exist in this period without them. "
+                                    "Say what was searched for, never that there are no inspections at all.")
         return serialize_mongo(out)
     except Exception as e:  # noqa: BLE001
         return _mes_error_response("get_inspection_report", e, db_name)
@@ -1290,17 +1312,20 @@ def raw_material_kpis(lots: List[Dict[str, Any]]) -> Dict[str, Any]:
     return kpi
 
 
-def get_raw_material_report(search: Optional[str] = None, job: Optional[str] = None, status: Optional[str] = None, limit: int = 15) -> Dict[str, Any]:
+def get_raw_material_report(search: Optional[str] = None, job: Optional[str] = None, status: Optional[str] = None, period: Optional[str] = None,
+                            limit: int = 15) -> Dict[str, Any]:
     """
     Raw material stock with its traceability: heat number, lot number, batch, material certificate number, test certificate
     documents, supplier, PO, rack and location, and the jobs it was linked to. Use for "what material is job 608TS-277 made from",
     "which heat or lot number", "material certificate for ...", "which stock came from supplier X", "what aluminium 6061 do we
-    have", "material on hold", "stock ordered but not received", "which raw materials are below minimum stock".
+    have", "material on hold", "stock ordered but not received", "which raw materials are below minimum stock", and with a
+    period for material movements: stock received, issued to jobs and returned to the supplier ("material movements today").
 
     Args:
         search: Words from the stock id, material, grade, heat, lot, batch or certificate number, supplier, PO number, rack or location.
         job: Job reference the stock was linked to (such as '608TS-277').
         status: 'In Stock', 'Partially Used', 'Fully Used', 'Ordered' or 'Returned'.
+        period: Plain words ('today', 'this week', 'last month') to list the stock received, issued and returned in it.
         limit: Maximum stock records to list, newest first (default 15, at most 50).
 
     Returns:
@@ -1334,6 +1359,35 @@ def get_raw_material_report(search: Optional[str] = None, job: Optional[str] = N
             "test_certificate_documents": len(r.get("mtcDocuments") or []), "supplier": r.get("supplier") or None, "po_number": r.get("poNumber") or None,
             "received_date": r.get("receivedDate"), "location": r.get("location") or None, "rack": r.get("rack") or None, "linked_jobs": r.get("linkedJobIds") or [],
         } for r in rows]
+        movements = None
+        start, end, label = parse_period(period) if period and period.strip() else (None, None, None)
+        if start is not None:
+            # A partial withdrawal splits off a lot that copies the parent's received date: only original lots were received.
+            received = {**match, "parentStockId": {"$in": [None, ""]}, **_date_filter("receivedDate", start, end)}
+            returned = {**match, **_date_filter("returnedAt", start, end)}
+            issued = [{"$match": match}, {"$unwind": "$withdrawals"}, {"$match": _date_filter("withdrawals.date", start, end)}]
+
+            def lot(r: Dict[str, Any]) -> Dict[str, Any]:
+                return {"stock_id": r.get("stockId"), "material": r.get("material"), "grade": r.get("grade"), "quantity": r.get("quantity"),
+                        "unit": r.get("unit"), "supplier": r.get("supplier") or None}
+
+            movements = {
+                "period": label,
+                "received_count": db["pl_raw_materials"].count_documents(received),
+                "received": [{**lot(r), "received_date": r.get("receivedDate")} for r in db["pl_raw_materials"].find(received).sort("receivedDate", -1).limit(cap)],
+                "issued_count": next(iter(db["pl_raw_materials"].aggregate(issued + [{"$count": "n"}])), {}).get("n", 0),
+                "issued": [{"stock_id": r.get("stockId"), "material": r.get("material"), "grade": r.get("grade"),
+                            "jobs": r["withdrawals"].get("jobIds") or [j for j in [r["withdrawals"].get("jobId")] if j],
+                            "quantity": r["withdrawals"].get("quantityWithdrawn"), "whole_lot": bool(r["withdrawals"].get("isFullWithdrawal")),
+                            "date": r["withdrawals"].get("date")}
+                           for r in db["pl_raw_materials"].aggregate(issued + [{"$sort": {"withdrawals.date": -1}}, {"$limit": cap}])],
+                "returned_to_supplier_count": db["pl_raw_materials"].count_documents(returned),
+                "returned_to_supplier": [{**lot(r), "reason": r.get("returnReason") or None, "returned_at": r.get("returnedAt")}
+                                         for r in db["pl_raw_materials"].find(returned).sort("returnedAt", -1).limit(cap)],
+                "about": "Raw material moves as MES records them: lots received (by received date; a lot split off by a partial withdrawal "
+                         "is not a new receipt), stock issued to jobs (withdrawals, by date) and lots returned to the supplier (by return "
+                         "date). Lists are newest first; the counts are all of them in the period.",
+            }
         return serialize_mongo({
             "instance": "MES", "source_database": "MES", "database": db_name, "matching_stock_records": sum(counts.values()), "by_status": counts,
             "page_summary": {"active_items": page["total"], "ordered": page["ordered"], "pending_inspection": page["pendingInsp"], "in_stock": page["inStock"],
@@ -1343,6 +1397,7 @@ def get_raw_material_report(search: Optional[str] = None, job: Optional[str] = N
             "stock": stock,
             "note": "Heat, lot, batch and certificate numbers are shown as recorded; a blank means it was not entered for that stock. Never say a job has no material unless linked_jobs search returned nothing.",
             "minimum_stock_note": "MES keeps no minimum or reorder level for raw material, so it cannot say which materials are below minimum stock. Say so plainly and give the stock on hand instead; never invent a minimum.",
+            **({"movements": movements} if movements else {}),
         })
     except Exception as e:  # noqa: BLE001
         return _mes_error_response("get_raw_material_report", e, db_name)

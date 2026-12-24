@@ -6,6 +6,7 @@ lot_cost_for_job the shared raw-material rules (shared/rmCost.ts) and gp_by_acco
 page for the same filters. tests/page_parity/gp_by_account.js runs the MES code itself to check that.
 """
 import math
+import re
 from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Dict, List, Optional, Set, Tuple
@@ -106,13 +107,58 @@ def _in(d: Any, start: Optional[datetime], end: Optional[datetime]) -> bool:
 
 
 def project_filter(f: Dict[str, Any]) -> Dict[str, Any]:
-    """The page's job filter (buildProjectFilter): statuses and project start date."""
+    """The page's job filter (buildProjectFilter): statuses, project start date and a project code's jobs."""
     q: Dict[str, Any] = {}
     if f["statuses"]:
         q["status"] = {"$in": f["statuses"]}
     if f["proj_start"] or f["proj_end"]:
         q["startDate"] = {k: v for k, v in (("$gte", f["proj_start"]), ("$lte", f["proj_end"])) if v}
+    if f.get("project_code"):
+        q["projectId"] = {"$regex": f"^{re.escape(f['project_code'])}-"}
     return q
+
+
+def page_filters(db: Any, period: Optional[str], date_basis: str, statuses: Optional[str]) -> Tuple[Dict[str, Any], str]:
+    """The Reports page's filters from plain words: the statuses (the page's default five when none are named, 'all' for
+    none), and the period as its Project Date (jobs started in it) or Production Date filter, from 00:00 on the first day
+    to 23:59:59.999 on the last (UTC), as the page sends them. Returns (filters, the period's label)."""
+    wanted = (statuses or "").strip()
+    if not wanted:
+        status_list: Optional[List[str]] = PAGE_DEFAULT_STATUSES
+    elif wanted.lower() == "all":
+        status_list = None
+    else:
+        known = {str(s).lower(): s for s in db["pl_projects"].distinct("status") if s}
+        status_list = [known.get(s.strip().lower(), s.strip()) for s in wanted.split(",") if s.strip()]
+    start, end, label = parse_period(period)
+    by_project = not (date_basis or "").strip().lower().startswith("prod")
+    first = last = None
+    if start is not None and end is not None:
+        first, last = start, end - timedelta(milliseconds=1)
+    f = {"statuses": status_list, "proj_start": first if by_project else None, "proj_end": last if by_project else None,
+         "prod_start": None if by_project else first, "prod_end": None if by_project else last}
+    if first is not None:
+        label += ", by project start date" if by_project else ", by production date"
+    return f, label
+
+
+def shown_filters(f: Dict[str, Any]) -> Dict[str, Any]:
+    """The filters as set on the page."""
+    shown: Dict[str, Any] = {"statuses": f["statuses"] or "all"}
+    for name, start, end in (("project_date", f["proj_start"], f["proj_end"]), ("production_date", f["prod_start"], f["prod_end"])):
+        if start is not None:
+            shown[name] = {"from": f"{start:%Y-%m-%d}", "to": f"{end:%Y-%m-%d}"}
+    return shown
+
+
+def jobs_in_production_window(db: Any, projects: List[Dict[str, Any]], f: Dict[str, Any]) -> Optional[Set[str]]:
+    """With a production date set, the jobs with a clock-in inside the window (buildJobsInProductionWindow), else None."""
+    if not (f["prod_start"] or f["prod_end"]):
+        return None
+    win = log_window(f)
+    ids = [p["projectId"] for p in projects if p.get("projectId")]
+    clock_in = {k: v for k, v in (("$gte", win[0]), ("$lte", win[1])) if v}
+    return {str(j) for j in db["timelogs"].distinct("projectId", {"projectId": {"$in": ids}, "clockInTime": clock_in})}
 
 
 def in_production_window(projects: List[Dict[str, Any]], jobs_in_window: Optional[Set[str]], f: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -261,30 +307,9 @@ def get_mes_gp_by_account(period: Optional[str] = None, date_basis: str = "proje
     try:
         db = get_mes_db().on_primary()  # the page reads the primary; its rate tables keep the last row of a name, so order matters
         db_name = db.name
-        wanted = (statuses or "").strip()
-        if not wanted:
-            status_list: Optional[List[str]] = PAGE_DEFAULT_STATUSES
-        elif wanted.lower() == "all":
-            status_list = None
-        else:
-            known = {str(s).lower(): s for s in db["pl_projects"].distinct("status") if s}
-            status_list = [known.get(s.strip().lower(), s.strip()) for s in wanted.split(",") if s.strip()]
-        start, end, label = parse_period(period)
-        by_project = not (date_basis or "").strip().lower().startswith("prod")
-        first = last = None
-        if start is not None and end is not None:
-            first, last = start, end - timedelta(milliseconds=1)  # the page's from date 00:00 to its 'to' date 23:59:59.999 (UTC)
-        f = {"statuses": status_list, "proj_start": first if by_project else None, "proj_end": last if by_project else None,
-             "prod_start": None if by_project else first, "prod_end": None if by_project else last}
-
+        f, label = page_filters(db, period, date_basis, statuses)
         projects = list(db["pl_projects"].find(project_filter(f), _PROJECT_FIELDS))
-        win = log_window(f)
-        jobs_in_window = None
-        if f["prod_start"] or f["prod_end"]:
-            ids = [p["projectId"] for p in projects if p.get("projectId")]
-            clock_in = {k: v for k, v in (("$gte", win[0]), ("$lte", win[1])) if v}
-            jobs_in_window = {str(j) for j in db["timelogs"].distinct("projectId", {"projectId": {"$in": ids}, "clockInTime": clock_in})}
-        projects = in_production_window(projects, jobs_in_window, f)
+        projects = in_production_window(projects, jobs_in_production_window(db, projects, f), f)
         ids = [p["projectId"] for p in projects if p.get("projectId")]
         logs = list(db["timelogs"].find({"clockOutTime": {"$exists": True}, "projectId": {"$in": ids}}, _LOG_FIELDS))
         lots = list(db["pl_raw_materials"].find({"$or": [{"linkedJobIds": {"$in": ids}}, {"withdrawals.jobId": {"$in": ids}},
@@ -295,13 +320,10 @@ def get_mes_gp_by_account(period: Optional[str] = None, date_basis: str = "proje
         operators = list(db["pl_master_data"].find({"category": "operator"}, {"label": 1, "hourlyRate": 1}))
         accounts, total = gp_by_account(job_costs(projects, logs, machines, operators, lots, codes, f))
 
-        page_filter = {"statuses": status_list or "all"}
-        if first is not None:
-            page_filter["project_date" if by_project else "production_date"] = {"from": f"{first:%Y-%m-%d}", "to": f"{last:%Y-%m-%d}"}
         out: Dict[str, Any] = {
             "report": "MES Reports > GP Analysis by Account",
-            "period": label + ("" if start is None else (", by project start date" if by_project else ", by production date")),
-            "page_filters": page_filter,
+            "period": label,
+            "page_filters": shown_filters(f),
             "cards": page_figures(total),
             "accounts_count": len(accounts),
             "accounts": [{"account": a["account"], "customer": a["customer"] or None, **page_figures(a)} for a in accounts[:max(1, int(limit or 20))]],
@@ -312,9 +334,9 @@ def get_mes_gp_by_account(period: Optional[str] = None, date_basis: str = "proje
                       "remake and repair jobs; gross profit = sales value - total cost. Jobs without a target cost are left out of sales and "
                       "cost and counted in jobs_without_target: mention them when there are any. Jobs not yet made carry their sales value "
                       "but little cost, so with statuses beyond the default five GP reads high: say so."
-                      + ("" if start is None else " By project start date, each job counts in full in the period it started." if by_project else
+                      + (" By project start date, each job counts in full in the period it started." if f["proj_start"] else
                          " By production date, a job counts only its production inside the period (its target, RM and external cost are "
-                         "prorated) and jobs with no time logs in it are left out, as the Production Date filter does.")),
+                         "prorated) and jobs with no time logs in it are left out, as the Production Date filter does." if f["prod_start"] else "")),
         }
         if account:
             hit = next((a for a in accounts if a["account"] == account.strip().upper()), None)
