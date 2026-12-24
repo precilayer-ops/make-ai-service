@@ -27,6 +27,7 @@ from core.guardrails import (
 from core.intent import callable_tools, followup_note, nc_context, resolve_intent, select_tools
 from core.progress import BACKUP_MODEL, CORRECTING, READING, START, StatusTracker, tool_status
 from core.numfmt import indian_grouping
+from core.timefmt import india_times
 from core.verify import check_answer, checks_apply, closing_note, repair_figures, repair_notice
 from core.prompts import UPLOAD_DIR, get_system_instruction_async, today_note
 from schemas.chat import ChatMessage, ChatResponse
@@ -275,7 +276,7 @@ def _execute_tool(registry: Dict[str, Callable[..., Any]], name: str, tool_input
         return json.dumps(denied_tool_reply(name) or {"error": f"Unknown tool '{name}'"})
     try:
         res = fn(**(tool_input or {}))
-        out = json.dumps(res, default=str)
+        out = json.dumps(india_times(json.loads(json.dumps(res, default=str))))
         add_source(out)
         if len(out) > 32000:
             return json.dumps({

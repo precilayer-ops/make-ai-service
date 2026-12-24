@@ -1,5 +1,6 @@
 import unittest
 from datetime import datetime
+from unittest import mock
 
 from core.intent import classify_intent
 from services.shopfloor_reports import parse_period
@@ -17,6 +18,11 @@ class Periods(unittest.TestCase):
         self.assertEqual((s, e), (datetime(2026, 11, 1), datetime(2026, 12, 1)))
         s, e, _ = parse_period("last 30 days", TODAY)
         self.assertEqual((s, e), (datetime(2026, 11, 17), datetime(2026, 12, 17)))
+
+    def test_quarters(self):
+        self.assertEqual(parse_period("this quarter", TODAY)[:2], (datetime(2026, 10, 1), datetime(2027, 1, 1)))
+        self.assertEqual(parse_period("last quarter", TODAY)[:2], (datetime(2026, 7, 1), datetime(2026, 10, 1)))
+        self.assertEqual(parse_period("last quarter", datetime(2027, 2, 3))[:2], (datetime(2026, 10, 1), datetime(2027, 1, 1)))
 
     def test_last_month_in_january_goes_to_previous_year(self):
         s, e, _ = parse_period("last month", datetime(2027, 1, 10))
@@ -213,6 +219,21 @@ class LiveClockedIn(unittest.TestCase):
         for e in self.r["likely_forgotten_clock_outs"]:
             self.assertGreater(e["open_for_hours"], 24)
 
+    def test_operator_hours_count_forgotten_clock_outs_as_entries_and_as_people(self):
+        from services.shopfloor_reports import get_operator_hours
+        r = get_operator_hours()
+        rows = r["likely_forgotten_clock_outs"]
+        if r["likely_forgotten_clock_outs_count"] > len(rows):
+            self.skipTest("more forgotten entries than the tool lists")
+        self.assertEqual(r["likely_forgotten_clock_outs_count"], len(rows))
+        self.assertEqual(r["people_with_likely_forgotten_clock_outs"], len({"".join(c for c in (o.get("operatorName") or "").lower() if c.isalnum()) for o in rows}))
+
+    def test_a_period_word_in_the_project_argument_is_not_a_project_filter(self):
+        from services.shopfloor_reports import get_operator_hours
+        r = get_operator_hours(period="last 30 days", project="last 30 days")
+        self.assertIsNone(r["project_filter"])
+        self.assertEqual(r["completed_entries"], get_operator_hours(period="last 30 days")["completed_entries"])
+
     def test_me_in_machine_argument_is_treated_as_operator(self):
         r = self.tool(machine="me")
         self.assertIsNone(r.get("machine_filter"))
@@ -232,12 +253,24 @@ class WeekdayPeriods(unittest.TestCase):
         self.assertEqual(parse_period("tomorrow", self.TODAY)[:2], (datetime(2026, 12, 21), datetime(2026, 12, 22)))
 
 
+class _LateEveningUtc(datetime):
+    @classmethod
+    def utcnow(cls):
+        return datetime(2026, 12, 23, 19, 7)  # 00:37 on 24 December in India
+
+
 class TodayNote(unittest.TestCase):
     def test_model_is_told_the_current_year(self):
         from core.prompts import today_note
         note = today_note()
         self.assertIn(str(datetime.utcnow().year), note)
         self.assertIn("never assume an earlier year", note)
+
+    def test_today_is_the_date_in_india(self):
+        from core.prompts import today_note
+        with mock.patch("services.shopfloor_reports.datetime", _LateEveningUtc), mock.patch("core.prompts.datetime", _LateEveningUtc):
+            self.assertEqual(parse_period("yesterday")[:2], (datetime(2026, 12, 23), datetime(2026, 12, 24)))
+            self.assertIn("Thursday 24 December 2026", today_note())
 
 
 class LiveUsersAndNcrs(unittest.TestCase):
@@ -284,3 +317,106 @@ class LiveNcrOwners(unittest.TestCase):
             self.assertNotIn("ownerId", n)
             self.assertIn("owner", n)
             self.assertTrue(n["owner"] is None or isinstance(n["owner"], str))
+
+
+class JobProgressAndStatusChanges(unittest.TestCase):
+    def test_days_after_due_compares_calendar_days(self):
+        from services.shopfloor_reports import days_after_due
+        due = datetime(2026, 12, 18)
+        self.assertEqual(days_after_due(datetime(2026, 12, 22, 10, 37), due), 4)
+        self.assertEqual(days_after_due(datetime(2026, 12, 18, 23, 59), due), 0)
+        self.assertEqual(days_after_due(datetime(2026, 12, 15, 9, 0), due), -3)
+        self.assertIsNone(days_after_due(None, due))
+        self.assertIsNone(days_after_due(datetime(2026, 12, 22), None))
+
+    def test_parts_left_follow_the_kiosk_rule(self):
+        from services.shopfloor_reports import job_quantities
+        r = job_quantities({"projectId": "J", "totalQty": 25, "status": "In Production"}, {"produced": 18, "rejected": 3})
+        self.assertEqual((r["made_so_far"], r["rejected_so_far"], r["left_to_make"], r["left_for_good_parts"]), (18, 3, 7, 10))
+        self.assertEqual(job_quantities({"projectId": "J", "totalQty": 5}, None)["left_to_make"], 5)
+        self.assertEqual(job_quantities({"projectId": "J", "totalQty": 5}, {"produced": 7, "rejected": 0})["left_to_make"], 0)
+
+    def test_a_job_with_final_quantities_has_nothing_left(self):
+        from services.shopfloor_reports import job_quantities
+        r = job_quantities({"projectId": "J", "totalQty": 10, "finalProducedQty": 10, "finalRejectedQty": 1}, {"produced": 4, "rejected": 0})
+        self.assertEqual((r["final_produced"], r["final_rejected"], r["left_to_make"], r["made_so_far"]), (10, 1, 0, None))
+
+    def test_the_latest_move_into_a_status_is_found_in_the_changelog(self):
+        from services.shopfloor_reports import last_status_change
+        log = [{"at": 1, "by": "a", "note": "Status: Planned → On Hold"}, {"at": 2, "by": "b", "note": "Status: On Hold → Planned"},
+               {"at": 3, "by": "c", "note": "Planned RM: — → Round Bar"}, {"at": 4, "by": "d", "note": "Status: Ready for Production → On Hold"},
+               {"at": 5, "by": "Bulk dispatch script", "note": "Status: Ready to Dispatch → Dispatched (bulk close from Ready to Dispatch; dated 2026-10-01)"}]
+        self.assertEqual(last_status_change(log, "On Hold"), {"at": 4, "by": "d", "from_status": "Ready for Production", "note": log[3]["note"]})
+        self.assertEqual(last_status_change(log, "Dispatched")["from_status"], "Ready to Dispatch")
+        self.assertIsNone(last_status_change(log, "Cancelled"))
+        self.assertIsNone(last_status_change(None, "On Hold"))
+
+    def test_a_status_line_inside_a_multi_field_edit_and_the_external_stage_are_found(self):
+        from services.shopfloor_reports import last_status_change
+        log = [{"at": 1, "by": "a", "note": "Priority: Low → High\nStatus: In QC → On Hold\nExternal Proc Cost (₹): — → 0"},
+               {"at": 2, "by": "b", "note": "RM Status: Ordered → On Hold"},
+               {"at": 3, "by": "c", "note": "Supplier: — → Acme\nExternal Stage: In Production → On Hold"}]
+        self.assertEqual(last_status_change(log, "On Hold"), {"at": 1, "by": "a", "from_status": "In QC", "note": log[0]["note"]})
+        self.assertEqual(last_status_change(log, "On Hold", "External Stage")["from_status"], "In Production")
+
+
+class LiveDispatchHoldAndWear(unittest.TestCase):
+    def setUp(self):
+        try:
+            from services.mes_tools import get_mes_db
+            self.db = get_mes_db()
+            self.db["pl_projects"].count_documents({"status": "On Hold"})
+        except Exception as exc:  # noqa: BLE001
+            self.skipTest(f"MES not reachable: {exc}")
+
+    def test_dispatches_are_dated_by_completion_like_the_job_page(self):
+        from services.shopfloor_reports import get_dispatch_report, parse_period
+        start, end, _ = parse_period("last 30 days")
+        r = get_dispatch_report("last 30 days", limit=100)
+        self.assertEqual(r["dispatched_count"], self.db["pl_projects"].count_documents({"status": "Dispatched", "completedAt": {"$gte": start, "$lt": end}}))
+        self.assertTrue(all(start <= datetime.fromisoformat(j["dispatched_at"]) < end for j in r["jobs"]))
+
+    def test_one_job_lookup_gives_its_own_status_not_the_shop_wide_count(self):
+        from services.shopfloor_reports import get_dispatch_report
+        live = self.db["pl_projects"].find_one({"status": {"$nin": ["Dispatched", "Cancelled"]}}, {"projectId": 1, "status": 1})
+        r = get_dispatch_report(project=live["projectId"])
+        self.assertEqual(r["dispatched_count"], 0)
+        self.assertIn({"project": live["projectId"], "status": live["status"]}, [{"project": j["project"], "status": j["status"]} for j in r["not_dispatched"]])
+        self.assertNotIn("dispatched_jobs_without_a_dispatch_date", r)
+        done = self.db["pl_projects"].find_one({"status": "Dispatched", "completedAt": {"$type": "date"}}, {"projectId": 1})
+        r = get_dispatch_report(project=done["projectId"])
+        self.assertIn(done["projectId"], [j["project"] for j in r["jobs"]])
+        self.assertNotIn("not_dispatched", r)
+
+    def test_quantity_is_what_was_dispatched_when_mes_recorded_it(self):
+        from services.shopfloor_reports import get_dispatch_report
+        part = self.db["pl_projects"].find_one({"status": "Dispatched", "fulfillment.dispatchedQty": {"$gt": 0},
+                                               "$expr": {"$ne": ["$fulfillment.dispatchedQty", "$totalQty"]}}, {"projectId": 1, "totalQty": 1, "fulfillment": 1})
+        if not part:
+            self.skipTest("no partly dispatched job")
+        row = next(j for j in get_dispatch_report(project=part["projectId"])["jobs"] if j["project"] == part["projectId"])
+        self.assertEqual((row["quantity"], row["ordered"]), (part["fulfillment"]["dispatchedQty"], part["totalQty"]))
+
+    def test_on_hold_jobs_match_the_dashboard_and_no_reason_is_invented(self):
+        from services.shopfloor_reports import get_mes_dashboard_summary, get_on_hold_jobs
+        r = get_on_hold_jobs(limit=100)
+        self.assertEqual(r["on_hold_jobs_count"], get_mes_dashboard_summary()["on_hold_jobs"])
+        self.assertTrue(all("reason" not in j for j in r["on_hold_jobs"]))
+        self.assertEqual(r["qc_holds_count"], self.db["qualityinspections"].count_documents({"qcBoardStage": "on_hold", "deletedAt": None}))
+
+    def test_wear_and_minimum_stock_are_answered_from_what_mes_records(self):
+        from services.shopfloor_reports import get_raw_material_report, get_tooling_report
+        t = get_tooling_report()
+        self.assertEqual(len(t["worn_tools_on_machines"]), self.db["pl_machine_tool_slots"].count_documents({"edgeStatus": {"$in": ["WORN", "CHIPPED", "SPENT"]}}))
+        self.assertIn("does not track tool life", t["wear_note"])
+        self.assertEqual(get_tooling_report(machine="no such machine xyz")["worn_tools_on_machines"], [])
+        self.assertIn("no minimum", get_raw_material_report()["minimum_stock_note"])
+
+    def test_finished_quantities_are_jobs_finished_in_the_period_not_jobs_edited_in_it(self):
+        from services.shopfloor_reports import get_quality_period_report, parse_period
+        start, end, _ = parse_period("last 30 days")
+        finished = {"$ifNull": ["$prodCompleteDate", "$finalQtyCapturedAt"]}
+        jobs = list(self.db["pl_projects"].find({"finalProducedQty": {"$gt": 0}, "$expr": {"$and": [{"$gte": [finished, start]}, {"$lt": [finished, end]}]}},
+                                                {"finalProducedQty": 1}))
+        q = get_quality_period_report("last 30 days")["finished_quantities"]
+        self.assertEqual((q["projects"], q["produced"]), (len(jobs), sum(j["finalProducedQty"] for j in jobs)))
