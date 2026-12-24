@@ -21,9 +21,10 @@
 * **Multimodal Bedrock Converse (`core/llm_router.py`):** Reads uploaded `.pdf`, `.png`, `.jpg`, `.jpeg`, `.webp` attachments from S3 (`services/s3_storage.py`, 15-min presigned URLs, 20 MB limit for docs/images, 50 MB for `.step`/`.stp`) to extract GD&T callouts, tolerances, thread specs, surface finish notes, and DFM risks.
 
 ## 3. MAKE (ERP) Analytics & Overdue Sales Orders
-* **`get_customer_order_rankings(year, top_n, overdue_only)`** (`services/analytics_tools.py`):
-  * Ranks top customers by order count, total spend, and AOV (`quotes` where `myorders: True`).
-  * `overdue_only=True`: Returns `overdue_sales_orders_count` and `overdue_sales_orders` from `invoices` (`dueDate < now` and status not closed/paid/delivered/cancelled).
+* **`get_customer_order_rankings(year, top_n, sort_by)`** (`services/analytics_tools.py`):
+  * Ranks top customers by order count, total spend, and AOV (sales orders not refunded or cancelled).
+* **Overdue sales orders**: orders past their customer expected delivery date (CEDD), from `get_erp_dashboard_summary` (`services/erp_dashboard.py`), the ERP admin Dashboard's CEDD Tracker.
+* **Overdue invoices**: `get_customer_invoice_status_summary` gives outstanding invoices (Sent unpaid, plus Approved and Shipment notified not yet paid) and the overdue ones among them (due date passed).
 * **`get_sales_analytics`**: Monthly/annual sales and invoiced turnover breakdowns.
 * **`get_rfq_quote_summary`**: RFQ volume, quote conversions, and win/loss rates.
 * **`get_manufacturing_master_data`**: Live lookup of supported alloys, material grades, densities, finishes, machines, and quality certs.

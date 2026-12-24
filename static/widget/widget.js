@@ -8,12 +8,10 @@
  *     getToken: async (forceRefresh) => "<token>", // each app supplies its own sign-in token
  *     userId: "<id>",                              // string or () => string
  *     prompts: [{ label, prompt }],                // starter chips (array or () => array)
- *     features: { upload: true, estimateToggle: false, math: true },
- *     texts: { ... },                              // optional wording overrides, see TEXTS
- *     storageKey: "precibot_pos",
- *     notify: (message, kind) => {},               // optional toast hook
- *     shortcut: "Alt+Shift+P",                      // keyboard toggle; false switches it off
+ *     enabled: true,                               // whether the app shows it to this person
+ *     texts: { emptyTitle, emptyDesc, placeholder, hint, launcherTitle, ... }, // optional: the app's own wording
  *   });
+ * Everything else (features, notices, the Alt+Shift+P shortcut) is the widget's own and the same in every app.
  *   bot.open({ prompt }) / bot.close() / bot.setEnabled(bool) / bot.setDocked(bool) / bot.setPrompts([...]) / bot.destroy()
  */
 (function () {
@@ -136,13 +134,13 @@
   }
   function escapeHtml(t) { return String(t).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
 
-  function renderFormatted(text, mathOn) {
+  function renderFormatted(text) {
     if (!text) return "";
     if (!window.marked || !window.DOMPurify) return '<div class="pai-rendered-plain">' + escapeHtml(text) + "</div>";
     try {
       var math = [];
       var p = normalizePseudoMath(text);
-      var useMath = mathOn !== false && window.katex;
+      var useMath = window.katex;
       var tex = function (formula, display) {
         var clean = formula.trim().replace(/\\?\$/g, "\\$");
         return window.katex.renderToString(clean, { displayMode: display, throwOnError: false, strict: false });
@@ -199,9 +197,8 @@
   function mount(options) {
     var o = options || {};
     var T = Object.assign({}, TEXTS, o.texts || {});
-    var F = Object.assign({ upload: true, estimateToggle: false, math: true, drag: true }, o.features || {});
     var base = String(o.serviceUrl || "").replace(/\/+$/, "");
-    var storageKey = o.storageKey || "precibot_pos";
+    var storageKey = "precibot_pos";
     var S = {
       enabled: o.enabled !== false, open: false, expanded: false, sidebar: false, docked: false, loadedConvs: false,
       convs: [], activeId: null, messages: [], input: "", streaming: false, streamText: "", status: "",
@@ -214,7 +211,6 @@
 
     function userId() { return typeof o.userId === "function" ? o.userId() : o.userId || "me"; }
     function notify(msg, kind) {
-      if (typeof o.notify === "function") { try { o.notify(msg, kind || "error"); return; } catch (e) { /* fall back to inline */ } }
       if (!win) return;
       if (toastEl) toastEl.remove();
       toastEl = h("div", { class: "pai-toast " + (kind || "error"), text: msg });
@@ -432,7 +428,7 @@
       try {
         var res = await api("/api/v1/ai/conversations/" + convId + "/messages", {
           method: "POST", headers: { "Content-Type": "application/json" }, signal: ctl.signal,
-          body: JSON.stringify({ content: content, files: files, ai_estimate: F.estimateToggle ? S.estimate : false }),
+          body: JSON.stringify({ content: content, files: files, ai_estimate: S.estimate }),
         });
         if (!res.ok) throw new Error("Server returned status " + res.status);
         var reader = res.body.getReader(), dec = new TextDecoder("utf-8"), buf = "";
@@ -511,7 +507,7 @@
       }
       var content = h("div", { class: "pai-msg-content" });
       if (m.role === "user") content.appendChild(h("div", { class: "pai-user-text", text: m.content }));
-      else { content.innerHTML = renderFormatted(m.content, F.math); markFigures(content); }
+      else { content.innerHTML = renderFormatted(m.content); markFigures(content); }
       bubble.appendChild(content);
       if (m.role === "model" && isLast && !S.streaming && (m.truncated || m.retryText)) {
         var fu = h("div", { class: "pai-msg-followup" });
@@ -577,7 +573,7 @@
         if (!streamBody) return;
         var follow = nearBottom();
         streamBody.innerHTML = (!S.streamText && S.status ? '<div class="pai-status-line">' + escapeHtml(S.status) + "…</div>" : "") +
-          renderFormatted(S.streamText, F.math) + '<span class="pai-cursor"></span>';
+          renderFormatted(S.streamText) + '<span class="pai-cursor"></span>';
         markFigures(streamBody);
         if (follow) scrollDown(true);
       };
@@ -665,7 +661,7 @@
         if (sendBtn) sendBtn.disabled = (!S.input.trim() && !S.pending.length) || S.uploading;
       });
       inputEl.addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
-      if (F.upload) inputEl.addEventListener("paste", function (e) {
+      inputEl.addEventListener("paste", function (e) {
         var fs = Array.from((e.clipboardData && e.clipboardData.items) || []).filter(function (i) { return i.kind === "file"; }).map(function (i) { return i.getAsFile(); }).filter(Boolean);
         if (!fs.length) return;
         e.preventDefault();
@@ -677,23 +673,19 @@
         }));
       });
       var btns = h("div", { class: "pai-input-btns" });
-      if (F.upload) {
-        fileInput = h("input", { type: "file", multiple: true, style: { display: "none" }, accept: ".pdf,.step,.stp,.nc,.gcode,.png,.jpg,.jpeg,.webp" });
-        fileInput.addEventListener("change", function () { var fs = Array.from(fileInput.files || []); fileInput.value = ""; uploadFiles(fs); });
-        btns.appendChild(fileInput);
-        btns.appendChild(h("button", { class: "pai-attach-btn", title: T.attachTitle, disabled: S.streaming, onclick: function () { fileInput.click(); } }, [icon("paperclip", 16)]));
-      }
+      fileInput = h("input", { type: "file", multiple: true, style: { display: "none" }, accept: ".pdf,.step,.stp,.nc,.gcode,.png,.jpg,.jpeg,.webp" });
+      fileInput.addEventListener("change", function () { var fs = Array.from(fileInput.files || []); fileInput.value = ""; uploadFiles(fs); });
+      btns.appendChild(fileInput);
+      btns.appendChild(h("button", { class: "pai-attach-btn", title: T.attachTitle, disabled: S.streaming, onclick: function () { fileInput.click(); } }, [icon("paperclip", 16)]));
       var sendBtn = null;
       if (S.streaming) btns.appendChild(h("button", { class: "pai-stop-btn", title: "Stop Generating", onclick: function () { if (S.abort) S.abort.abort(); } }, [icon("square", 14)]));
       else { sendBtn = h("button", { class: "pai-send-btn", title: S.uploading ? "Waiting for uploads" : "Send Message", disabled: (!S.input.trim() && !S.pending.length) || S.uploading, onclick: function () { send(); } }, [icon("send", 15)]); btns.appendChild(sendBtn); }
       inputWrap.appendChild(h("div", { class: "pai-input-box" }, [inputEl, btns]));
       autosize();
       var hint = h("div", { class: "pai-input-hint", style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" } }, [h("span", { text: T.hint })]);
-      if (F.estimateToggle) {
-        var tg = h("button", { type: "button", class: "pai-mode-toggle" + (S.estimate ? " active" : ""), title: T.estimateTitle, text: "AI Estimate: " + (S.estimate ? "ON" : "OFF") });
-        tg.addEventListener("click", function () { S.estimate = !S.estimate; tg.className = "pai-mode-toggle" + (S.estimate ? " active" : ""); tg.textContent = "AI Estimate: " + (S.estimate ? "ON" : "OFF"); });
-        hint.appendChild(tg);
-      }
+      var tg = h("button", { type: "button", class: "pai-mode-toggle" + (S.estimate ? " active" : ""), title: T.estimateTitle, text: "AI Estimate: " + (S.estimate ? "ON" : "OFF") });
+      tg.addEventListener("click", function () { S.estimate = !S.estimate; tg.className = "pai-mode-toggle" + (S.estimate ? " active" : ""); tg.textContent = "AI Estimate: " + (S.estimate ? "ON" : "OFF"); });
+      hint.appendChild(tg);
       inputWrap.appendChild(hint);
     }
 
@@ -707,7 +699,7 @@
       root.style.display = "";
       if (!S.open) {
         var lb = h("div", {
-          class: "pai-launcher-btn" + (S.docked ? " docked-to-drawer" : ""), title: (S.docked ? T.dockedLauncherTitle : T.launcherTitle) + (shortcutLabel ? " (" + shortcutLabel + ")" : ""),
+          class: "pai-launcher-btn" + (S.docked ? " docked-to-drawer" : ""), title: (S.docked ? T.dockedLauncherTitle : T.launcherTitle) + " (" + shortcutLabel + ")",
           onclick: function () { open(); },
         }, [icon("bot", 28), h("span", { class: "pai-launcher-badge", text: "AI" }), h("span", { class: "pai-launcher-sparkle" }, [icon("sparkles", 14)])]);
         if (S.docked) lb.appendChild(h("div", { class: "pai-drawer-dock-tab" }, [icon("sparkles", 12, "#60a5fa"), h("span", { text: T.dockTab })]));
@@ -716,15 +708,13 @@
         return;
       }
       win = h("div", { class: "pai-chat-window" + (S.dragOver ? " drag-over" : "") });
-      if (F.upload) {
-        win.addEventListener("dragover", function (e) { e.preventDefault(); e.stopPropagation(); if (!S.dragOver) { S.dragOver = true; win.classList.add("drag-over"); dropOverlay(true); } });
-        win.addEventListener("dragleave", function (e) { e.preventDefault(); e.stopPropagation(); if (!win.contains(e.relatedTarget)) { S.dragOver = false; win.classList.remove("drag-over"); dropOverlay(false); } });
-        win.addEventListener("drop", async function (e) {
-          e.preventDefault(); e.stopPropagation(); S.dragOver = false; win.classList.remove("drag-over"); dropOverlay(false);
-          if (S.streaming) return;
-          await uploadFiles((e.dataTransfer && e.dataTransfer.files) || []);
-        });
-      }
+      win.addEventListener("dragover", function (e) { e.preventDefault(); e.stopPropagation(); if (!S.dragOver) { S.dragOver = true; win.classList.add("drag-over"); dropOverlay(true); } });
+      win.addEventListener("dragleave", function (e) { e.preventDefault(); e.stopPropagation(); if (!win.contains(e.relatedTarget)) { S.dragOver = false; win.classList.remove("drag-over"); dropOverlay(false); } });
+      win.addEventListener("drop", async function (e) {
+        e.preventDefault(); e.stopPropagation(); S.dragOver = false; win.classList.remove("drag-over"); dropOverlay(false);
+        if (S.streaming) return;
+        await uploadFiles((e.dataTransfer && e.dataTransfer.files) || []);
+      });
       statusEl = h("span", { text: S.streaming ? (S.status || T.working) : T.status });
       var header = h("div", { class: "pai-header", title: "Drag to move · double-click to collapse" }, [
         h("div", { class: "pai-header-left" }, [
@@ -815,7 +805,7 @@
         h("div", { class: "pai-menu-opacity" }, [icon("eye", 14), slider, pct]),
         h("button", { type: "button", class: "pai-seg wide" + (S.peek ? " active" : ""), title: "Make the window faint and click-through so you can work on the page behind it; the header stays usable", onclick: function () { S.peek = !S.peek; applyLayout(); showMenu(); } }, [icon("eye", 14), h("span", { text: S.peek ? "Peek on: click to turn off" : "Peek: faint and click-through" })]),
         h("button", { type: "button", class: "pai-seg wide", onclick: function () { S.dock = null; S.geo = clampGeo(defaultGeo()); S.opacity = 1; S.peek = false; S.min = false; applyLayout(); saveState(); showMenu(); } }, [icon("refresh", 14), h("span", { text: "Reset layout" })]),
-        shortcutLabel ? h("div", { class: "pai-menu-hint", text: "Show or hide: " + shortcutLabel }) : null,
+        h("div", { class: "pai-menu-hint", text: "Show or hide: " + shortcutLabel }),
       ]);
       win.appendChild(menuEl);
       document.addEventListener("pointerdown", outsideMenu, true);
@@ -908,15 +898,10 @@
       if (scroller) scroller.scrollTop = keepScroll;
     }
     /* keyboard: show or hide from anywhere on the page */
-    var shortcutSpec = o.shortcut === false ? null : String(o.shortcut || "Alt+Shift+P");
-    var shortcutLabel = shortcutSpec;
+    var shortcutLabel = "Alt+Shift+P";
     function onKey(e) {
-      if (!shortcutSpec || !S.enabled) return;
-      var parts = shortcutSpec.toLowerCase().split("+"), key = parts[parts.length - 1];
-      var mods = { alt: e.altKey, shift: e.shiftKey, ctrl: e.ctrlKey, meta: e.metaKey };
-      var want = { alt: parts.indexOf("alt") >= 0, shift: parts.indexOf("shift") >= 0, ctrl: parts.indexOf("ctrl") >= 0, meta: parts.indexOf("meta") >= 0 };
-      for (var m in want) if (want[m] !== mods[m]) return;
-      if ((e.code || "").toLowerCase() !== "key" + key && String(e.key).toLowerCase() !== key) return;
+      if (!S.enabled || !e.altKey || !e.shiftKey || e.ctrlKey || e.metaKey) return;
+      if (e.code !== "KeyP" && String(e.key).toLowerCase() !== "p") return;
       e.preventDefault();
       if (S.open) close(); else open();
     }

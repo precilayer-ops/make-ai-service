@@ -3,7 +3,7 @@ import logging
 from typing import Any, Optional, Set
 from bson import ObjectId
 from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorDatabase
-from pymongo import MongoClient
+from pymongo import MongoClient, ReadPreference
 from config import settings
 
 logger = logging.getLogger("make_ai_service.db")
@@ -84,6 +84,11 @@ class ReadOnlyDatabaseProxy:
     @property
     def name(self) -> str:
         return self._database.name
+
+    def on_primary(self) -> "ReadOnlyDatabaseProxy":
+        """The same database read from the primary, as the MES and MAKE apps read it. A collection read without a sort
+        comes back in the primary's order, which a report that keeps the last of two matching rows depends on."""
+        return ReadOnlyDatabaseProxy(self._database.with_options(read_preference=ReadPreference.PRIMARY))
 
     def __getitem__(self, collection_name: str) -> ReadOnlyCollectionProxy:
         coll = self._database[collection_name]

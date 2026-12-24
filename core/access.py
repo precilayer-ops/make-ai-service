@@ -30,9 +30,11 @@ TOOL_PAGES: Dict[str, Tuple[str, List[str]]] = {
     "get_operator_hours": ("hours and clock-ins", ["time_tracking"]),
     "get_clocked_in_now": ("hours and clock-ins", ["time_tracking"]),
     "get_quoted_vs_actual_variance": ("costs", ["reports"]),
+    "get_mes_gp_by_account": ("sales value and gross profit", ["reports"]),
     "estimate_cad_part_cost": ("costs", ["reports"]),
     "get_customer_order_rankings": ("sales, quotes and customers", ["customers"]),
     "get_sales_order_status_summary": ("sales, quotes and customers", ["customers"]),
+    "get_erp_dashboard_summary": ("sales, quotes and customers", ["customers"]),
     "get_customer_invoice_status_summary": ("sales, quotes and customers", ["customers"]),
     "trace_reference": ("sales, quotes and customers", ["customers"]),
     "get_sales_analytics": ("sales, quotes and customers", ["customers"]),
@@ -51,14 +53,20 @@ ADMIN_ONLY = {"query_database_records", "aggregate_database_records", "search_co
 # A MES sign-in reads MES data only; the MAKE (ERP) admin chat reads MES, MAKE and Supply Chain. These tools read MAKE or
 # Supply Chain data (or compare it with MES), so MES sign-ins never get them, administrators included.
 MAKE_DATA_TOOLS = {
-    "get_customer_order_rankings", "get_sales_order_status_summary", "get_customer_invoice_status_summary", "trace_reference", "get_spend_and_margin_report", "get_spend_dashboard_sections", "get_milestone_summary", "get_sales_analytics", "get_rfq_quote_summary",
+    "get_customer_order_rankings", "get_sales_order_status_summary", "get_erp_dashboard_summary", "get_customer_invoice_status_summary", "trace_reference", "get_spend_and_margin_report", "get_spend_dashboard_sections", "get_milestone_summary", "get_sales_analytics", "get_rfq_quote_summary",
     "get_purchase_order_summary", "get_supplier_bill_status_summary", "get_supplier_rfq_offer_summary", "get_supplier_scorecard_and_delay_radar", "get_quoted_vs_actual_variance",
     "get_manufacturing_master_data", "estimate_cad_part_cost",
+    "get_cam_setup_and_tooling_advice",  # its part geometry, materials and machine rates come from MAKE
 }
 GENERIC_DB_TOOLS = {"query_database_records", "aggregate_database_records"}  # for a MES sign-in they only ever read MES
 MES_ONLY_NOTE = ("\n\nDATA SCOPE: this chat is signed in from MES, so it answers from MES shop-floor data only. MAKE (ERP) data "
                  "(sales orders, quotes, customers, invoices, purchase orders, suppliers, item masters and costs) is not available here. "
-                 "If asked, say it is available in the MAKE assistant; never answer it from memory or guess.")
+                 "If asked, say it is available in the MAKE assistant; never answer it from memory or guess. MES's own GP Analysis "
+                 "by Account report is MES data: give sales value, gross profit and GP % from it (get_mes_gp_by_account), saying "
+                 "its sales value is MES's estimate from job target costs, not invoiced sales. MES project codes (such as 40GN) "
+                 "come from MAKE quotations, but MES holds no quotation or order values: never give a MES job's target "
+                 "cost or sales value as a quotation's or an order's value; for questions about quotations say they are "
+                 "in the MAKE assistant.")
 
 # Tools that may still answer about the person's own records ("my hours", "my shift") without the screen.
 PERSONAL_OK = {"get_shift_roster", "get_operator_hours", "get_clocked_in_now"}

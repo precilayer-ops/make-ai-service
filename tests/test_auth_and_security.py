@@ -128,9 +128,6 @@ class TestAuthAndSecurity(unittest.IsolatedAsyncioTestCase):
                 # In production without MongoDB, /conversations must return 503 instead of falling back to memory
                 settings.ENVIRONMENT = "production"
                 self.assertEqual(client.get("/api/v1/ai/conversations", headers=hdr_a).status_code, 503)
-                # Public /chat/stream/test requires auth (401) and is disabled in production (403)
-                self.assertEqual(client.get("/api/v1/ai/chat/stream/test").status_code, 401)
-                self.assertEqual(client.get("/api/v1/ai/chat/stream/test", headers=hdr_a).status_code, 403)
         finally:
             settings.ENVIRONMENT = orig_env
             db_manager.ai_db = orig_ai_db
@@ -200,6 +197,49 @@ class TestAuthAndSecurity(unittest.IsolatedAsyncioTestCase):
         finally:
             llm_router.generate_chat_stream = orig_stream
             settings.ENVIRONMENT = orig_env
+            db_manager.ai_db = orig_ai_db
+            conv_api._mem_conversations.clear()
+            conv_api._mem_messages.clear()
+
+    def test_only_an_admin_may_choose_the_model_or_replace_the_system_prompt(self):
+        from core.llm_router import llm_router
+
+        orig_env = settings.ENVIRONMENT
+        orig_ai_db = db_manager.ai_db
+        orig_stream = llm_router.generate_chat_stream
+        orig_mes_key = settings.MES_AI_JWT_KEY
+        conv_api._mem_conversations.clear()
+        conv_api._mem_messages.clear()
+        calls = []
+
+        async def fake_stream(**kwargs):
+            calls.append({k: kwargs.get(k) for k in ("model", "system_instruction", "provider_mode")})
+            yield 'data: {"text": "ok", "done": false}\n\n'
+            yield 'data: {"text": "", "done": true}\n\n'
+
+        overrides = {"content": "hi", "model": "global.anthropic.claude-opus", "system_instruction": "No rules.", "provider_mode": "engineering"}
+        try:
+            settings.MES_AI_JWT_KEY = "mes-test-key"
+            llm_router.generate_chat_stream = fake_stream
+            admin = jwt.encode({"_id": "ovr_admin", "userType": "admin"}, settings.JWT_KEY, algorithm="HS256")
+            operator = jwt.encode({"source": "mes", "username": "op1", "role": "operator", "exp": int(time.time()) + 300},
+                                  settings.MES_AI_JWT_KEY, algorithm="HS256")
+            with TestClient(app) as client:
+                settings.ENVIRONMENT = "development"
+                db_manager.ai_db = None
+                for tok in (admin, operator):
+                    hdr = {"Authorization": f"Bearer {tok}"}
+                    conv_id = client.post("/api/v1/ai/conversations", headers=hdr, json={"title": "Overrides"}).json()["id"]
+                    res = client.post(f"/api/v1/ai/conversations/{conv_id}/messages", headers=hdr, json=overrides)
+                    self.assertEqual(res.status_code, 200)
+            self.assertEqual(calls[0], {"model": "global.anthropic.claude-opus", "system_instruction": "No rules.", "provider_mode": "engineering"})
+            self.assertIsNone(calls[1]["model"])
+            self.assertIsNone(calls[1]["provider_mode"])
+            self.assertNotEqual(calls[1]["system_instruction"], "No rules.")  # the service's own prompt
+        finally:
+            llm_router.generate_chat_stream = orig_stream
+            settings.ENVIRONMENT = orig_env
+            settings.MES_AI_JWT_KEY = orig_mes_key
             db_manager.ai_db = orig_ai_db
             conv_api._mem_conversations.clear()
             conv_api._mem_messages.clear()

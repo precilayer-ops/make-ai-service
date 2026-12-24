@@ -11,7 +11,7 @@ if BASE_DIR not in sys.path:
 
 from api.v1.conversations import _keep_for_mode
 from core.guardrails import StreamSanitizer, sanitize_text, wants_technical
-from core.intent import classify_intent, select_tools
+from core.intent import callable_tools, classify_intent, select_tools
 from core.llm_router import LLMRouter
 from services.analytics_tools import ERP_ANALYTICS_TOOLS
 
@@ -30,6 +30,8 @@ class TestIntent(unittest.TestCase):
             "What does the quote page in the ERP let a user do?": "app_howto",
             "How does Quaoar process an uploaded STEP file?": "app_howto",
             "How are invoices generated in the ERP?": "app_howto",
+            "What does the dashboard show this year for in progress orders and the lead time tracker?": "data",
+            "How does the CEDD tracker on the dashboard work?": "app_howto",
         }
         for text, expected in cases.items():
             self.assertEqual(classify_intent(text), expected, text)
@@ -44,6 +46,17 @@ class TestIntent(unittest.TestCase):
         self.assertNotIn("find_in_code", data)
         self.assertEqual(len(select_tools("unknown", ERP_ANALYTICS_TOOLS)), len(ERP_ANALYTICS_TOOLS))
         self.assertIn("get_manufacturing_master_data", names(select_tools("data", ERP_ANALYTICS_TOOLS)))
+
+    def test_a_permitted_tool_named_outside_the_offered_set_still_runs(self):
+        how = select_tools("app_howto", ERP_ANALYTICS_TOOLS)
+        runnable = callable_tools(how, ERP_ANALYTICS_TOOLS)
+        self.assertIn("get_erp_dashboard_summary", runnable)  # not offered for a how-to question, but runs when asked for
+        self.assertTrue({t.__name__ for t in how} <= set(runnable))
+        self.assertFalse({"generate_haas_nc_program", "lint_nc_program"} & set(runnable))  # withheld unless offered
+        nc = select_tools("nc_cam", ERP_ANALYTICS_TOOLS)
+        self.assertIn("generate_haas_nc_program", callable_tools(nc, ERP_ANALYTICS_TOOLS))
+        permitted = [t for t in ERP_ANALYTICS_TOOLS if t.__name__ != "get_erp_dashboard_summary"]
+        self.assertNotIn("get_erp_dashboard_summary", callable_tools(how, permitted))  # never beyond what the person may use
 
     def test_nc_program_generators_only_when_the_conversation_is_about_nc_programs(self):
         names = lambda ts: {t.__name__ for t in ts}  # noqa: E731

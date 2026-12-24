@@ -10,8 +10,10 @@ Applies to an amount written with the rupee sign, and, in an answer that has one
 
 import re
 
-_RUPEE_AMOUNT = re.compile(r"(₹\s?)(\d[\d,]*)(\.\d+)?")
-_BARE_GROUPED = re.compile(r"(?<![\w.,/-])(\d{1,3}(?:,\d{2,3})+|\d{1,3}(?:,\d{2,3})*,\d{4,})(\.\d+)?(?![\w,])")
+# A grouped figure ends in a group of three or more digits ("48,49,50" is a list, not a number) unless a decimal part follows
+# ("₹24,52,58,30.04" is one amount), and never takes in the comma that follows it ("₹1,234, ₹5,678").
+_RUPEE_AMOUNT = re.compile(r"(₹\s?)(\d+(?:,\d+)*,\d{3,}|\d+(?:,\d+)+(?=\.\d)|\d+)(\.\d+)?")
+_BARE_GROUPED = re.compile(r"(?<![\w.,/-])(\d{1,3}(?:,\d+)*,\d{3,})(\.\d+)?(?!\w|,\d|\.\d)")
 
 
 def _group(int_digits: str) -> str:
@@ -28,9 +30,10 @@ def _group(int_digits: str) -> str:
     return ",".join(parts + [last3])
 
 
-def indian_grouping(text: str) -> str:
-    """Regroup rupee amounts (and the other comma-grouped figures of an answer that has one) in Indian style."""
-    if not text or "₹" not in text:
+def indian_grouping(text: str, rupee_answer: bool = False) -> str:
+    """Regroup rupee amounts (and the other comma-grouped figures of an answer that has one) in Indian style.
+    rupee_answer: the text belongs to an answer that has a rupee amount elsewhere (a note added after it)."""
+    if not text or ("₹" not in text and not rupee_answer):
         return text
     text = _RUPEE_AMOUNT.sub(lambda m: m.group(1) + _group(m.group(2)) + (m.group(3) or ""), text)
     return _BARE_GROUPED.sub(lambda m: _group(m.group(1)) + (m.group(2) or ""), text)

@@ -11,7 +11,7 @@ if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
 from core.llm_router import LLMRouter
-from core.verify import check_answer, evidence_from, find_unsupported
+from core.verify import check_answer, checks_apply, evidence_from, find_unsupported, fix_miscopied
 
 TOOL_ROUND = [
     {"role": "user", "content": [{"text": "Show overdue orders"}]},
@@ -47,13 +47,38 @@ class TestFindUnsupported(unittest.TestCase):
         refs, amounts = find_unsupported("Material per ISO-9001 and ASTM-A36, fee Rs 50.", evidence_from(_with_draft("x"), 1))
         self.assertEqual((refs, amounts), ([], []))
 
+    def test_a_how_to_answer_is_checked_once_live_data_was_read(self):
+        self.assertFalse(checks_apply("app_howto", []))
+        self.assertFalse(checks_apply("app_howto", ["get_knowledge_reference", "find_in_code", "read_code_file"]))
+        self.assertTrue(checks_apply("app_howto", ["get_knowledge_reference", "get_erp_dashboard_summary"]))
+        self.assertTrue(checks_apply("data", []))
+        # machining answers from masters and advice stay unchecked, as before; ones that read shop-floor records are checked
+        self.assertFalse(checks_apply("nc_cam", ["get_manufacturing_master_data", "get_cam_setup_and_tooling_advice", "generate_haas_nc_program"]))
+        self.assertFalse(checks_apply("general_mfg", ["get_manufacturing_master_data"]))
+        self.assertTrue(checks_apply("nc_cam", ["get_mes_production_and_wip_summary"]))
+
+    def test_a_figure_with_its_decimal_point_moved_is_put_back(self):
+        ev = json.dumps({"customers": [{"name": "Generic Company", "spend_inc_tax": 1674012212.3}]})
+        text, fixed = fix_miscopied("| Generic Company | 70 | ₹16,74,01,221.23 |", ev)
+        self.assertEqual(fixed, ["₹16,74,01,221.23"])
+        self.assertEqual(find_unsupported(text, ev), ([], []))
+        self.assertIn("1,674,012,212.30", text)
+
+    def test_a_miscopy_that_could_be_two_figures_is_left_flagged(self):
+        ev = json.dumps({"a": 123456.7, "b": 1234567})
+        self.assertEqual(fix_miscopied("Sales ₹12,345.67 this year.", ev), ("Sales ₹12,345.67 this year.", []))
+
+    def test_short_figures_and_percentages_are_not_repaired(self):
+        ev = json.dumps({"gp_pct": 11.44, "amount": 52310.0})
+        self.assertEqual(fix_miscopied("GP 1.144% on ₹5,231.", ev)[1], [])
+
     def test_repair_note_does_not_count_as_evidence(self):
         msgs = _with_draft("SO-2024-0099 first draft") + [{"role": "user", "content": [{"text": "[Verification] ... SO-2024-0099 ..."}]},
                                    {"role": "assistant", "content": [{"text": "SO-2024-0099 again"}]}]
         self.assertEqual(find_unsupported("SO-2024-0099 again", evidence_from(msgs, 1))[0], ["SO-2024-0099"])
 
     def test_skipped_without_tools_or_for_other_intents(self):
-        self.assertEqual(check_answer("SO-2024-0099", _with_draft("x"), 1, ["t"], "general_mfg"), ([], []))
+        self.assertEqual(check_answer("SO-2024-0099", _with_draft("x"), 1, ["get_knowledge_reference"], "general_mfg"), ([], []))
         self.assertEqual(check_answer("", _with_draft("x"), 1, ["t"], "data"), ([], []))
 
     def test_answer_with_no_tool_is_checked_against_the_conversation_only(self):
@@ -105,7 +130,7 @@ class TestRouterRepair(unittest.TestCase):
             return asyncio.run(router.generate_chat(prompt="How many overdue sales orders do we have?"))
 
     def test_invented_reference_is_corrected_once(self):
-        call = _resp([{"toolUse": {"toolUseId": "a", "name": "get_customer_order_rankings", "input": {"overdue_only": True}}}], "tool_use")
+        call = _resp([{"toolUse": {"toolUseId": "a", "name": "get_customer_order_rankings", "input": {}}}], "tool_use")
         bad = _resp([{"text": "SO-2024-0099 and SO-2024-0012 are overdue."}])
         good = _resp([{"text": "SO-2024-0012 is overdue."}])
         router, calls = self._router([call, bad, good])
@@ -209,6 +234,20 @@ class TestFiguresMustMatchToTheirPrecision(unittest.TestCase):
         self.assertEqual(_flagged("Gross profit margin is 0.25%"), ["0.25%"])
         self.assertEqual(_flagged("Tolerance of 0.25% is typical for this alloy", tools_used=False), [])
 
+    def test_a_list_of_numbers_is_not_a_figure_but_a_figure_before_a_comma_is_checked(self):
+        """Review: "weeks 48,49,50" was read as 484,950 and flagged; a figure followed by a comma was not checked at all."""
+        self.assertEqual(_flagged("Spend in weeks 48,49,50 was ₹11,202,426.51"), [])
+        self.assertEqual(_flagged("PO cost 11,202,462.51, logistics 1,283,766.95"), ["11,202,462.51"])
+
+    def test_a_division_the_answer_writes_out_is_checked(self):
+        """On prod 'Average PO Value: ₹2,17,003.40 (₹7,22,62,132.53 total PO value / 333 POs)' was flagged though the division is exact."""
+        ev = json.dumps({"total_po_value": 72262132.53, "po_count": 333})
+        self.assertEqual(_flagged("Average PO Value: ₹2,17,003.40 (₹7,22,62,132.53 total PO value / 333 POs)", ev), [])
+        self.assertEqual(_flagged("Average: ₹2,17,003.40 (₹7,22,62,132.53 ÷ 333)", ev), [])
+        self.assertEqual(_flagged("Average PO Value: ₹2,17,003.41 (₹7,22,62,132.53 total PO value / 333 POs)", ev), ["₹2,17,003.41"])
+        self.assertEqual(_flagged("Average PO Value: ₹2,17,003.40 (₹7,22,62,132.53 / 332 POs)", ev), ["₹2,17,003.40"])  # 332 was not returned
+        self.assertEqual(_flagged("Average PO Value: ₹2,17,003.40", ev), ["₹2,17,003.40"])  # a division not shown is not guessed
+
     def test_a_percentage_above_a_thousand_is_read_whole(self):
         """On prod the sales conversion ratio 1,046.79% was read as 046.79% and wrongly flagged, adding a 'could not match' note."""
         ev = json.dumps({"sales_conversion": {"summary": {"quote_to_order_ratio_ex_tax": 1046.79}}})
@@ -258,8 +297,8 @@ class TestRouterFigureRepair(unittest.TestCase):
         call = _resp([{"toolUse": {"toolUseId": "a", "name": "get_customer_order_rankings", "input": {}}}], "tool_use")
         bad = _resp([{"text": "External process cost: ₹1,470,000,530.00."}])
         res, calls = self._run([call, bad, bad])
-        self.assertIn("1,470,000,530.00", res.text)
-        self.assertIn("could not match ₹1,470,000,530.00", res.text)
+        self.assertIn("External process cost: ₹1,47,00,00,530.00", res.text)
+        self.assertIn("could not match ₹1,47,00,00,530.00", res.text)  # the note quotes it as the answer shows it
         self.assertEqual(len(calls), 3)
 
     def test_correct_figures_cost_no_extra_call_and_get_no_note(self):

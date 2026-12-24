@@ -1,5 +1,6 @@
 import logging
 import re
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 from config import settings
 from core.db import db_manager, serialize_mongo
@@ -212,11 +213,62 @@ def get_mes_production_and_wip_summary(
         return _mes_error_response("get_mes_production_and_wip_summary", e, db_name)
 
 
+def customer_by_code(codes: List[Dict[str, Any]]) -> Dict[str, str]:
+    """Project code -> customer name, falling back to the 'Customer:' line of its notes."""
+    out: Dict[str, str] = {}
+    for d in codes:
+        m = re.search(r"^Customer:[ \t]*(.+)$", d.get("notes") or "", re.M)
+        name = re.sub(r"\s+", " ", str(d.get("customer") or (m.group(1) if m else ""))).strip()
+        if name:
+            out[d["code"]] = name
+    return out
+
+
+def account_from_project_code(code: str) -> str:
+    """Project codes are '<serial><account>', e.g. 885BA -> BA."""
+    m = re.fullmatch(r"\d*(.+)", code or "")
+    return (m.group(1) if m else code or "Unknown").upper()
+
+
+def ncr_project_code(ncr: Dict[str, Any]) -> Optional[str]:
+    """The MES project code an NCR was raised against: its job key before the dash (904AG-1196 -> 904AG), else the code
+    leading its external job reference (106TF26121 - Cover block -> 106TF)."""
+    key = ncr.get("jobKey") or ""
+    if key:
+        return key.split("-")[0].upper()
+    m = re.match(r"\s*(\d+[A-Za-z]+)", ncr.get("externalJobRef") or "")
+    return m.group(1).upper() if m else None
+
+
+def ncrs_by_account(ncrs: List[Dict[str, Any]], codes: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """NCR count per account (the letters of the project code, as GP Analysis by Account groups jobs), most first, with the
+    customer names recorded on its project codes and the count per code."""
+    customers = customer_by_code(codes)
+    groups: Dict[str, Dict[str, Any]] = {}
+    for n in ncrs:
+        code = ncr_project_code(n)
+        name = account_from_project_code(code) if code else "no project recorded"
+        g = groups.setdefault(name, {"account": name, "ncrs": 0, "customers": set(), "project_codes": {}})
+        g["ncrs"] += 1
+        if code:
+            g["project_codes"][code] = g["project_codes"].get(code, 0) + 1
+            if code in customers:
+                g["customers"].add(customers[code])
+    return [{**g, "customers": sorted(g["customers"])} for g in sorted(groups.values(), key=lambda g: (-g["ncrs"], g["account"]))]
+
+
+def _count_by(coll: Any, match: Dict[str, Any], field: str, label: str) -> Dict[str, int]:
+    """Count of the matching records per value of a field, largest first; a missing value is 'no <label> recorded'."""
+    rows = coll.aggregate([{"$match": match}, {"$group": {"_id": f"${field}", "n": {"$sum": 1}}}, {"$sort": {"n": -1, "_id": 1}}])
+    return {str(r["_id"]) if r["_id"] not in (None, "") else f"no {label} recorded": r["n"] for r in rows}
+
+
 def get_mes_quality_and_ncr_insights(
     search_query: Optional[str] = None,
     status: Optional[str] = None,
     severity: Optional[str] = None,
     limit: int = 15,
+    year: Optional[int] = None,
 ) -> Dict[str, Any]:
     """
     Retrieve shop-floor quality control data: NCRs (`pl_ncrs`), CAPAs (`pl_capas`),
@@ -226,12 +278,14 @@ def get_mes_quality_and_ncr_insights(
 
     Args:
         search_query: Optional keyword matching part number, defect text, NCR/CAPA number, or root cause.
-        status: Optional NCR status filter (e.g. 'open', 'closed').
+        status: Optional NCR status filter (e.g. 'open', 'closed'), only when the question names a status.
         severity: Optional severity filter (e.g. 'Critical', 'Major', 'Minor').
         limit: Max NCR/CAPA items to return per list (default 15, max 40).
+        year: Optional calendar year of the NCR reported date, for 'this year' questions.
 
     Returns:
-        Structured NCR counts, CAPA corrective actions, and inspection summary.
+        NCR counts (all by status; matching ones by category, disposition and customer account), matching NCRs newest
+        first, CAPAs, inspections.
     """
     db_name: Optional[str] = None
     try:
@@ -248,6 +302,8 @@ def get_mes_quality_and_ncr_insights(
             sev_reg = {"$regex": re.escape(severity.strip()), "$options": "i"}
             ncr_filter["severity"] = sev_reg
             capa_filter["severity"] = sev_reg
+        if year:
+            ncr_filter["reportedDate"] = {"$gte": datetime(int(year), 1, 1), "$lt": datetime(int(year) + 1, 1, 1)}
         if search_query and search_query.strip():
             q_reg = {"$regex": re.escape(search_query.strip()), "$options": "i"}
             ref = _ORDER_REF.match(search_query.strip())
@@ -274,7 +330,7 @@ def get_mes_quality_and_ncr_insights(
             db["pl_ncrs"].find(
                 ncr_filter,
                 {
-                    "_id": 0, "ncrNumber": 1, "source": 1, "externalJobRef": 1,
+                    "_id": 0, "ncrNumber": 1, "source": 1, "jobKey": 1, "externalJobRef": 1,
                     "extPartNumber": 1, "extPartName": 1, "eventType": 1,
                     "defect": 1, "severity": 1, "status": 1, "disposition": 1,
                     "quantityAffected": 1, "rootCause": 1, "reportedDate": 1, "dueDate": 1,
@@ -290,6 +346,8 @@ def get_mes_quality_and_ncr_insights(
         for d in ncr_docs:  # names instead of ids; None when the record has no owner, so the model cannot guess one
             d["owner"] = people.get(d.pop("ownerId", None))
             d["raised_by"] = people.get(d.pop("createdById", None))
+            d["project_code"] = ncr_project_code(d)
+            d["account"] = account_from_project_code(d["project_code"]) if d["project_code"] else None
         capa_docs = list(
             db["pl_capas"].find(
                 capa_filter,
@@ -317,6 +375,9 @@ def get_mes_quality_and_ncr_insights(
             for d in db["pl_ncrs"].find({"closedDate": {"$type": "date"}, "reportedDate": {"$type": "date"}}, {"closedDate": 1, "reportedDate": 1})
             if d["closedDate"] >= d["reportedDate"]
         ]
+        matching = list(db["pl_ncrs"].find(ncr_filter, {"jobKey": 1, "externalJobRef": 1}))
+        code_ids = sorted({c for c in map(ncr_project_code, matching) if c})
+        codes = list(db["pl_project_codes"].find({"code": {"$in": code_ids}}, {"code": 1, "customer": 1, "notes": 1}))
         return serialize_mongo({
             "instance": settings.INSTANCE_NAME,
             "source_database": "MES",
@@ -326,8 +387,15 @@ def get_mes_quality_and_ncr_insights(
             "closed_ncrs_measured": len(closed_days),
             "note": "all_ncrs_by_status counts the whole register and ignores the filters above; ncr_total_matching applies them. "
                     "Never say there are no open NCRs because a filtered search matched nothing: use all_ncrs_by_status. "
-                    "An NCR's owner and raised_by are given by name; when owner is null the NCR has no owner recorded: say so, never guess one.",
+                    "For the most common causes give matching_ncrs_by_category with the counts, and quote the root cause text of "
+                    "the listed NCRs; an NCR without a disposition has not been dispositioned yet. "
+                    "An NCR's owner and raised_by are given by name; when owner is null the NCR has no owner recorded: say so, never guess one. "
+                    "For which customer has the most NCRs give matching_ncrs_by_account: the account is the letters of the "
+                    "project code (as GP Analysis by Account groups jobs), with the customer names recorded on its project codes.",
             "ncr_total_matching": db["pl_ncrs"].count_documents(ncr_filter),
+            "matching_ncrs_by_category": _count_by(db["pl_ncrs"], ncr_filter, "eventType", "category"),
+            "matching_ncrs_by_disposition": _count_by(db["pl_ncrs"], ncr_filter, "disposition", "disposition"),
+            "matching_ncrs_by_account": ncrs_by_account(matching, codes),
             "ncrs": ncr_docs,
             "capa_total_matching": db["pl_capas"].count_documents(capa_filter),
             "capas": capa_docs,

@@ -11,7 +11,7 @@
 | ID | File / Subsystem | Issue Description | Severity | Status |
 | :--- | :--- | :--- | :---: | :---: |
 | **SEC-01** | `api/v1/conversations.py` | BOLA/IDOR: `get_conversation` missing auth; `rename`, `delete`, and `list/create ?user_id=` overrides not strictly scoped. | Critical (P0) | **DONE (Verified)** |
-| **SEC-02** | `api/v1/chat.py` | Zero authentication on `/chat` and `/chat/stream`; open public `/stream/test`; unprotected `/knowledge` routes. | Critical (P0) | **DONE (Verified)** |
+| **SEC-02** | `api/v1/chat.py` | Zero authentication on `/chat` and `/chat/stream`; open public `/stream/test`; unprotected `/knowledge` routes. The `/chat` endpoints were later removed (PLSW-139). | Critical (P0) | **DONE (Verified)** |
 | **SEC-03** | `services/analytics_tools.py` | Potential credential leakage (`password`, `salt`, `resetPasswordToken`) in `query_database_records`. | Critical (P0) | **DONE (Verified)** |
 | **SEC-04** | `server.py` | CORS wildcard `allow_origins=["*"]` with `allow_credentials=True`. | Critical (P0) | **DONE (Verified)** |
 | **SEC-05** | `api/deps.py`, `config.py` | Unverified JWT HMAC signature, missing role default elevation, hardcoded `GEMINI_API_KEY` default, `exp` validation. | Critical (P0) | **DONE (Verified)** |
