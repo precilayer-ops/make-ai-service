@@ -42,6 +42,21 @@ class InspectionReport(unittest.TestCase):
         self.assertIn("inspector_note", get_inspection_report(inspector="zzzznobody"))
         self.assertEqual(get_inspection_report(inspector="zzzznobody")["total"], 0)
 
+    def test_a_filter_that_matches_nothing_says_how_many_there_are_without_it(self):
+        # The chat once said there were no inspections at all after a filtered search found none.
+        r = get_inspection_report(job="NO-SUCH-JOB-999")
+        self.assertEqual(r["total"], 0)
+        self.assertIn(f"{_db()['qualityinspections'].count_documents({'deletedAt': None})} inspections exist", r["no_match_note"])
+        self.assertNotIn("no_match_note", get_inspection_report(limit=1))
+
+    def test_receiving_inspections_name_their_supplier(self):
+        want = _db()["qualityinspections"].find_one({"deletedAt": None, "inspectionType": "receiving", "supplierName": {"$nin": [None, ""]}})
+        if not want:
+            self.skipTest("no receiving inspection with a supplier")
+        got = [i for i in get_inspection_report(job=want["jobKey"], inspection_type="receiving", limit=50)["inspections"]
+               if want["inspectionNumber"].startswith(i["inspection"])]
+        self.assertEqual(got[0]["supplier"], want["supplierName"])
+
     def test_the_quality_summary_no_longer_counts_archived_inspections(self):
         from services.mes_tools import get_mes_quality_and_ncr_insights
         q = _db()["qualityinspections"]
@@ -76,6 +91,20 @@ class RawMaterialReport(unittest.TestCase):
         self.assertEqual(r["matching_stock_records"], c.count_documents({"status": "In Stock", "$or": [{"material": {"$regex": "6061", "$options": "i"}}, {"grade": {"$regex": "6061", "$options": "i"}}, {"stockId": {"$regex": "6061", "$options": "i"}}, {"heatNumber": {"$regex": "6061", "$options": "i"}}, {"lotNumber": {"$regex": "6061", "$options": "i"}}, {"batchNumber": {"$regex": "6061", "$options": "i"}}, {"materialCertNo": {"$regex": "6061", "$options": "i"}}, {"supplier": {"$regex": "6061", "$options": "i"}}, {"poNumber": {"$regex": "6061", "$options": "i"}}, {"rack": {"$regex": "6061", "$options": "i"}}, {"location": {"$regex": "6061", "$options": "i"}}, {"invoiceNumber": {"$regex": "6061", "$options": "i"}}]}))
         self.assertTrue(all(s["status"] == "In Stock" for s in r["stock"]))
         self.assertEqual(get_raw_material_report(job="NO-SUCH-JOB-999")["matching_stock_records"], 0)
+
+    def test_movements_in_a_period_are_the_receipts_and_issues_mes_records(self):
+        from services.shopfloor_reports import parse_period
+        start, end, _ = parse_period("last 30 days")
+        docs = list(_db()["pl_raw_materials"].find({}, {"receivedDate": 1, "withdrawals": 1, "parentStockId": 1, "returnedAt": 1}))
+        m = get_raw_material_report(period="last 30 days", limit=50)["movements"]
+        within = lambda t: bool(t) and start <= t < end  # noqa: E731
+        self.assertEqual(m["received_count"], sum(1 for d in docs if not d.get("parentStockId") and within(d.get("receivedDate"))))
+        self.assertEqual(m["returned_to_supplier_count"], sum(1 for d in docs if within(d.get("returnedAt"))))
+        self.assertEqual(m["issued_count"], sum(1 for d in docs for w in d.get("withdrawals") or [] if within(w.get("date"))))
+        self.assertEqual(len(m["issued"]), min(m["issued_count"], 50))
+        dates = [w["date"] for w in m["issued"]]
+        self.assertEqual(dates, sorted(dates, reverse=True))
+        self.assertNotIn("movements", get_raw_material_report(limit=1))
 
 
 if __name__ == "__main__":

@@ -15,7 +15,7 @@ _NC = re.compile(r"\b(nc program|nc code|g-?code|gcode|setup sheet|cam setup|pos
 _NC_BRAND = re.compile(r"\b(haas|fanuc)\b", _I)
 _DATA = re.compile(
     r"\b(how many|total|top \d+|count of|average|overdue|revenue|turnover|sales (by|in|for)|list (of )?(all |the )?|"
-    r"which (customers?|suppliers?|vendors?)|wip|downtime|breakdowns?|active jobs?|jobs (are )?(overdue|on hold)|needs? attention|my (next )?(job|jobs|shift|machine|hours|work|tasks?)|what should i (do|work)|scrap|roster|who (is|are|was|were) (on|working|running|absent|off)|anyone (working|clocked)|clock(ed)?[- ]?(in|out)|hours (did|worked|logged)|overtime|reject(ion)? rate|first[- ]pass|pass rate|overdue (pm|maintenance|capas?)|pm (due|plan)|open (pos?|orders?|ncrs?)|win rate|ranking)\b", _I)
+    r"which (customers?|suppliers?|vendors?)|wip|downtime|breakdowns?|active jobs?|jobs (are )?(overdue|on hold)|needs? attention|my (next )?(job|jobs|shift|machine|hours|work|tasks?)|what should i (do|work)|scrap|roster|who (is|are|was|were) (on|working|running|absent|off)|anyone (working|clocked)|clock(ed)?[- ]?(in|out)|hours (did|worked|logged)|overtime|reject(ion)? rate|first[- ]pass|pass rate|overdue (pm|maintenance|capas?)|pm (due|plan)|open (pos?|orders?|ncrs?)|win rate|ranking|ready to (ship|dispatch)|late (pos?|purchase orders?|orders?|jobs?|deliver(y|ies)))\b", _I)
 # A period ("this year", "last month") marks a data question, except in a short follow-up, which keeps the earlier intent.
 _PERIOD = re.compile(r"\b(this|last|current) (year|month|quarter|week)\b", _I)
 _APP = re.compile(
@@ -110,7 +110,9 @@ def followup_note(text: str, earlier_user_texts: List[str]) -> str:
         "\n\nCONVERSATION CONTEXT: the user's latest message is a follow-up. Read it as a continuation of their previous "
         f"question: \"{prev[:300]}\". Keep that same subject (for example the same screen, record type or company) when "
         "you answer and when you build any search or tool query; do not switch to a broader topic. If the earlier answer "
-        "was wrong or too narrow and the user is clarifying, redo it on the clarified basis."
+        "was wrong or too narrow and the user is clarifying, redo it on the clarified basis. If it asks for a list (such as "
+        "'give list' or 'show them'), list the records the earlier answer counted, with the tool that lists them, not the "
+        "counts or a breakdown again."
     )
 
 
