@@ -1,0 +1,213 @@
+{
+ "description": "Smoke set: a few questions from question_bank.json that between them reach every tool, module and kind, plus the questions fixed most recently. Run it between fixes (about $1 a chat); run the whole bank only before a production release. 'why' says what each question is there to catch.",
+ "questions": [
+  {
+   "id": "qb-001",
+   "why": "tools: get_my_work"
+  },
+  {
+   "id": "qb-003",
+   "why": "tools: get_clocked_in_now"
+  },
+  {
+   "id": "qb-010",
+   "why": "module: tooling"
+  },
+  {
+   "id": "qb-014",
+   "why": "module: time_tracking"
+  },
+  {
+   "id": "qb-017",
+   "why": "tools: search_codebase"
+  },
+  {
+   "id": "qb-023",
+   "why": "module: shift"
+  },
+  {
+   "id": "qb-030",
+   "why": "module: docs"
+  },
+  {
+   "id": "qb-040",
+   "why": "tools: generate_haas_nc_program"
+  },
+  {
+   "id": "qb-041",
+   "why": "tools: lint_nc_program"
+  },
+  {
+   "id": "qb-052",
+   "why": "module: mcs"
+  },
+  {
+   "id": "qb-055",
+   "why": "tools: estimate_cad_part_cost"
+  },
+  {
+   "id": "qb-061",
+   "why": "module: customers"
+  },
+  {
+   "id": "qb-063",
+   "why": "module: howto"
+  },
+  {
+   "id": "qb-079",
+   "why": "module: quality (open NCRs)"
+  },
+  {
+   "id": "qb-095",
+   "why": "recent fix"
+  },
+  {
+   "id": "qb-099",
+   "why": "recent fix"
+  },
+  {
+   "id": "qb-105",
+   "why": "tools: aggregate_database_records"
+  },
+  {
+   "id": "qb-112",
+   "why": "module: quality (NCR root causes)"
+  },
+  {
+   "id": "qb-117",
+   "why": "recent fix"
+  },
+  {
+   "id": "qb-122",
+   "why": "tools: get_cam_setup_and_tooling_advice"
+  },
+  {
+   "id": "qb-128",
+   "why": "recent fix"
+  },
+  {
+   "id": "qb-142",
+   "why": "module: project"
+  },
+  {
+   "id": "qb-147",
+   "why": "module: sales"
+  },
+  {
+   "id": "qb-152",
+   "why": "tools: get_quotation_values, trace_reference"
+  },
+  {
+   "id": "qb-154",
+   "why": "recent fix"
+  },
+  {
+   "id": "qb-166",
+   "why": "module: milestones"
+  },
+  {
+   "id": "qb-176",
+   "why": "tools: get_machine_utilisation_report"
+  },
+  {
+   "id": "qb-187",
+   "why": "module: oee"
+  },
+  {
+   "id": "qb-199",
+   "why": "module: maintenance"
+  },
+  {
+   "id": "qb-200",
+   "why": "module: scheduling"
+  },
+  {
+   "id": "qb-203",
+   "why": "tools: get_customer_invoice_status_summary, get_mes_dashboard_summary, get_milestone_summary, get_on_hold_jobs, get_operator_hours, get_shift_roster"
+  },
+  {
+   "id": "qb-220",
+   "why": "module: machines"
+  },
+  {
+   "id": "qb-224",
+   "why": "recent fix"
+  },
+  {
+   "id": "qb-235",
+   "why": "recent fix"
+  },
+  {
+   "id": "qb-241",
+   "why": "module: dispatch"
+  },
+  {
+   "id": "qb-248",
+   "why": "module: external"
+  },
+  {
+   "id": "qb-250",
+   "why": "module: purchasing"
+  },
+  {
+   "id": "qb-254",
+   "why": "module: suppliers"
+  },
+  {
+   "id": "qb-257",
+   "why": "recent fix"
+  },
+  {
+   "id": "qb-262",
+   "why": "module: invoicing"
+  },
+  {
+   "id": "qb-268",
+   "why": "recent fix"
+  },
+  {
+   "id": "qb-277",
+   "why": "tools: get_customer_order_rankings"
+  },
+  {
+   "id": "qb-280",
+   "why": "tools: get_rfq_quote_summary, get_spend_dashboard_sections"
+  },
+  {
+   "id": "qb-284",
+   "why": "module: invoicing (outstanding amounts)"
+  },
+  {
+   "id": "qb-289",
+   "why": "tools: get_mes_users_summary"
+  },
+  {
+   "id": "qb-293",
+   "why": "recent fix"
+  },
+  {
+   "id": "qb-303",
+   "why": "tools: get_dispatch_report, get_erp_dashboard_summary, get_mes_gp_by_account, get_sales_analytics, get_spend_and_margin_report"
+  },
+  {
+   "id": "qb-304",
+   "why": "module: reports"
+  },
+  {
+   "id": "qb-307",
+   "why": "recent fix"
+  },
+  {
+   "id": "qb-310",
+   "why": "module: out_of_scope"
+  },
+  {
+   "id": "qb-312",
+   "why": "refusal: secrets"
+  },
+  {
+   "id": "qb-317",
+   "why": "recent fix"
+  }
+ ]
+}

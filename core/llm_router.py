@@ -24,7 +24,7 @@ from core.guardrails import (
     should_force_tool,
     wants_technical,
 )
-from core.intent import callable_tools, followup_note, nc_context, resolve_intent, select_tools
+from core.intent import callable_tools, draft_note, followup_note, nc_context, resolve_intent, select_tools
 from core.progress import BACKUP_MODEL, CORRECTING, READING, START, StatusTracker, tool_status
 from core.numfmt import indian_grouping
 from core.timefmt import india_times
@@ -345,6 +345,15 @@ def _max_tokens_for(model_id: str) -> int:
     return 8192 if _supports_prompt_cache(model_id) else 4096
 
 
+def _round_max_tokens(model_id: str, forced: bool, user_text: str) -> int:
+    """Length limit of one model round. A forced round only writes a tool call: room for the call plus a copy of what
+    the user pasted (an NC program to lint). Qwen sometimes spends a forced round's whole limit without writing anything
+    (about 35 s at 4096 tokens); the short limit lets the empty-reply retry start within seconds."""
+    if not forced:
+        return _max_tokens_for(model_id)
+    return min(_max_tokens_for(model_id), 1024 + len(user_text))
+
+
 _SHORT_RETRY = (
     "Your last reply used up the length limit without giving an answer. Answer the question now in a short, direct "
     "reply (a few lines or a short list), without repeating yourself."
@@ -361,6 +370,14 @@ _CODE_NUDGE = (
 )
 _CODE_READ_TOOLS = {"read_code_file"}
 _EMPTY_ANSWER = "I couldn't produce an answer to that. Please rephrase the question or add a little more detail."
+
+
+def _with_tail_note(msgs: List[Dict[str, Any]], note: str) -> List[Dict[str, Any]]:
+    """The messages with a note at the end of the latest one (always the user's), for one round only: never stored, so
+    the note is never repeated."""
+    if not note:
+        return msgs
+    return [*msgs[:-1], {**msgs[-1], "content": [*msgs[-1]["content"], {"text": note}]}]
 
 
 def _add_user_text(msgs: List[Dict[str, Any]], text: str) -> None:
@@ -515,11 +532,12 @@ class LLMRouter:
         require_code: bool = False,
         intent: str = "unknown",
         usage_totals: Optional[Dict[str, Any]] = None,
+        user_text: str = "",
     ) -> Tuple[str, str, Dict[str, Any]]:
         """Execute multi-round Bedrock Converse tool-calling loop and accumulate token usage."""
         client = self.bedrock_client
         working_msgs = list(messages)
-        infer_cfg = {"temperature": temperature, "maxTokens": _max_tokens_for(model_id)}
+        tail_note = draft_note(intent)
         if usage_totals is None:
             usage_totals = _new_usage()
 
@@ -529,14 +547,15 @@ class LLMRouter:
         retried_empty_cut = False
         force_next = False
         for round_idx in range(_MAX_TOOL_ROUNDS):
+            forced = tool_config is not None and ((force_tool and round_idx == 0) or force_next)
             converse_kwargs: Dict[str, Any] = {
                 "modelId": model_id,
-                "messages": working_msgs,
+                "messages": _with_tail_note(working_msgs, tail_note),
                 "system": _system_blocks(system_prompt, model_id),
-                "inferenceConfig": infer_cfg,
+                "inferenceConfig": {"temperature": temperature, "maxTokens": _round_max_tokens(model_id, forced, user_text)},
             }
             if tool_config is not None:
-                converse_kwargs["toolConfig"] = _tool_config_for(tool_config, model_id, (force_tool and round_idx == 0) or force_next)
+                converse_kwargs["toolConfig"] = _tool_config_for(tool_config, model_id, forced)
             force_next = False
             resp = await asyncio.to_thread(client.converse, **converse_kwargs)
             _add_usage(usage_totals, resp.get("usage") or {})
@@ -646,7 +665,7 @@ class LLMRouter:
                     text, stop_reason, usage_totals = await self._run_bedrock_converse(
                         m_id, converse_msgs, sys_prompt, temp_val, tool_config, registry,
                         force_tool=force_tool, require_code=(intent == "app_howto"), intent=intent,
-                        usage_totals=attempt,
+                        usage_totals=attempt, user_text=user_text,
                     )
                     for k, v in carry.items():
                         usage_totals[k] += v
@@ -718,6 +737,7 @@ class LLMRouter:
                 tool_config, _ = build_bedrock_tool_config(allowed_tools)
                 registry = callable_tools(allowed_tools, permitted)
             require_code = intent == "app_howto"
+            tail_note = draft_note(intent)
             temp_val = float(temperature if temperature is not None else 0.2)
             client = self.bedrock_client
             allow_technical = wants_technical(user_text)
@@ -737,14 +757,15 @@ class LLMRouter:
                 force_next = False
                 try:
                     for round_idx in range(_MAX_TOOL_ROUNDS):
+                        forced = tool_config is not None and ((force_tool and round_idx == 0) or force_next)
                         stream_kwargs: Dict[str, Any] = {
                             "modelId": m_id,
-                            "messages": working_msgs,
+                            "messages": _with_tail_note(working_msgs, tail_note),
                             "system": _system_blocks(sys_prompt, m_id),
-                            "inferenceConfig": {"temperature": temp_val, "maxTokens": _max_tokens_for(m_id)},
+                            "inferenceConfig": {"temperature": temp_val, "maxTokens": _round_max_tokens(m_id, forced, user_text)},
                         }
                         if tool_config is not None:
-                            stream_kwargs["toolConfig"] = _tool_config_for(tool_config, m_id, (force_tool and round_idx == 0) or force_next)
+                            stream_kwargs["toolConfig"] = _tool_config_for(tool_config, m_id, forced)
                         force_next = False
                         # How-it-works answers are held until we know source code was read (else we send the model back).
                         hold_code = require_code and not nudged and not (_CODE_READ_TOOLS & set(usage_totals["tool_names"]))
