@@ -24,7 +24,7 @@ from core.guardrails import (
     should_force_tool,
     wants_technical,
 )
-from core.intent import callable_tools, draft_note, followup_note, nc_context, resolve_intent, select_tools
+from core.intent import callable_tools, challenge_note, draft_note, followup_note, nc_context, resolve_intent, select_tools
 from core.progress import BACKUP_MODEL, CORRECTING, READING, START, StatusTracker, tool_status
 from core.numfmt import indian_grouping
 from core.timefmt import india_times
@@ -372,6 +372,12 @@ _CODE_READ_TOOLS = {"read_code_file"}
 _EMPTY_ANSWER = "I couldn't produce an answer to that. Please rephrase the question or add a little more detail."
 
 
+def _turn_notes(intent: str, user_text: str, msgs: List[Dict[str, Any]]) -> str:
+    """The notes for the end of the latest message: draft or analysis rules, and the rule for a challenged answer."""
+    answered_before = any(m.get("role") == "assistant" for m in msgs)
+    return "\n\n".join(n for n in (draft_note(intent, user_text), challenge_note(user_text, answered_before)) if n)
+
+
 def _with_tail_note(msgs: List[Dict[str, Any]], note: str) -> List[Dict[str, Any]]:
     """The messages with a note at the end of the latest one (always the user's), for one round only: never stored, so
     the note is never repeated."""
@@ -537,7 +543,7 @@ class LLMRouter:
         """Execute multi-round Bedrock Converse tool-calling loop and accumulate token usage."""
         client = self.bedrock_client
         working_msgs = list(messages)
-        tail_note = draft_note(intent, user_text)
+        tail_note = _turn_notes(intent, user_text, messages)
         if usage_totals is None:
             usage_totals = _new_usage()
 
@@ -737,7 +743,7 @@ class LLMRouter:
                 tool_config, _ = build_bedrock_tool_config(allowed_tools)
                 registry = callable_tools(allowed_tools, permitted)
             require_code = intent == "app_howto"
-            tail_note = draft_note(intent, user_text)
+            tail_note = _turn_notes(intent, user_text, converse_msgs)
             temp_val = float(temperature if temperature is not None else 0.2)
             client = self.bedrock_client
             allow_technical = wants_technical(user_text)

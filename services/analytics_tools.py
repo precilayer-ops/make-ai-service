@@ -1,10 +1,10 @@
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 import json
 import logging
 import re
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 from bson import ObjectId
 from config import settings
 from core.db import db_manager, serialize_mongo
@@ -209,6 +209,54 @@ def classify_sales_orders(orders: List[Dict[str, Any]]) -> Dict[str, List[Dict[s
     return cards
 
 
+def count_by_name(items: List[Dict[str, Any]], name_of: Callable[[Dict[str, Any]], Optional[str]], top: int = 20,
+                  person_of: Optional[Callable[[Dict[str, Any]], Optional[str]]] = None) -> Dict[str, Any]:
+    """How many of the items each customer or supplier has, most first: the per-customer counts a page's card list would
+    give if grouped. The model's own queries could not do this: a card is a rule (Cancelled is also 45 days without an
+    update), not a field, and the customer is two lookups away. With person_of, each count also names the people (the
+    buyers of a customer company), so an answer does not mix up the company and a person."""
+    counts = Counter(name_of(i) or "Not recorded" for i in items)
+    people: Dict[str, set] = defaultdict(set)
+    if person_of:
+        for i in items:
+            if person_of(i):
+                people[name_of(i) or "Not recorded"].add(person_of(i))
+    return {"total": len(items), "names": len(counts),
+            "counts": [{"name": n, "count": c, **({"people": sorted(people[n])} if person_of else {})} for n, c in counts.most_common(top)]}
+
+
+def customer_names(db, user_ids: List[Any]) -> Dict[Any, Tuple[Optional[str], Optional[str]]]:
+    """Each MAKE buyer's (customer, person) for counting by customer: the customer is the company name, or the person's
+    name when there is no company."""
+    users = list(db["users"].find({"_id": {"$in": list({u for u in user_ids if u})}},
+                                  {"firstName": 1, "lastName": 1, "email": 1, "companySiteId": 1}))
+    companies = {c["_id"]: c.get("companyName") for c in db["companies"].find(
+        {"_id": {"$in": [u.get("companySiteId") for u in users if u.get("companySiteId")]}}, {"companyName": 1})}
+    out: Dict[Any, Tuple[Optional[str], Optional[str]]] = {}
+    for u in users:
+        person = " ".join(filter(None, (u.get("firstName"), u.get("lastName")))) or u.get("email")
+        out[u["_id"]] = (companies.get(u.get("companySiteId")) or person, person)
+    return out
+
+
+def count_by_customer(db, items: List[Dict[str, Any]], card: str) -> Dict[str, Any]:
+    """The by_customer block of a MAKE page tool: the items on one card counted per customer company, with its buyers."""
+    names = customer_names(db, [i.get("userId") for i in items])
+    return {"card": card, **count_by_name(items, lambda i: names.get(i.get("userId"), (None, None))[0],
+                                          person_of=lambda i: names.get(i.get("userId"), (None, None))[1])}
+
+
+def pick_card(asked: Optional[str], cards: Dict[str, Any], aliases: Optional[Dict[str, str]] = None) -> Tuple[Optional[str], Optional[str]]:
+    """The card key for a card name the model gave ('Cancelled', 'in progress', 'open'), or an error naming the cards."""
+    if not asked or not str(asked).strip():
+        return None, None
+    key = re.sub(r"[\s-]+", "_", str(asked).strip().lower())
+    key = (aliases or {}).get(key, key)
+    if key in cards:
+        return key, None
+    return None, f"Unknown card '{asked}'. Cards: {', '.join(k for k in cards)}."
+
+
 def _latest_per_ref(quotes: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Only the highest version of each quotation reference, as the Quotations page counts."""
     by_ref: Dict[Any, List[Dict[str, Any]]] = {}
@@ -320,21 +368,28 @@ def quotations_on_no_card(quotes: List[Dict[str, Any]], now: datetime, sample: i
     }
 
 
-def get_sales_order_status_summary(year: Optional[int] = None, limit: int = 25) -> Dict[str, Any]:
+def get_sales_order_status_summary(year: Optional[int] = None, limit: int = 25, list_card: Optional[str] = None,
+                                   count_by_customer_on: Optional[str] = None) -> Dict[str, Any]:
     """
     The card counts of the admin Sales Orders page and Quotations page, with exactly the rules those pages use.
     Use this when asked how many orders are in progress, on hold, shipped, delivered, invoiced, completed, cancelled or
-    have open issues, how many quotations are draft, ready to order, completed or cancelled, or to list shipped orders.
+    have open issues, how many quotations are draft, ready to order, completed or cancelled, to list shipped orders, or
+    to list the orders on any Sales Orders card (pass list_card, for example 'in_progress' for open orders), or which
+    customers have the most orders on a card (pass count_by_customer_on, for example 'cancelled' or 'hold').
     These are the figures people see on those two screens (all time unless a year is given). Shipped orders have already
     shipped: for what is ready to ship use get_mes_production_and_wip_summary with status 'Ready to Dispatch', and for a
     list of quotations with their customers and values use get_quotation_values.
 
     Args:
         year: Optional calendar year (orders by creation date, quotations by quotation date). Omit for all time, like the pages.
-        limit: Maximum number of shipped orders to list (default 25).
+        limit: Maximum number of orders to list (default 25, max 50).
+        list_card: Optional Sales Orders card whose orders to list: all, in_progress, hold, shipped, delivered, invoiced,
+            completed, issues or cancelled. 'open' means in_progress.
+        count_by_customer_on: Optional Sales Orders card (same names) whose orders to count per customer, most first.
 
     Returns:
-        sales_orders_page and quotations_page card counts, the rule behind each, and the shipped orders.
+        sales_orders_page and quotations_page card counts, the rule behind each, the shipped orders, and the orders on
+        list_card when one is given.
     """
     try:
         db = get_analytics_db()
@@ -360,7 +415,25 @@ def get_sales_order_status_summary(year: Optional[int] = None, limit: int = 25) 
             "price1": 1, "price2": 1, "price3": 1, "isManualReviewRequiredAutomatedProcess": 1, "stManualPrice": 1,
         }))
         cap = min(max(int(limit or 25), 1), 50)
+        aliases = {"open": "in_progress", "on_hold": "hold"}
+        card, err = pick_card(list_card, cards, aliases)
+        count_card, count_err = pick_card(count_by_customer_on, cards, aliases)
+        if err or count_err:
+            return {"error": err or count_err}
+        listing = {}
+        if count_card:
+            listing["by_customer"] = count_by_customer(db, cards[count_card], count_card)
+        if card:
+            def buyer(o: Dict[str, Any]) -> str:
+                return " ".join(filter(None, (o["buyer"][0].get("firstName"), o["buyer"][0].get("lastName"))))
+
+            listing = {"listed_card": {
+                "card": card, "count": len(cards[card]), "listed": min(cap, len(cards[card])),
+                "orders": [{"order_ref": o.get("RefId"), "customer": buyer(o), "customer_po": o.get("purchaseOrderNumber"),
+                            "created": o.get("createdAt")} for o in cards[card][:cap]],
+            }}
         return {
+            **listing,
             "instance": settings.INSTANCE_NAME,
             "scope": str(int(year)) if year else "all time",
             "sales_orders_page": {k: len(v) for k, v in cards.items()},
@@ -392,17 +465,21 @@ def get_sales_order_status_summary(year: Optional[int] = None, limit: int = 25) 
 _DELIVERY_OPTIONS = {"rapid": 1, "standard": 2, "economy": 3}
 
 
-def get_quotation_values(year: Optional[int] = None, option: str = "rapid", limit: int = 10) -> Dict[str, Any]:
+def get_quotation_values(year: Optional[int] = None, option: str = "rapid", limit: int = 10,
+                         count_by_customer_on: Optional[str] = None) -> Dict[str, Any]:
     """
     Lists the quotations, each with its customer, company, date, card and value, ranked by value, with the totals the admin
     Quotations page shows for its three delivery options (RAPID, STANDARD, ECONOMY): parts at that option's price times quantity, plus shipping, certification and tax. Use this when
     asked which quotation has the highest value, for the largest or top quotations by value, for a list of quotations
-    with their customers and values, or for a quotation's overall value.
+    with their customers and values, or for a quotation's overall value. For which customers have the most quotations on a
+    card (most cancelled, most completed, most waiting), pass count_by_customer_on.
 
     Args:
         year: Optional calendar year of the quotation date. Omit for all time, like the page.
         option: The delivery option to rank by: 'rapid' (default; the page's Organization Currency column), 'standard' or 'economy'.
         limit: How many quotations to list, highest first (default 10, max 50).
+        count_by_customer_on: Optional Quotations page card whose quotations to count per customer, most first: all, draft,
+            unlogged_draft, ready_to_order, target_cost_requested, target_cost_received, completed or cancelled.
 
     Returns:
         The quotations on the page's All card (latest version of each), highest first, each with its three option totals
@@ -415,6 +492,17 @@ def get_quotation_values(year: Optional[int] = None, option: str = "rapid", limi
         if year:
             match["quoteCreatedAt"] = {"$gte": datetime(int(year), 1, 1), "$lt": datetime(int(year) + 1, 1, 1)}
         cards = _quotation_cards(list(db["quotes"].find(match)), datetime.utcnow())
+        count_card, err = pick_card(count_by_customer_on, {"all": 0, "draft": 0, "unlogged_draft": 0, "ready_to_order": 0,
+                                                           "target_cost_requested": 0, "target_cost_received": 0, "completed": 0,
+                                                           "cancelled": 0}, {"ready": "ready_to_order", "lost": "cancelled"})
+        if err:
+            return {"error": err}
+        by_customer = {}
+        if count_card:
+            on_card = _latest_per_ref(cards[{"all": "every", "unlogged_draft": "unlogged", "ready_to_order": "ready",
+                                             "target_cost_requested": "requested", "target_cost_received": "received"}
+                                            .get(count_card, count_card)])
+            by_customer = {"by_customer": count_by_customer(db, on_card, count_card)}
         card_of: Dict[int, str] = {}
         for key, label in (("completed", "Completed (became an order)"), ("cancelled", "Cancelled"), ("ready", "Ready to order"),
                            ("received", "Target cost received"), ("requested", "Target cost requested"), ("draft", "Draft")):
@@ -462,6 +550,7 @@ def get_quotation_values(year: Optional[int] = None, option: str = "rapid", limi
             "currency": cur["currency"],
             "currency_symbol": cur["currency_symbol"],
             "ranked_by": names[method],
+            **by_customer,
             "quotations_on_page": len(listed),
             "quotations": [row(q) for q in listed[:min(max(int(limit or 10), 1), 50)]],
             **({"highest_on_any_option": {"quotation": best[2].get("RefId"), "option": names[best[1]], "total": best[0]}} if other else {}),
@@ -499,18 +588,22 @@ def outstanding_invoices(invoices: List[Dict[str, Any]]) -> List[Dict[str, Any]]
     return [i for i in invoices if i.get("status") in _ISSUED and not i.get("isPaid")]
 
 
-def get_customer_invoice_status_summary(year: Optional[int] = None, limit: int = 10) -> Dict[str, Any]:
+def get_customer_invoice_status_summary(year: Optional[int] = None, limit: int = 10,
+                                        count_by_customer_on: Optional[str] = None) -> Dict[str, Any]:
     """
     The card counts of the admin Customer Invoices page, with exactly the rules that page uses: all invoices, draft,
     approved, shipment notified, sent (sent and not yet paid) and paid, each with its count and total amount.
     Use this for any question about customer invoices: how many are paid, sent, unpaid, approved or draft, and how
-    much is outstanding or overdue. 'Sent' on that page means sent to the customer and still unpaid. Outstanding is every
+    much is outstanding or overdue, and which customers have the most invoices on a card or outstanding or overdue (pass
+    count_by_customer_on). 'Sent' on that page means sent to the customer and still unpaid. Outstanding is every
     issued invoice (approved, sent or viewed) not yet paid; overdue is outstanding past its due date. All time unless a
     year is given.
 
     Args:
         year: Optional calendar year of the invoice creation date. Omit for all time, like the page.
         limit: Maximum number of outstanding invoices to list with the customer's name (default 10, largest first).
+        count_by_customer_on: Optional card whose invoices to count per customer, most first: all, draft, approved,
+            shipment_notified, sent, paid, outstanding or overdue.
 
     Returns:
         invoices_page: per card the count and total_incl_tax; outstanding and overdue: count and total; the largest of each listed.
@@ -535,6 +628,13 @@ def get_customer_invoice_status_summary(year: Optional[int] = None, limit: int =
         now = datetime.utcnow()
         overdue = [r for r in unpaid if isinstance(r.get("dueDate"), datetime) and r["dueDate"] < now]
         listed_overdue = sorted(overdue, key=lambda r: r["dueDate"])[:cap]
+        groups = {**cards, "outstanding": unpaid, "overdue": overdue}
+        count_card, err = pick_card(count_by_customer_on, groups, {"unpaid": "outstanding"})
+        if err:
+            return {"error": err}
+        by_customer = {}
+        if count_card:
+            by_customer = {"by_customer": count_by_customer(db, groups[count_card], count_card)}
         users = {u["_id"]: u for u in db["users"].find({"_id": {"$in": [r.get("userId") for r in listed + listed_overdue]}}, {"firstName": 1, "lastName": 1})}
 
         def row(r):
@@ -553,6 +653,7 @@ def get_customer_invoice_status_summary(year: Optional[int] = None, limit: int =
             "scope": str(year) if year else "all time",
             "currency": cur.get("currency_symbol", ""),
             "invoices_page": {k: {"count": len(v), "total_incl_tax": total(v)} for k, v in cards.items()},
+            **by_customer,
             "rules": {
                 "sent": "sent to the customer (status sent) and not yet paid",
                 "shipment_notified": "shipping email sent and the invoice itself not sent",
@@ -1814,34 +1915,43 @@ def _sc_year(year: Optional[int]) -> Dict[str, Any]:
     return {"createdAt": {"$gte": datetime(int(year), 1, 1), "$lt": datetime(int(year) + 1, 1, 1)}} if year else {}
 
 
-def get_supplier_bill_status_summary(year: Optional[int] = None, limit: int = 10) -> Dict[str, Any]:
+def get_supplier_bill_status_summary(year: Optional[int] = None, limit: int = 10,
+                                     count_by_supplier_on: Optional[str] = None) -> Dict[str, Any]:
     """
     The card counts of the admin Supplier Bills page, with exactly that page's rules: all bills, pending for approval,
     approved, paid and rejected, each with its count and total amount. Use this for any question about supplier bills
-    (vendor invoices): how many are pending approval, approved, paid or rejected, and how much is owed to suppliers.
-    All time unless a year is given.
+    (vendor invoices): how many are pending approval, approved, paid or rejected, how much is owed to suppliers, and
+    which suppliers have the most bills on a card (pass count_by_supplier_on). All time unless a year is given.
 
     Args:
         year: Optional calendar year of the bill's creation date. Omit for all time, like the page.
         limit: Maximum number of bills pending approval to list with the supplier name (default 10, largest first).
+        count_by_supplier_on: Optional card whose bills to count per supplier, most first: all, pending_for_approval,
+            approved, paid or rejected.
     """
     try:
         db = get_sc_analytics_db()
         bills = list(db["bills"].find(_sc_year(year), {"status": 1, "billTotalAmount": 1, "supplierBillNumber": 1, "billNumber": 1,
                                                         "supplierId": 1, "purchaseOrderId": 1, "createdAt": 1}))
         cards = classify_supplier_bills(bills)
+        count_card, err = pick_card(count_by_supplier_on, cards, {"pending": "pending_for_approval", "pending_approval": "pending_for_approval"})
+        if err:
+            return {"error": err}
 
         def total(rows):
             return round(sum(float(r.get("billTotalAmount") or 0) for r in rows), 2)
 
         cap = max(1, min(int(limit or 10), 50))
         pending = sorted(cards["pending_for_approval"], key=lambda r: float(r.get("billTotalAmount") or 0), reverse=True)[:cap]
-        names = {s["_id"]: s.get("companyName") for s in db["suppliercompanies"].find({"_id": {"$in": [b.get("supplierId") for b in pending]}}, {"companyName": 1})}
+        counted = cards[count_card] if count_card else []
+        names = {s["_id"]: s.get("companyName") for s in db["suppliercompanies"].find(
+            {"_id": {"$in": [b.get("supplierId") for b in pending + counted]}}, {"companyName": 1})}
         pos = {p["_id"]: p.get("pORefId") or p.get("purchaseOrderNumber") for p in db["purchaseorders"].find({"_id": {"$in": [b.get("purchaseOrderId") for b in pending]}}, {"pORefId": 1, "purchaseOrderNumber": 1})}
         return {
             "scope": str(year) if year else "all time",
             "currency": get_org_currency().get("currency_symbol", ""),
             "supplier_bills_page": {k: {"count": len(v), "total": total(v)} for k, v in cards.items()},
+            **({"by_supplier": {"card": count_card, **count_by_name(counted, lambda b: names.get(b.get("supplierId")))}} if count_card else {}),
             "pending_for_approval_bills": [{
                 "bill_number": b.get("supplierBillNumber") or b.get("billNumber"),
                 "supplier": names.get(b.get("supplierId")),
@@ -1886,7 +1996,8 @@ def get_supplier_rfq_offer_summary(year: Optional[int] = None, limit: int = 10) 
         return {"error": str(e)}
 
 
-def get_purchase_order_summary(status: Optional[str] = None, supplier_name: Optional[str] = None) -> Dict[str, Any]:
+def get_purchase_order_summary(status: Optional[str] = None, supplier_name: Optional[str] = None,
+                               count_by_supplier_on: Optional[str] = None) -> Dict[str, Any]:
     """
     Retrieve purchase order (PO) metrics, supplier breakdowns, and open supplier orders from the Supply Chain database.
     PO counts by stage are the cards of the admin Purchase Orders page, with that page's rules (purchase_orders_page):
@@ -1901,6 +2012,9 @@ def get_purchase_order_summary(status: Optional[str] = None, supplier_name: Opti
     Args:
         status: Optional filter by PO status (e.g. 'Order Processing', 'Awaiting PO Acceptance', 'Shipped', 'Delivered').
         supplier_name: Optional filter by supplier company name (e.g. 'Sujeet Suppliers', 'supplier-company').
+        count_by_supplier_on: Optional Purchase Orders page card whose POs to count per supplier, most first (which
+            suppliers have the most cancelled, open or issue POs): all, draft, awaiting_po_acceptance, order_processing,
+            shipped, billed, completed, issues or cancelled.
 
     Returns:
         Summary metrics including total PO count, total spend, status breakdown, supplier distribution, and itemized PO records.
@@ -1909,7 +2023,11 @@ def get_purchase_order_summary(status: Optional[str] = None, supplier_name: Opti
         sc_db = get_sc_analytics_db()
 
         page_pos = list(sc_db["purchaseorders"].aggregate(_PO_PAGE_PIPELINE))
-        page_cards = {k: len(v) for k, v in classify_purchase_orders(page_pos).items()}
+        po_cards = classify_purchase_orders(page_pos)
+        page_cards = {k: len(v) for k, v in po_cards.items()}
+        count_card, err = pick_card(count_by_supplier_on, po_cards, {"open": "order_processing", "under_resolution": "issues"})
+        if err:
+            return {"error": err}
 
         record_filters: Dict[str, Any] = {}
         if status and status.strip():
@@ -2056,6 +2174,8 @@ def get_purchase_order_summary(status: Optional[str] = None, supplier_name: Opti
             "total_purchase_orders": total_purchase_orders,
             "total_po_value": total_val,
             "purchase_orders_page": page_cards,
+            **({"by_supplier": {"card": count_card, **count_by_name(po_cards[count_card], lambda po: (po.get("supplierId") or {}).get("companyName"))}}
+               if count_card else {}),
             "suppliers_with_orders": supplier_summary,
             "purchase_orders": po_records
         }

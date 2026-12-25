@@ -104,6 +104,7 @@ def get_mes_production_and_wip_summary(
     machine_code: Optional[str] = None,
     project_query: Optional[str] = None,
     limit: int = 15,
+    count_by_account: bool = False,
 ) -> Dict[str, Any]:
     """
     Retrieve shop-floor production, active WIP jobs/projects, operator timelogs,
@@ -119,6 +120,8 @@ def get_mes_production_and_wip_summary(
         project_query: Optional MES project id, part number or part name, or a MAKE order/project reference
             (e.g. 'S1003BA V-0' or '1003BA'): MES projects carry the MAKE order reference.
         limit: Max matching projects to return (default 15, max 40).
+        count_by_account: True to count the matching jobs per customer account (the letters of the project code, as GP
+            Analysis by Account groups jobs), most first: for which customer has the most jobs on hold, in QC or open.
 
     Returns:
         Structured WIP status counts, matching MES projects/jobs, timelog summary, and top downtime reasons.
@@ -130,7 +133,7 @@ def get_mes_production_and_wip_summary(
 
         proj_coll = "pl_projects"
         match_stage: Dict[str, Any] = {}
-        if status and status.strip():
+        if status and status.strip() and status.strip().lower() not in ("all", "any", "every", "everything"):
             wanted = normalize_status(status)
             match_stage["status"] = {"$in": wanted} if wanted else {"$regex": re.escape(status.strip()), "$options": "i"}
         if machine_code and machine_code.strip():
@@ -139,8 +142,16 @@ def get_mes_production_and_wip_summary(
                 match_stage["operations.machineCode"] = {"$in": codes}
             else:
                 match_stage["operations.machineCode"] = {"$regex": re.escape(machine_code.strip()), "$options": "i"}
+        status_note = None
         if project_query and project_query.strip():
             match_stage["$or"] = project_query_clauses(project_query)
+            # Looking up one job, the model also guessed a status ('In QC' for a job in 'QC') and then said the job did not exist.
+            if "status" in match_stage and not db[proj_coll].count_documents(match_stage):
+                without_status = {k: v for k, v in match_stage.items() if k != "status"}
+                if db[proj_coll].count_documents(without_status):
+                    match_stage = without_status
+                    status_note = (f"No project matching '{project_query}' has status '{status}', so the status filter was dropped: "
+                                   "these are the matching projects at the status they are actually in.")
 
         total_projects = db[proj_coll].count_documents(match_stage)
         status_breakdown = list(
@@ -169,6 +180,12 @@ def get_mes_production_and_wip_summary(
             ])
         )
         overdue_matching = db[proj_coll].count_documents({"$and": [match_stage, {"$expr": overdue_job(now)}]})
+        by_account = {}
+        if count_by_account:
+            from services.analytics_tools import count_by_name  # imported here: analytics_tools imports this module
+            jobs = list(db[proj_coll].find(match_stage, {"projectId": 1}))
+            by_account = {"by_account": count_by_name(
+                jobs, lambda j: account_from_project_code(j["projectId"].split("-")[0]) if j.get("projectId") else None)}
 
         downtime_summary = list(
             db["downtimelogs"].aggregate([
@@ -198,6 +215,8 @@ def get_mes_production_and_wip_summary(
             "instance": settings.INSTANCE_NAME,
             "source_database": "MES",
             "database": db_name,
+            **({"status_filter_note": status_note} if status_note else {}),
+            **by_account,
             "total_matching_projects": total_projects,
             "overdue_matching_projects": overdue_matching,
             "overdue_rule": "overdue = the due date has passed and the job is not Unplanned, On Hold, Dispatched or Cancelled (the MES "
