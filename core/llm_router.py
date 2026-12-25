@@ -537,7 +537,7 @@ class LLMRouter:
         """Execute multi-round Bedrock Converse tool-calling loop and accumulate token usage."""
         client = self.bedrock_client
         working_msgs = list(messages)
-        tail_note = draft_note(intent)
+        tail_note = draft_note(intent, user_text)
         if usage_totals is None:
             usage_totals = _new_usage()
 
@@ -737,7 +737,7 @@ class LLMRouter:
                 tool_config, _ = build_bedrock_tool_config(allowed_tools)
                 registry = callable_tools(allowed_tools, permitted)
             require_code = intent == "app_howto"
-            tail_note = draft_note(intent)
+            tail_note = draft_note(intent, user_text)
             temp_val = float(temperature if temperature is not None else 0.2)
             client = self.bedrock_client
             allow_technical = wants_technical(user_text)
