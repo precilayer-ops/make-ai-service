@@ -41,6 +41,7 @@ class TestIntent(unittest.TestCase):
             "write me a short note to the customer about a deviation request": "draft",
             "Draft a 5-why for NCR on oversize bore caused by tool wear": "unknown",  # an analysis, not a draft
             "Write an 8D report outline for repeated burrs on 9GN parts": "unknown",
+            "Write an email to the customer about the 8D": "draft",  # a message about an analysis is a draft
             "Where do I write the NCR in MES?": "unknown",
         }
         for text, expected in cases.items():
@@ -87,10 +88,21 @@ class TestIntent(unittest.TestCase):
         self.assertEqual(draft, names(select_tools("data", ERP_ANALYTICS_TOOLS)) - gen)
 
     def test_only_a_draft_request_gets_the_draft_note(self):
-        self.assertIn("Add nothing else", draft_note("draft"))
-        self.assertIn("even if no record was found", draft_note("draft"))
+        text = "Write an email to the customer that 9GN will be 5 days late"
+        self.assertIn("Add nothing else", draft_note("draft", text))
+        self.assertIn("even if no record was found", draft_note("draft", text))
         for intent in ("data", "unknown", "nc_cam"):
-            self.assertEqual(draft_note(intent), "")
+            self.assertEqual(draft_note(intent, text), "")
+
+    def test_a_written_analysis_is_written_even_without_records_but_keeps_its_causes(self):
+        for text in ("Write an 8D report outline for repeated burrs on 9GN parts",
+                     "Draft a 5-why for NCR on oversize bore caused by tool wear"):
+            note = draft_note(classify_intent(text), text)
+            self.assertIn("even if no record was found", note, text)
+            self.assertIn("possible ones from general manufacturing practice", note, text)
+            self.assertNotIn("Add nothing else", note, text)
+        for text in ("What is an 8D report?", "Which CAPAs are open?", "Write an email to the customer about the 8D"):
+            self.assertNotIn("ANALYSIS RULES", draft_note(classify_intent(text), text), text)
 
 
 CODE_ANSWER = (
