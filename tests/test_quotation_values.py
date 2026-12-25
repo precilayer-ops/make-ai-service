@@ -123,7 +123,9 @@ except Exception:  # noqa: BLE001
 class LiveQuotations(unittest.TestCase):
     def test_live_totals_equal_the_page_and_every_quotation_on_the_all_card_is_ranked(self):
         res = get_quotation_values(limit=50)
-        self.assertEqual(res["quotations_on_page"], get_sales_order_status_summary()["quotations_page"]["all"])
+        counts = get_sales_order_status_summary()
+        self.assertEqual(res["quotations_on_page"], counts["quotations_page"]["all"])
+        self.assertIn("get_quotation_values", counts["quotations_list"])  # "give list" after a count must reach the list
         db = analytics_tools.get_analytics_db()  # another test module may have closed the client opened at import
         quotes = list(db["quotes"].find({"RefId": {"$in": [r["quotation"] for r in res["quotations"]]}}))
         users = {u["_id"]: u for u in db["users"].find({"_id": {"$in": [q.get("userId") for q in quotes]}})}

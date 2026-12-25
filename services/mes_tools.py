@@ -109,7 +109,7 @@ def get_mes_production_and_wip_summary(
     Retrieve shop-floor production, active WIP jobs/projects, operator timelogs,
     and machine downtime logs from the read-only MES database.
     Use this tool whenever the user asks about shop-floor jobs, WIP status,
-    production delays, or operator logged hours. For downtime by period, machine or reason use get_downtime_report.
+    production delays, which jobs are overdue or ready to ship (status 'Ready to Dispatch'), or operator logged hours. For downtime by period, machine or reason use get_downtime_report.
 
     Args:
         status: Optional status filter. Real statuses: Unplanned, Planned, In Programming, Ready for Production,
@@ -152,19 +152,23 @@ def get_mes_production_and_wip_summary(
             ])
         )
 
+        from services.shopfloor_reports import overdue_job  # imported here: shopfloor_reports imports this module
+
+        now = datetime.utcnow()
         capped = max(1, min(limit, 40))
         proj_docs = list(
-            db[proj_coll].find(
-                match_stage,
-                {
+            db[proj_coll].aggregate([
+                {"$match": match_stage}, {"$sort": {"_id": -1}}, {"$limit": capped},
+                {"$project": {
                     "_id": 0, "projectId": 1, "partNumber": 1, "partName": 1,
                     "material": 1, "grade": 1, "totalQty": 1, "priority": 1,
-                    "status": 1, "rmStatus": 1, "startDate": 1, "dueDate": 1,
+                    "status": 1, "rmStatus": 1, "startDate": 1, "dueDate": 1, "overdue": overdue_job(now),
                     "finalProducedQty": 1, "finalAcceptedQty": 1, "finalRejectedQty": 1,
                     "operations.opId": 1, "operations.machineCode": 1, "operations.estimatedMinutes": 1,
-                },
-            ).sort("_id", -1).limit(capped)
+                }},
+            ])
         )
+        overdue_matching = db[proj_coll].count_documents({"$and": [match_stage, {"$expr": overdue_job(now)}]})
 
         downtime_summary = list(
             db["downtimelogs"].aggregate([
@@ -195,6 +199,9 @@ def get_mes_production_and_wip_summary(
             "source_database": "MES",
             "database": db_name,
             "total_matching_projects": total_projects,
+            "overdue_matching_projects": overdue_matching,
+            "overdue_rule": "overdue = the due date has passed and the job is not Unplanned, On Hold, Dispatched or Cancelled (the MES "
+                            "dashboard's rule). Only jobs marked overdue are overdue; a job due later is not.",
             "status_breakdown": [
                 {"status": row.get("_id") or "Unknown", "projects": row.get("count", 0), "total_qty": row.get("total_qty", 0)}
                 for row in status_breakdown

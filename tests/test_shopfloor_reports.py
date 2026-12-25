@@ -174,6 +174,30 @@ class DashboardSummary(unittest.TestCase):
     def test_on_hold_equals_its_stage_count(self):
         self.assertEqual(self.r["on_hold_jobs"], self.r["jobs_per_stage"].get("On Hold", 0))
 
+    def test_the_production_list_marks_overdue_jobs_by_the_dashboard_rule(self):
+        # The chat once called jobs in external processing due in 2027 overdue: only the dashboard's rule makes a job overdue.
+        from services.mes_tools import get_mes_db, get_mes_production_and_wip_summary
+
+        def effective(p):
+            s = p.get("status")
+            if s in ("Dispatched", "Cancelled"):
+                return s
+            if p.get("manufacturingMode") == "Outsourced":
+                return p.get("externalStatus") or (s if s == "Ready to Dispatch" else "Planned")
+            return s or "Unplanned"
+
+        self.assertEqual(get_mes_production_and_wip_summary(limit=1)["overdue_matching_projects"], self.r["overdue_jobs"])
+        now = datetime.utcnow()
+        for status in ("In External Processing", "open"):
+            r = get_mes_production_and_wip_summary(status=status, limit=40)
+            docs = {p["projectId"]: p for p in get_mes_db()["pl_projects"].find({"projectId": {"$in": [j["projectId"] for j in r["projects"]]}})}
+            for j in r["projects"]:
+                p = docs[j["projectId"]]
+                want = isinstance(p.get("dueDate"), datetime) and p["dueDate"] < now and effective(p) not in ("Unplanned", "On Hold", "Dispatched", "Cancelled")
+                self.assertEqual(j["overdue"], want, j["projectId"])
+            if r["total_matching_projects"] <= 40:
+                self.assertEqual(r["overdue_matching_projects"], sum(j["overdue"] for j in r["projects"]))
+
 
 class FollowUps(unittest.TestCase):
     def test_retry_messages_carry_the_previous_question(self):
@@ -181,6 +205,7 @@ class FollowUps(unittest.TestCase):
         prev = ["who is working on current parts?"]
         for t in ("check again", "are you sure?", "try again", "that is wrong", "recheck"):
             self.assertIn("who is working on current parts", followup_note(t, prev), t)
+        self.assertIn("list the records the earlier answer counted", followup_note("give list", ["how many quotations in the system?"]))
 
     def test_new_questions_get_no_note(self):
         from core.intent import followup_note
@@ -227,6 +252,8 @@ class LiveClockedIn(unittest.TestCase):
             self.skipTest("more forgotten entries than the tool lists")
         self.assertEqual(r["likely_forgotten_clock_outs_count"], len(rows))
         self.assertEqual(r["people_with_likely_forgotten_clock_outs"], len({"".join(c for c in (o.get("operatorName") or "").lower() if c.isalnum()) for o in rows}))
+        self.assertIn("more than 12 hours", r["likely_forgotten_rule"])
+        self.assertIn("more than 20 hours", get_operator_hours(open_entries_hours=20)["likely_forgotten_rule"])
 
     def test_a_period_word_in_the_project_argument_is_not_a_project_filter(self):
         from services.shopfloor_reports import get_operator_hours
@@ -420,3 +447,8 @@ class LiveDispatchHoldAndWear(unittest.TestCase):
                                                 {"finalProducedQty": 1}))
         q = get_quality_period_report("last 30 days")["finished_quantities"]
         self.assertEqual((q["projects"], q["produced"]), (len(jobs), sum(j["finalProducedQty"] for j in jobs)))
+        self.assertEqual(len(q["jobs"]), min(len(jobs), 25))
+        if len(jobs) <= 25:
+            self.assertEqual(sorted(j["job"] for j in q["jobs"]), sorted(j["projectId"] for j in jobs))
+        finished = [j["finished"] for j in q["jobs"]]
+        self.assertEqual(finished, sorted(finished, reverse=True))

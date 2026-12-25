@@ -32,6 +32,8 @@ class TestIntent(unittest.TestCase):
             "How are invoices generated in the ERP?": "app_howto",
             "What does the dashboard show this year for in progress orders and the lead time tracker?": "data",
             "How does the CEDD tracker on the dashboard work?": "app_howto",
+            "ready to ship": "data",  # short data questions still get a lookup
+            "late po": "data",
         }
         for text, expected in cases.items():
             self.assertEqual(classify_intent(text), expected, text)
