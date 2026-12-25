@@ -135,17 +135,6 @@ def _parse_step_content(content: str, fallback_name: str) -> Dict[str, Any]:
     }
 
 
-def parse_step_file(file_path: str) -> Dict[str, Any]:
-    """Parse a STEP/STP 3D CAD file from disk via shared `_parse_step_content`."""
-    if not os.path.exists(file_path):
-        raise FileNotFoundError(f"STEP file not found at: {file_path}")
-
-    with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
-        content = f.read()
-
-    return _parse_step_content(content, fallback_name=file_path)
-
-
 _ESTIMATE_CACHE: Dict[Tuple[Any, ...], Tuple[float, Dict[str, Any]]] = {}
 _ESTIMATE_CACHE_TTL_S = 300.0
 _ESTIMATE_CACHE_MAX = 64
@@ -447,11 +436,6 @@ def lookup_machine_and_mrr(
         logger.warning(f"Error querying cnc_machines / cnc_material_machine_mrrs: {e}")
 
     return result
-
-
-def lookup_machine_rates() -> Dict[str, Any]:
-    """Backwards-compatible helper returning default CNC Milling machine rates."""
-    return lookup_machine_and_mrr("CNC_MILLING", tier=2)
 
 
 def lookup_surface_finish(surface_finish: str, tier: int = 2) -> Dict[str, Any]:

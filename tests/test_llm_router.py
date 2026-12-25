@@ -172,7 +172,7 @@ class TestBedrockLLMRouter(unittest.TestCase):
 
     def test_draft_rules_end_the_latest_message_of_every_round_and_are_never_stored(self):
         from core.intent import draft_note
-        rules = draft_note("draft")
+        rules = draft_note("draft", "Write a breakdown report for VF2-SS: spindle overheating")
         calls = []
 
         class FakeClient:

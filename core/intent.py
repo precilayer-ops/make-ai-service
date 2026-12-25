@@ -34,6 +34,13 @@ _DRAFT = re.compile(
     r"\b(e-?mails?|mails?|letters?|messages?|notes?|memos?|repl(y|ies)|notices?|reports?|handovers?|ncrs?)\b", _I)
 _ANALYSIS = re.compile(r"\b(5[- ]?whys?|8d|capa|fmea|fishbone|root cause analysis)\b", _I)
 
+
+def _written_analysis(text: str) -> bool:
+    """Is the document asked for an analysis ('write an 8D report', 'draft a 5-why for NCR …')? Only the words between
+    the verb and the document count, so an email about an 8D is still a draft."""
+    m = _DRAFT.search(text)
+    return bool(m and _ANALYSIS.search(m.group(0)))
+
 _BASE = {"get_knowledge_reference"}
 _CODE = {"find_in_code", "read_code_file", "search_codebase", "read_pm2_logs"}
 _CAD_TOOLS = {"estimate_cad_part_cost", "get_manufacturing_master_data", "get_cam_setup_and_tooling_advice"}
@@ -55,7 +62,7 @@ def classify_intent(text: str) -> str:
         return "app_howto"
     if _CODE_ASK.search(text):
         return "app_howto"
-    if _DRAFT.search(text) and not _ANALYSIS.search(text):
+    if _DRAFT.search(text) and not _written_analysis(text):
         return "draft"
     if _CAD.search(text):
         return "cad_quote"
@@ -125,10 +132,18 @@ def followup_note(text: str, earlier_user_texts: List[str]) -> str:
     )
 
 
-def draft_note(intent: str) -> str:
-    """For a request to write a document, the rules that keep the draft to the facts (empty otherwise). The router puts
-    them at the end of the latest message: from the system prompt they did not stop the model's stock email phrases."""
+def draft_note(intent: str, text: str) -> str:
+    """For a request to write a document, the rules that keep the draft to the facts; for a request to write an analysis
+    (an 8D, a 5-why), the rule that it is written even when the records show nothing; empty otherwise. The router puts
+    them at the end of the latest message: from the system prompt they did not stop the model's stock email phrases, and
+    without one an 8D for a part MES has no job for was refused about one time in three."""
     if intent != "draft":
+        if _written_analysis(text):
+            return (
+                "ANALYSIS RULES: write the full analysis now, even if no record was found or the records show nothing; say "
+                "that in one line after it. Where the records give no cause or action, give possible ones from general "
+                "manufacturing practice, labelled as possible. Put each detail you do not have in brackets."
+            )
         return ""
     return (
         "DRAFT RULES: write the document in full now, even if no record was found or the records show nothing; say that in "
