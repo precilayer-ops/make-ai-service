@@ -104,6 +104,7 @@ def get_mes_production_and_wip_summary(
     machine_code: Optional[str] = None,
     project_query: Optional[str] = None,
     limit: int = 15,
+    count_by_account: bool = False,
 ) -> Dict[str, Any]:
     """
     Retrieve shop-floor production, active WIP jobs/projects, operator timelogs,
@@ -119,6 +120,8 @@ def get_mes_production_and_wip_summary(
         project_query: Optional MES project id, part number or part name, or a MAKE order/project reference
             (e.g. 'S1003BA V-0' or '1003BA'): MES projects carry the MAKE order reference.
         limit: Max matching projects to return (default 15, max 40).
+        count_by_account: True to count the matching jobs per customer account (the letters of the project code, as GP
+            Analysis by Account groups jobs), most first: for which customer has the most jobs on hold, in QC or open.
 
     Returns:
         Structured WIP status counts, matching MES projects/jobs, timelog summary, and top downtime reasons.
@@ -177,6 +180,12 @@ def get_mes_production_and_wip_summary(
             ])
         )
         overdue_matching = db[proj_coll].count_documents({"$and": [match_stage, {"$expr": overdue_job(now)}]})
+        by_account = {}
+        if count_by_account:
+            from services.analytics_tools import count_by_name  # imported here: analytics_tools imports this module
+            jobs = list(db[proj_coll].find(match_stage, {"projectId": 1}))
+            by_account = {"by_account": count_by_name(
+                jobs, lambda j: account_from_project_code(j["projectId"].split("-")[0]) if j.get("projectId") else None)}
 
         downtime_summary = list(
             db["downtimelogs"].aggregate([
@@ -207,6 +216,7 @@ def get_mes_production_and_wip_summary(
             "source_database": "MES",
             "database": db_name,
             **({"status_filter_note": status_note} if status_note else {}),
+            **by_account,
             "total_matching_projects": total_projects,
             "overdue_matching_projects": overdue_matching,
             "overdue_rule": "overdue = the due date has passed and the job is not Unplanned, On Hold, Dispatched or Cancelled (the MES "
