@@ -130,7 +130,7 @@ def get_mes_production_and_wip_summary(
 
         proj_coll = "pl_projects"
         match_stage: Dict[str, Any] = {}
-        if status and status.strip():
+        if status and status.strip() and status.strip().lower() not in ("all", "any", "every", "everything"):
             wanted = normalize_status(status)
             match_stage["status"] = {"$in": wanted} if wanted else {"$regex": re.escape(status.strip()), "$options": "i"}
         if machine_code and machine_code.strip():
@@ -139,8 +139,16 @@ def get_mes_production_and_wip_summary(
                 match_stage["operations.machineCode"] = {"$in": codes}
             else:
                 match_stage["operations.machineCode"] = {"$regex": re.escape(machine_code.strip()), "$options": "i"}
+        status_note = None
         if project_query and project_query.strip():
             match_stage["$or"] = project_query_clauses(project_query)
+            # Looking up one job, the model also guessed a status ('In QC' for a job in 'QC') and then said the job did not exist.
+            if "status" in match_stage and not db[proj_coll].count_documents(match_stage):
+                without_status = {k: v for k, v in match_stage.items() if k != "status"}
+                if db[proj_coll].count_documents(without_status):
+                    match_stage = without_status
+                    status_note = (f"No project matching '{project_query}' has status '{status}', so the status filter was dropped: "
+                                   "these are the matching projects at the status they are actually in.")
 
         total_projects = db[proj_coll].count_documents(match_stage)
         status_breakdown = list(
@@ -198,6 +206,7 @@ def get_mes_production_and_wip_summary(
             "instance": settings.INSTANCE_NAME,
             "source_database": "MES",
             "database": db_name,
+            **({"status_filter_note": status_note} if status_note else {}),
             "total_matching_projects": total_projects,
             "overdue_matching_projects": overdue_matching,
             "overdue_rule": "overdue = the due date has passed and the job is not Unplanned, On Hold, Dispatched or Cancelled (the MES "

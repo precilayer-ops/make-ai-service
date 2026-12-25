@@ -11,7 +11,7 @@ if BASE_DIR not in sys.path:
 
 from api.v1.conversations import _keep_for_mode
 from core.guardrails import StreamSanitizer, sanitize_text, wants_technical
-from core.intent import callable_tools, classify_intent, draft_note, select_tools
+from core.intent import callable_tools, challenge_note, classify_intent, draft_note, select_tools
 from core.llm_router import LLMRouter
 from services.analytics_tools import ERP_ANALYTICS_TOOLS
 
@@ -93,6 +93,16 @@ class TestIntent(unittest.TestCase):
         self.assertIn("even if no record was found", draft_note("draft", text))
         for intent in ("data", "unknown", "nc_cam"):
             self.assertEqual(draft_note(intent, text), "")
+
+    def test_a_challenged_answer_is_checked_before_the_model_agrees(self):
+        for text in ("Why did you leave out 1051BA-1691? It is in final QC.", "Why did you say the delay is from our supplier?",
+                     "Your list doesn't match the count you gave earlier. Why?", "That's wrong.", "Are you sure?",
+                     "I don't think that is right, can you check that again properly?", "Still wrong, check again."):
+            self.assertIn("Check before you agree", challenge_note(text, True), text)
+            self.assertEqual(challenge_note(text, False), "", text)  # nothing to challenge before a first answer
+        for text in ("Which jobs are in final QC?", "List them.", "Only the ones on VMC machines, please.",
+                     "How did you get that number?", "Is the right spindle speed for aluminium 12000?"):
+            self.assertEqual(challenge_note(text, True), "", text)
 
     def test_a_written_analysis_is_written_even_without_records_but_keeps_its_causes(self):
         for text in ("Write an 8D report outline for repeated burrs on 9GN parts",

@@ -93,6 +93,16 @@ class TestThreeDatabaseReadOnlyConnectivity(unittest.TestCase):
             self.assertIn("not allowed", acl_err["error"])
             self.assertIn("hint", acl_err)
 
+    def test_a_job_looked_up_with_a_wrong_status_is_still_found_at_its_real_status(self):
+        job = get_mes_production_and_wip_summary(limit=1)["projects"][0]
+        wrong = "Cancelled" if job["status"] != "Cancelled" else "Dispatched"
+        found = get_mes_production_and_wip_summary(project_query=job["projectId"], status=wrong, limit=3)
+        self.assertIn((job["projectId"], job["status"]), [(p["projectId"], p["status"]) for p in found["projects"]])
+        self.assertIn("status filter was dropped", found["status_filter_note"])
+        everything = get_mes_production_and_wip_summary(project_query=job["projectId"], status="all", limit=3)
+        self.assertIn(job["projectId"], [p["projectId"] for p in everything["projects"]])
+        self.assertNotIn("status_filter_note", everything)
+
     def test_make_mongo_uri_and_legacy_erp_alias(self):
         from config import Settings, settings
         self.assertTrue(settings.MAKE_MONGO_URI)
