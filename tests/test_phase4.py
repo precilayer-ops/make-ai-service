@@ -11,7 +11,7 @@ if BASE_DIR not in sys.path:
 
 from api.v1.conversations import _keep_for_mode
 from core.guardrails import StreamSanitizer, sanitize_text, wants_technical
-from core.intent import callable_tools, classify_intent, select_tools
+from core.intent import callable_tools, classify_intent, draft_note, select_tools
 from core.llm_router import LLMRouter
 from services.analytics_tools import ERP_ANALYTICS_TOOLS
 
@@ -34,6 +34,14 @@ class TestIntent(unittest.TestCase):
             "How does the CEDD tracker on the dashboard work?": "app_howto",
             "ready to ship": "data",  # short data questions still get a lookup
             "late po": "data",
+            # a draft is a draft whatever its facts mention: a breakdown, a late PO, a HAAS machine
+            "Write a breakdown report for VF2-SS: spindle overheating, replaced fan, 4 hours down": "draft",
+            "Write an email to the supplier asking for an update on the late PO": "draft",
+            "Draft an NCR description: bore diameter 25.08 measured, spec 25.00 +0.03/-0, 3 of 20 parts, HAAS VF2-SS": "draft",
+            "write me a short note to the customer about a deviation request": "draft",
+            "Draft a 5-why for NCR on oversize bore caused by tool wear": "unknown",  # an analysis, not a draft
+            "Write an 8D report outline for repeated burrs on 9GN parts": "unknown",
+            "Where do I write the NCR in MES?": "unknown",
         }
         for text, expected in cases.items():
             self.assertEqual(classify_intent(text), expected, text)
@@ -73,6 +81,16 @@ class TestIntent(unittest.TestCase):
             self.assertTrue(gen <= names(select_tools(intent, ERP_ANALYTICS_TOOLS, ctx)), ctx)
         # without context the old behaviour is unchanged
         self.assertTrue(gen <= names(select_tools("unknown", ERP_ANALYTICS_TOOLS)))
+        # a draft gets the data tools, never the generators, even when it names a HAAS machine
+        draft = names(select_tools("draft", ERP_ANALYTICS_TOOLS, "Draft an NCR description: 3 of 20 parts, HAAS VF2-SS"))
+        self.assertFalse(gen & draft)
+        self.assertEqual(draft, names(select_tools("data", ERP_ANALYTICS_TOOLS)) - gen)
+
+    def test_only_a_draft_request_gets_the_draft_note(self):
+        self.assertIn("Add nothing else", draft_note("draft"))
+        self.assertIn("even if no record was found", draft_note("draft"))
+        for intent in ("data", "unknown", "nc_cam"):
+            self.assertEqual(draft_note(intent), "")
 
 
 CODE_ANSWER = (
@@ -284,6 +302,8 @@ class TestTopicChanges(unittest.TestCase):
     def test_a_short_follow_up_still_inherits(self):
         from core.intent import nc_context, resolve_intent
         self.assertEqual(resolve_intent("give list", ["How many active jobs are there?"]), "data")
+        # a follow-up to a draft is a question about it, not a new draft
+        self.assertEqual(resolve_intent("why is it late?", ["Write an email to the customer that 9GN will be 5 days late"]), "data")
         self.assertIn("G54", nc_context("make it for fanuc", ["Write an NC program with G54 for a bracket"]))
 
 

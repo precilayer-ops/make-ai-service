@@ -21,3 +21,4 @@ __pycache__/
 tmp/
 temp/
 uploads/
+evals/smoke_results_*.json
