@@ -196,6 +196,27 @@ class TestBedrockLLMRouter(unittest.TestCase):
                 if expect_rules:
                     self.assertEqual(messages[-1]["content"][-1], {"text": rules})
 
+    def test_a_challenge_to_an_earlier_answer_ends_the_latest_message_with_the_check_rule(self):
+        from schemas.chat import ChatMessage
+        calls = []
+
+        class FakeClient:
+            def converse(self, modelId, messages, system, inferenceConfig, toolConfig):
+                calls.append(messages)
+                return {"stopReason": "end_turn", "output": {"message": {"role": "assistant", "content": [{"text": "Checked."}]}}}
+
+        challenge = "Why did you leave out 1051BA-1691? It is in final QC."
+        for history, expect_rule in (([], False), ([("user", "Which jobs are in final QC?"), ("assistant", "40 jobs: ...")], True)):
+            calls.clear()
+            router = LLMRouter()
+            router._bedrock_client = FakeClient()
+            msgs = [ChatMessage(role=r, content=t) for r, t in history] + [ChatMessage(role="user", content=challenge)]
+            with patch.object(router, "is_bedrock_configured", return_value=True), \
+                 patch("core.llm_router.get_system_instruction_async", new=AsyncMock(return_value="sys")):
+                asyncio.run(router.generate_chat(messages=msgs))
+            last = calls[0][-1]["content"][-1]["text"]
+            self.assertEqual(last.startswith("CHALLENGE RULES"), expect_rule, history)
+
     def test_a_forced_round_keeps_room_to_copy_pasted_text(self):
         program = "G01 X10.5 Y20.25 F300\n" * 400
         self.assertEqual(_round_max_tokens("qwen.qwen3-235b-a22b-2507-v1:0", True, "Check this program\n" + program), 4096)
