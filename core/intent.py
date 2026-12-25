@@ -157,6 +157,31 @@ def draft_note(intent: str, text: str) -> str:
     )
 
 
+# The user disputes an earlier answer or says what it contained ("why did you leave out 1051BA-1691? it is in final QC",
+# "why did you say the delay is from our supplier?", "your list doesn't match the count").
+_CHALLENGE = re.compile(
+    r"\b(are you sure|wrong|incorrect|not (right|correct)|(does ?n.?t|does not|do ?n.?t|do not) match|"
+    r"you (said|wrote|told|mentioned|claimed|left out|missed|forgot|skipped)|"
+    r"why did you (say|write|leave|miss|put|mention|include|add|skip|forget|give)|check (it |that |this )?again|"
+    r"re-?check|double[- ]check)\b", _I)
+
+
+def challenge_note(text: str, answered_before: bool) -> str:
+    """When the user questions an earlier answer, the rule to check before agreeing (empty otherwise). Asked "why did you
+    leave out 1051BA-1691? It is in final QC", the model agreed and made up the job's QC details (MES had it In
+    Programming); asked why its draft blamed a supplier, it owned up to words it never wrote."""
+    if not answered_before or not _CHALLENGE.search(text or ""):
+        return ""
+    return (
+        "CHALLENGE RULES: the user is questioning an earlier answer. Check before you agree with anything: look up any "
+        "record the user names with a tool now, and compare anything the user says you wrote with your earlier messages "
+        "above. Agree only with what a tool result or your earlier message shows. If the records differ from what the "
+        "user says, say what they show; if you did not write what the user says, say so and quote what you did write. "
+        "Never give a record's details (status, quantity, dates, machines) that no tool returned. If your earlier answer "
+        "was right, keep it and say you checked."
+    )
+
+
 def callable_tools(offered: List[Callable[..., Any]], permitted: List[Callable[..., Any]]) -> Dict[str, Callable[..., Any]]:
     """The tools a call may run, by name: those offered for this intent plus any other tool this person may use. Narrowing
     shortens the list the model sees; when the model still asks for a permitted tool by name, it runs instead of failing

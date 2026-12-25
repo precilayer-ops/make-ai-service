@@ -22,3 +22,4 @@ tmp/
 temp/
 uploads/
 evals/smoke_results_*.json
+evals/cross_results_*.json

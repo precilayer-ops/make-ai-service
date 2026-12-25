@@ -320,21 +320,25 @@ def quotations_on_no_card(quotes: List[Dict[str, Any]], now: datetime, sample: i
     }
 
 
-def get_sales_order_status_summary(year: Optional[int] = None, limit: int = 25) -> Dict[str, Any]:
+def get_sales_order_status_summary(year: Optional[int] = None, limit: int = 25, list_card: Optional[str] = None) -> Dict[str, Any]:
     """
     The card counts of the admin Sales Orders page and Quotations page, with exactly the rules those pages use.
     Use this when asked how many orders are in progress, on hold, shipped, delivered, invoiced, completed, cancelled or
-    have open issues, how many quotations are draft, ready to order, completed or cancelled, or to list shipped orders.
+    have open issues, how many quotations are draft, ready to order, completed or cancelled, to list shipped orders, or
+    to list the orders on any Sales Orders card (pass list_card, for example 'in_progress' for open orders).
     These are the figures people see on those two screens (all time unless a year is given). Shipped orders have already
     shipped: for what is ready to ship use get_mes_production_and_wip_summary with status 'Ready to Dispatch', and for a
     list of quotations with their customers and values use get_quotation_values.
 
     Args:
         year: Optional calendar year (orders by creation date, quotations by quotation date). Omit for all time, like the pages.
-        limit: Maximum number of shipped orders to list (default 25).
+        limit: Maximum number of orders to list (default 25, max 50).
+        list_card: Optional Sales Orders card whose orders to list: all, in_progress, hold, shipped, delivered, invoiced,
+            completed, issues or cancelled. 'open' means in_progress.
 
     Returns:
-        sales_orders_page and quotations_page card counts, the rule behind each, and the shipped orders.
+        sales_orders_page and quotations_page card counts, the rule behind each, the shipped orders, and the orders on
+        list_card when one is given.
     """
     try:
         db = get_analytics_db()
@@ -360,7 +364,22 @@ def get_sales_order_status_summary(year: Optional[int] = None, limit: int = 25) 
             "price1": 1, "price2": 1, "price3": 1, "isManualReviewRequiredAutomatedProcess": 1, "stManualPrice": 1,
         }))
         cap = min(max(int(limit or 25), 1), 50)
+        card = {"open": "in_progress", "in progress": "in_progress"}.get(str(list_card or "").strip().lower(),
+                                                                          str(list_card or "").strip().lower())
+        if card and card not in cards:
+            return {"error": f"Unknown card '{list_card}'. Cards: {', '.join(cards)}."}
+        listing = {}
+        if card:
+            def buyer(o: Dict[str, Any]) -> str:
+                return " ".join(filter(None, (o["buyer"][0].get("firstName"), o["buyer"][0].get("lastName"))))
+
+            listing = {"listed_card": {
+                "card": card, "count": len(cards[card]), "listed": min(cap, len(cards[card])),
+                "orders": [{"order_ref": o.get("RefId"), "customer": buyer(o), "customer_po": o.get("purchaseOrderNumber"),
+                            "created": o.get("createdAt")} for o in cards[card][:cap]],
+            }}
         return {
+            **listing,
             "instance": settings.INSTANCE_NAME,
             "scope": str(int(year)) if year else "all time",
             "sales_orders_page": {k: len(v) for k, v in cards.items()},
