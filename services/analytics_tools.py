@@ -325,7 +325,9 @@ def get_sales_order_status_summary(year: Optional[int] = None, limit: int = 25) 
     The card counts of the admin Sales Orders page and Quotations page, with exactly the rules those pages use.
     Use this when asked how many orders are in progress, on hold, shipped, delivered, invoiced, completed, cancelled or
     have open issues, how many quotations are draft, ready to order, completed or cancelled, or to list shipped orders.
-    These are the figures people see on those two screens (all time unless a year is given).
+    These are the figures people see on those two screens (all time unless a year is given). Shipped orders have already
+    shipped: for what is ready to ship use get_mes_production_and_wip_summary with status 'Ready to Dispatch', and for a
+    list of quotations with their customers and values use get_quotation_values.
 
     Args:
         year: Optional calendar year (orders by creation date, quotations by quotation date). Omit for all time, like the pages.
@@ -363,6 +365,7 @@ def get_sales_order_status_summary(year: Optional[int] = None, limit: int = 25) 
             "scope": str(int(year)) if year else "all time",
             "sales_orders_page": {k: len(v) for k, v in cards.items()},
             "quotations_page": classify_quotations(quotes, datetime.utcnow()),
+            "quotations_list": "Counts only. Asked to list the quotations, call get_quotation_values: it lists each quotation with its customer, company, date, card and value.",
             "quotation_references": {
                 **quotations_on_no_card(quotes, datetime.utcnow()),
                 "note": "A plain count of quotation references (get_rfq_quote_summary) can be higher than the Quotations page's All card: "
@@ -383,6 +386,92 @@ def get_sales_order_status_summary(year: Optional[int] = None, limit: int = 25) 
         }
     except Exception as e:  # noqa: BLE001
         logger.error(f"Error in get_sales_order_status_summary: {e}")
+        return {"error": str(e)}
+
+
+_DELIVERY_OPTIONS = {"rapid": 1, "standard": 2, "economy": 3}
+
+
+def get_quotation_values(year: Optional[int] = None, option: str = "rapid", limit: int = 10) -> Dict[str, Any]:
+    """
+    Lists the quotations, each with its customer, company, date, card and value, ranked by value, with the totals the admin
+    Quotations page shows for its three delivery options (RAPID, STANDARD, ECONOMY): parts at that option's price times quantity, plus shipping, certification and tax. Use this when
+    asked which quotation has the highest value, for the largest or top quotations by value, for a list of quotations
+    with their customers and values, or for a quotation's overall value.
+
+    Args:
+        year: Optional calendar year of the quotation date. Omit for all time, like the page.
+        option: The delivery option to rank by: 'rapid' (default; the page's Organization Currency column), 'standard' or 'economy'.
+        limit: How many quotations to list, highest first (default 10, max 50).
+
+    Returns:
+        The quotations on the page's All card (latest version of each), highest first, each with its three option totals
+        including tax in the organization currency and the card it is on.
+    """
+    try:
+        method = _DELIVERY_OPTIONS.get(str(option or "").strip().lower(), 1)
+        db = get_analytics_db()
+        match: Dict[str, Any] = {}
+        if year:
+            match["quoteCreatedAt"] = {"$gte": datetime(int(year), 1, 1), "$lt": datetime(int(year) + 1, 1, 1)}
+        cards = _quotation_cards(list(db["quotes"].find(match)), datetime.utcnow())
+        card_of: Dict[int, str] = {}
+        for key, label in (("completed", "Completed (became an order)"), ("cancelled", "Cancelled"), ("ready", "Ready to order"),
+                           ("received", "Target cost received"), ("requested", "Target cost requested"), ("draft", "Draft")):
+            for q in cards[key]:
+                card_of.setdefault(id(q), label)
+        listed = list({id(q): q for q in _latest_per_ref(cards["every"])}.values())
+        users = {u["_id"]: u for u in db["users"].find({"_id": {"$in": [q.get("userId") for q in listed]}},
+                                                          {"firstName": 1, "lastName": 1, "companySiteId": 1})}
+        companies = {c["_id"]: c for c in db["companies"].find({"_id": {"$in": [u.get("companySiteId") for u in users.values()]}},
+                                                                  {"companyName": 1, "taxes2Label": 1, "taxes2": 1})}
+
+        def company(q: Dict[str, Any]) -> Dict[str, Any]:
+            return companies.get((users.get(q.get("userId")) or {}).get("companySiteId")) or {}
+
+        def total(q: Dict[str, Any], m: int) -> float:
+            if not q.get(f"price{m}"):
+                return 0.0  # the page shows 0 for an option without a price
+            co = company(q)  # the page applies the company's first tax, and the second when it has one
+            return round(erp_order_total(q, m, 2 if co.get("taxes2Label") and co.get("taxes2") else 1, None, None), 2)
+
+        def row(q: Dict[str, Any]) -> Dict[str, Any]:
+            u = users.get(q.get("userId")) or {}
+            created = q.get("quoteCreatedAt")
+            name = q.get("projectName") or ""
+            return {
+                "quotation": q.get("RefId"),
+                "version": q.get("version"),
+                "project": (f"{q['versionDescription']}-{name}" if q.get("versionDescription") and name else name) or None,
+                "customer": " ".join(filter(None, [u.get("firstName"), u.get("lastName")])) or None,
+                "company": company(q).get("companyName"),
+                "quotation_date": created.date().isoformat() if isinstance(created, datetime) else None,
+                "card": card_of.get(id(q)),
+                "rapid": total(q, 1), "standard": total(q, 2), "economy": total(q, 3),
+            }
+
+        listed.sort(key=lambda q: total(q, method), reverse=True)
+        names = {1: "RAPID", 2: "STANDARD", 3: "ECONOMY"}
+        # The largest total on the page can be another option than the one ranked by (a STANDARD price above every RAPID one).
+        best = max(((total(q, m), m, q) for q in listed for m in (1, 2, 3)), key=lambda t: t[0], default=None)
+        other = best is not None and best[0] > total(listed[0], method)
+        cur = get_org_currency()
+        return {
+            "instance": settings.INSTANCE_NAME,
+            "scope": str(int(year)) if year else "all time",
+            "currency": cur["currency"],
+            "currency_symbol": cur["currency_symbol"],
+            "ranked_by": names[method],
+            "quotations_on_page": len(listed),
+            "quotations": [row(q) for q in listed[:min(max(int(limit or 10), 1), 50)]],
+            **({"highest_on_any_option": {"quotation": best[2].get("RefId"), "option": names[best[1]], "total": best[0]}} if other else {}),
+            "rules": "Each quotation once, at its latest version, as on the Quotations page's All card. A total is that delivery option's "
+                     "parts price times quantity plus shipping, certification and tax, in the organization currency: the page's "
+                     "Organization Currency column shows the RAPID total, and its RAPID, STANDARD and ECONOMY columns show the totals "
+                     "in the customer's currency. Another option of a quotation can be higher than the one ranked by.",
+        }
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"Error in get_quotation_values: {e}")
         return {"error": str(e)}
 
 
@@ -482,6 +571,30 @@ def get_customer_invoice_status_summary(year: Optional[int] = None, limit: int =
         }
     except Exception as e:  # noqa: BLE001
         logger.error(f"Error in get_customer_invoice_status_summary: {e}")
+        return {"error": str(e)}
+
+
+def get_zoho_invoice_sync_status(limit: int = 10) -> Dict[str, Any]:
+    """Invoice sync to Zoho Books as the admin Zoho Integration page counts it: how many invoices are pending, synced and
+    failed, and the failed ones with their error. Use for which invoices failed to sync to Zoho, Zoho sync errors, and how
+    many invoices have synced.
+    Args: limit (failed invoices to list, latest retry first; default 10, max 50)."""
+    try:
+        invoices = get_analytics_db()["invoices"]
+        counts = {s: invoices.count_documents({"zoho_sync_status": s}) for s in ("pending", "synced", "failed")}
+        failed = invoices.find({"zoho_sync_status": "failed"}, {"invoiceNumber": 1, "zoho_sync_error": 1, "zoho_sync_timestamp": 1,
+                                                                 "zoho_sync_retry_count": 1}).sort("zoho_sync_last_retry_at", -1).limit(min(max(int(limit or 10), 1), 50))
+        return {
+            "instance": settings.INSTANCE_NAME,
+            "page": "Admin > Zoho Integration, invoice sync",
+            "invoice_sync": counts,
+            "failed_invoices": [{"invoice": r.get("invoiceNumber"), "error": r.get("zoho_sync_error") or None, "last_attempt": r.get("zoho_sync_timestamp"),
+                                 "retries": r.get("zoho_sync_retry_count") or 0} for r in failed],
+            "rules": "Invoices by Zoho sync status, as the page counts them: every invoice starts pending until it syncs; invoices "
+                     "deleted in Zoho are in none of the three counts. When failed is 0, no invoice has failed to sync: say so.",
+        }
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"Error in get_zoho_invoice_sync_status: {e}")
         return {"error": str(e)}
 
 
@@ -2116,17 +2229,21 @@ def get_knowledge_reference(topic: str = "all", query: Optional[str] = None) -> 
     from core.knowledge_base import get_full_knowledge, get_knowledge_cache, search_knowledge
 
     available_topics = sorted(get_knowledge_cache().keys())
-    if query and query.strip():
-        content = search_knowledge(query=query, topic=topic)
-    else:
-        content = get_full_knowledge(topic)
-    return {
+    searched = bool(query and query.strip())
+    content = search_knowledge(query=query, topic=topic) if searched else get_full_knowledge(topic)
+    out = {
         "instance": settings.INSTANCE_NAME,
         "topic": topic,
         "query": query,
         "available_topics": available_topics,
         "content": content
     }
+    if searched:
+        out["note"] = ("These are the closest matching notes and may not answer the question. If they do not, say so; for general "
+                       "engineering, quality or safety practice (formulas, standards, measuring, machining, safety steps) then answer "
+                       "from general practice, labelled as such. Never present general practice as the company's own procedure, "
+                       "app behaviour or data.")
+    return out
 
 
 def get_manufacturing_master_data(
@@ -2255,6 +2372,7 @@ from services.nc_tools import NC_TOOLS
 from services.codebase_tools import CODEBASE_TOOLS
 from services.cross_db_tools import CROSS_DB_TOOLS
 from services.erp_dashboard import get_erp_dashboard_summary
+from services.mes_actual_vs_planned import get_mes_actual_vs_planned
 from services.mes_gp_report import get_mes_gp_by_account
 from services.mes_tools import MES_TOOLS
 from services.shopfloor_reports import SHOPFLOOR_TOOLS
@@ -2396,7 +2514,9 @@ ERP_ANALYTICS_TOOLS = [
     get_customer_order_rankings,
     get_erp_dashboard_summary,
     get_sales_order_status_summary,
+    get_quotation_values,
     get_customer_invoice_status_summary,
+    get_zoho_invoice_sync_status,
     trace_reference,
     get_spend_and_margin_report,
     get_spend_dashboard_sections,
@@ -2414,6 +2534,7 @@ ERP_ANALYTICS_TOOLS = [
     *MES_TOOLS,
     *SHOPFLOOR_TOOLS,
     get_mes_gp_by_account,
+    get_mes_actual_vs_planned,
     *CROSS_DB_TOOLS,
     *CAM_ADVISOR_TOOLS,
     *CODEBASE_TOOLS,

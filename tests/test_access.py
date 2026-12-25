@@ -37,6 +37,7 @@ class Filtering(unittest.TestCase):
         self.assertIn("How-to questions", note)
         self.assertIn("never refuse one because of the person's role", note)
         self.assertNotIn("source code and server logs are for administrators", note)
+        self.assertIn("general engineering practice", note)  # a machining or quality question the notes miss is still answered
         reply = access.denied_tool_reply("read_code_file")
         self.assertIn("get_knowledge_reference", reply["error"])
 
@@ -158,6 +159,7 @@ class DeniedReply(unittest.TestCase):
         out = _execute_tool({}, "get_sales_analytics", {})
         self.assertIn("access_denied", out)
         self.assertIn("MES data only", out)
+        self.assertIn("bracketed placeholders", out)  # an email asked for is still drafted
         self.assertIn("Unknown tool", _execute_tool({}, "no_such_tool", {}))
         set_current_user(None)
         self.assertIn("Unknown tool", _execute_tool({}, "get_sales_analytics", {}))

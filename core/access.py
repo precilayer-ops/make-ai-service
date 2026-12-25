@@ -33,11 +33,14 @@ TOOL_PAGES: Dict[str, Tuple[str, List[str]]] = {
     "get_clocked_in_now": ("hours and clock-ins", ["time_tracking"]),
     "get_quoted_vs_actual_variance": ("costs", ["reports"]),
     "get_mes_gp_by_account": ("sales value and gross profit", ["reports"]),
+    "get_mes_actual_vs_planned": ("planned against actual hours", ["reports"]),
     "estimate_cad_part_cost": ("costs", ["reports"]),
     "get_customer_order_rankings": ("sales, quotes and customers", ["customers"]),
     "get_sales_order_status_summary": ("sales, quotes and customers", ["customers"]),
+    "get_quotation_values": ("sales, quotes and customers", ["customers"]),
     "get_erp_dashboard_summary": ("sales, quotes and customers", ["customers"]),
     "get_customer_invoice_status_summary": ("sales, quotes and customers", ["customers"]),
+    "get_zoho_invoice_sync_status": ("sales, quotes and customers", ["customers"]),
     "trace_reference": ("sales, quotes and customers", ["customers"]),
     "get_sales_analytics": ("sales, quotes and customers", ["customers"]),
     "get_rfq_quote_summary": ("sales, quotes and customers", ["customers"]),
@@ -55,7 +58,7 @@ ADMIN_ONLY = {"query_database_records", "aggregate_database_records", "search_co
 # A MES sign-in reads MES data only; the MAKE (ERP) admin chat reads MES, MAKE and Supply Chain. These tools read MAKE or
 # Supply Chain data (or compare it with MES), so MES sign-ins never get them, administrators included.
 MAKE_DATA_TOOLS = {
-    "get_customer_order_rankings", "get_sales_order_status_summary", "get_erp_dashboard_summary", "get_customer_invoice_status_summary", "trace_reference", "get_spend_and_margin_report", "get_spend_dashboard_sections", "get_milestone_summary", "get_sales_analytics", "get_rfq_quote_summary",
+    "get_customer_order_rankings", "get_sales_order_status_summary", "get_quotation_values", "get_erp_dashboard_summary", "get_customer_invoice_status_summary", "get_zoho_invoice_sync_status", "trace_reference", "get_spend_and_margin_report", "get_spend_dashboard_sections", "get_milestone_summary", "get_sales_analytics", "get_rfq_quote_summary",
     "get_purchase_order_summary", "get_supplier_bill_status_summary", "get_supplier_rfq_offer_summary", "get_supplier_scorecard_and_delay_radar", "get_quoted_vs_actual_variance",
     "get_manufacturing_master_data", "estimate_cad_part_cost",
     "get_cam_setup_and_tooling_advice",  # its part geometry, materials and machine rates come from MAKE
@@ -69,7 +72,11 @@ MES_ONLY_NOTE = ("\n\nDATA SCOPE: this chat is signed in from MES, so it answers
                  "come from MAKE quotations, but MES holds no quotation or order values: never give a MES job's target "
                  "cost or sales value as a quotation's or an order's value; for questions about quotations say they are "
                  "in the MAKE assistant. Milestones are MAKE sales order deliverables and MES has none: asked about "
-                 "milestones, say they are in the MAKE assistant; never present jobs, holds, maintenance or NCRs as milestones.")
+                 "milestones, say they are in the MAKE assistant; never present jobs, holds, maintenance or NCRs as milestones. "
+                 "Quoted vs actual hours here means MES's planned hours against the hours logged: give them from "
+                 "get_mes_actual_vs_planned and say the planned time is MES's plan for the job, not the quotation. Asked "
+                 "which projects lost money against the quote, give the accounts with negative gross profit from "
+                 "get_mes_gp_by_account and the jobs over their planned hours from get_mes_actual_vs_planned.")
 
 # Tools that may still answer about the person's own records ("my hours", "my shift") without the screen.
 PERSONAL_OK = {"get_shift_roster", "get_operator_hours", "get_clocked_in_now"}
@@ -194,7 +201,8 @@ def filter_tools(tools: List[Callable[..., Any]]) -> Tuple[List[Callable[..., An
             "MES data on the topics named below. How-to questions, procedures, definitions, what a screen or status means, "
             "and general machining or quality knowledge are open to everyone: answer them from the knowledge notes "
             "(get_knowledge_reference), and never refuse one because of the person's role or mention source code or "
-            "database access to them. If the notes do not cover it, say so plainly.")
+            "database access to them. If the notes do not cover a general machining, quality or safety question, answer it from "
+            "general engineering practice and say so.")
     if topics:
         note += (f" Their role cannot open the MES screens for: {', '.join(topics)}. If they ask about these, say their "
                  "role does not give access to that in MES and that an administrator can change it; do not answer it from "
@@ -207,7 +215,8 @@ def filter_tools(tools: List[Callable[..., Any]]) -> Tuple[List[Callable[..., An
 def denied_tool_reply(name: str) -> Optional[Dict[str, Any]]:
     """Clear refusal when the model calls a tool this person's role does not allow (None if the tool is simply unknown)."""
     if _is_mes_sign_in() and name in MAKE_DATA_TOOLS:
-        return {"access_denied": True, "error": "This chat reads MES data only. MAKE (ERP) sales, quotes, customers, purchasing and supplier data is available in the MAKE assistant, not here."}
+        return {"access_denied": True, "error": "This chat reads MES data only. MAKE (ERP) sales, quotes, customers, purchasing and supplier data is available in the MAKE assistant, not here. "
+                                                "If you were asked to write an email, letter or note, still write it, with the details you do not have as bracketed placeholders."}
     user = restricted_user()
     if user is None or (name not in TOOL_PAGES and name not in ADMIN_ONLY):
         return None
