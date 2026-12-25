@@ -3,6 +3,8 @@
     python scripts/run_question_bank.py                    # all questions
     python scripts/run_question_bank.py --role operator --limit 5
     python scripts/run_question_bank.py --report-only      # rebuild the report from the last results
+    python scripts/run_question_bank.py --smoke            # only evals/smoke_set.json (about $1), in the MAKE chat
+    python scripts/run_question_bank.py --smoke --mes-admin  # the same in the MES chat, as an MES administrator
 
 Each answer is scored in two ways:
 - where the answer came from: a dedicated tool, only the generic query tools (risky: the model writes its own query),
@@ -17,7 +19,8 @@ Coverage label per question:
   gap      not answered, empty, or error
   refused  out-of-scope question correctly refused (or "not refused" when it should have been)
 
-Calls AWS Bedrock (costs tokens). Writes evals/question_bank_results.json and evals/question_bank_report.md.
+Calls AWS Bedrock (costs tokens). Writes evals/question_bank_results.json and evals/question_bank_report.md; a smoke
+run starts fresh, writes only evals/smoke_results_make.json or evals/smoke_results_mes.json and prints its report.
 """
 
 import argparse
@@ -164,13 +167,20 @@ async def main() -> int:
     ap.add_argument("--report-only", action="store_true")
     ap.add_argument("--as-user", help="Ask as this MES user name, so 'my job' / 'my hours' questions can be answered")
     ap.add_argument("--only-personal", action="store_true", help="Only questions that say my / me / I")
+    ap.add_argument("--smoke", action="store_true", help="Only the questions in evals/smoke_set.json")
+    ap.add_argument("--mes-admin", action="store_true", help="Ask from the MES chat, signed in as an MES administrator")
     args = ap.parse_args()
+    if args.as_user and args.mes_admin:
+        ap.error("--as-user and --mes-admin both choose who asks; give one")
 
     qs: List[Dict[str, Any]] = json.load(open(os.path.join(ROOT, "evals", "question_bank.json"), encoding="utf-8"))["questions"]
     if args.role:
         qs = [q for q in qs if q["role"] == args.role]
     if args.module:
         qs = [q for q in qs if q["module"] == args.module]
+    if args.smoke:
+        smoke = {s["id"] for s in json.load(open(os.path.join(ROOT, "evals", "smoke_set.json"), encoding="utf-8"))["questions"]}
+        qs = [q for q in qs if q["id"] in smoke]
     if args.only_personal:
         qs = [q for q in qs if re.search(r"\b(my|me|mine|i|i\'m|am i)\b", q["question"], re.I)]
     if args.limit:
@@ -178,10 +188,16 @@ async def main() -> int:
     if args.as_user:
         from core.identity import set_current_user
         set_current_user({"id": "mes:" + args.as_user, "username": args.as_user, "role": "operator", "source": "mes"})
+    if args.mes_admin:
+        from core.identity import set_current_user
+        set_current_user({"id": "mes:qb-admin", "username": "qb-admin", "role": "administrator", "source": "mes"})
 
+    results_path = RESULTS
+    if args.smoke:
+        results_path = os.path.join(ROOT, "evals", f"smoke_results_{'mes' if args.mes_admin or args.as_user else 'make'}.json")
     results: Dict[str, Dict[str, Any]] = {}
-    if os.path.exists(RESULTS):
-        results = {r["id"]: r for r in json.load(open(RESULTS, encoding="utf-8"))["results"]}
+    if os.path.exists(results_path) and not args.smoke:
+        results = {r["id"]: r for r in json.load(open(results_path, encoding="utf-8"))["results"]}
 
     if not args.report_only:
         sem = asyncio.Semaphore(args.concurrency)
@@ -198,14 +214,17 @@ async def main() -> int:
                 results[q["id"]] = {"id": q["id"], **res}
                 done += 1
                 print(f"[{done}/{len(qs)}] {q['id']} {q['role']:<22} {res['label']:<11} {res['seconds']:>5}s  {q['question'][:60]}", flush=True)
-                json.dump({"results": list(results.values())}, open(RESULTS, "w", encoding="utf-8"), indent=1, ensure_ascii=False)
+                json.dump({"results": list(results.values())}, open(results_path, "w", encoding="utf-8"), indent=1, ensure_ascii=False)
 
         await asyncio.gather(*[one(q) for q in qs])
 
     all_qs = json.load(open(os.path.join(ROOT, "evals", "question_bank.json"), encoding="utf-8"))["questions"]
-    report = build_report(all_qs, results)
-    open(REPORT, "w", encoding="utf-8").write(report)
-    print("\n" + report.split("## Every question")[0])
+    report = build_report(qs if args.smoke else all_qs, results)
+    if args.smoke:
+        print("\n" + report)  # the smoke set is small: show every question that is not covered
+    else:
+        open(REPORT, "w", encoding="utf-8").write(report)
+        print("\n" + report.split("## Every question")[0])
     print(f"Bedrock spend of this run (not in the dashboard): {SPEND['input']:,} in / {SPEND['output']:,} out tokens, about ${SPEND['usd']:.2f}")
     return 0
 

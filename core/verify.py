@@ -23,7 +23,7 @@ import json
 import re
 from typing import Any, Dict, List, Tuple
 
-VERIFY_INTENTS = {"data", "cad_quote", "unknown"}
+VERIFY_INTENTS = {"data", "cad_quote", "draft", "unknown"}
 # Tools that return notes, source code, logs, engineering masters or machining help rather than business records: an
 # answer that read only these is checked only for a live-data intent, as before (CAD quotes are one).
 _NON_RECORD_TOOLS = {"get_knowledge_reference", "find_in_code", "read_code_file", "search_codebase", "read_pm2_logs",

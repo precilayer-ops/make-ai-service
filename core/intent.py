@@ -27,6 +27,12 @@ _APP = re.compile(
     r"where is [\w ]{0,40}(defined|handled)|actual logic|pm2|server logs?)\b", _I)
 _CODE_ASK = re.compile(r"\b(endpoints?|api routes?|source code|which (source )?file|model fields?|what fields)\b", _I)
 _GENERAL = re.compile(r"\b(gd&t|gdt|feeds? and speeds?|tolerance|surface finish|anodiz\w*|heat treat\w*|chatter|workholding|dfm)\b", _I)
+# A request to write a document. Checked before the data and NC cues, which its facts often carry ("breakdown report",
+# "HAAS VF2-SS"). An analysis (5-why, 8D, CAPA) is not a draft: there the model is meant to propose the causes.
+_DRAFT = re.compile(
+    r"^\s*(please |pls |kindly |can you |could you |help me |i need (you )?to )?(write|draft|compose|prepare)\b[^.?!:\n]{0,40}?"
+    r"\b(e-?mails?|mails?|letters?|messages?|notes?|memos?|repl(y|ies)|notices?|reports?|handovers?|ncrs?)\b", _I)
+_ANALYSIS = re.compile(r"\b(5[- ]?whys?|8d|capa|fmea|fishbone|root cause analysis)\b", _I)
 
 _BASE = {"get_knowledge_reference"}
 _CODE = {"find_in_code", "read_code_file", "search_codebase", "read_pm2_logs"}
@@ -42,13 +48,15 @@ _NC_TOOLS = {"get_manufacturing_master_data", "get_cam_setup_and_tooling_advice"
 
 
 def classify_intent(text: str) -> str:
-    """One of: cad_quote, nc_cam, data, app_howto, general_mfg, unknown."""
+    """One of: cad_quote, nc_cam, draft, data, app_howto, general_mfg, unknown."""
     if not text:
         return "unknown"
     if re.search(r"\bquaoar\b", text, _I) and _APP.search(text):
         return "app_howto"
     if _CODE_ASK.search(text):
         return "app_howto"
+    if _DRAFT.search(text) and not _ANALYSIS.search(text):
+        return "draft"
     if _CAD.search(text):
         return "cad_quote"
     if _NC.search(text):
@@ -74,7 +82,8 @@ def resolve_intent(text: str, earlier_user_texts: List[str]) -> str:
     for earlier in reversed(earlier_user_texts[-3:]):
         prior = classify_intent(earlier)
         if prior != "unknown":
-            return prior
+            # a follow-up to a draft ("why is it late?") asks about it: the draft rules would only write the draft again
+            return "data" if prior == "draft" else prior
     return "unknown"
 
 
@@ -116,6 +125,23 @@ def followup_note(text: str, earlier_user_texts: List[str]) -> str:
     )
 
 
+def draft_note(intent: str) -> str:
+    """For a request to write a document, the rules that keep the draft to the facts (empty otherwise). The router puts
+    them at the end of the latest message: from the system prompt they did not stop the model's stock email phrases."""
+    if intent != "draft":
+        return ""
+    return (
+        "DRAFT RULES: write the document in full now, even if no record was found or the records show nothing; say that in "
+        "one line after it. Use the user's facts as given and what the records show (such as the customer and order "
+        "number). Add nothing else: no reason beyond the user's words (not 'unforeseen', not 'from our supplier'), nothing "
+        "about the part or how the problem was found that the user did not say (not that it meets specification or works, "
+        "not 'found at inspection'), no effect on anyone, and no promise (not 'actively working', not 'expedite', not "
+        "'priority', not 'tracking details', not a new date). Put each detail you do not have in brackets, such as "
+        "[Customer name]; possible causes or actions, where the document has a place for them, are labelled as possible. "
+        "After the draft, say in one line which details are placeholders."
+    )
+
+
 def callable_tools(offered: List[Callable[..., Any]], permitted: List[Callable[..., Any]]) -> Dict[str, Callable[..., Any]]:
     """The tools a call may run, by name: those offered for this intent plus any other tool this person may use. Narrowing
     shortens the list the model sees; when the model still asks for a permitted tool by name, it runs instead of failing
@@ -141,8 +167,10 @@ def select_tools(intent: str, tools: List[Callable[..., Any]], context: Optional
         keep = _BASE | _NC_TOOLS
     elif intent == "general_mfg":
         keep = _BASE | {"get_manufacturing_master_data"}
-    elif intent == "data":
+    elif intent in ("data", "draft"):
         keep = names - _CODE - (_CAD_TOOLS - {"get_manufacturing_master_data"})
+        if intent == "draft":  # a machine named in a report ("HAAS VF2-SS") is no request for a program
+            keep -= _NC_GENERATORS
     else:
         return list(tools)
     chosen = [t for t in tools if t.__name__ in keep]
