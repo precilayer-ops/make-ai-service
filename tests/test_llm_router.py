@@ -15,6 +15,7 @@ from core.llm_router import (  # noqa: E402
     LLMRouter,
     build_bedrock_tool_config,
     _max_tokens_for,
+    _round_max_tokens,
     select_bedrock_models,
 )
 from schemas.chat import ChatResponse  # noqa: E402
@@ -129,7 +130,8 @@ class TestBedrockLLMRouter(unittest.TestCase):
 
     def test_an_empty_cut_before_any_lookup_asks_for_the_lookup(self):
         # Qwen, forced to call a tool, sometimes runs out of room with nothing to show; the retry must still ask for the lookup.
-        seen = []
+        # The forced round gets a short limit so that this fails fast; the retry gets the full one.
+        seen, limits = [], []
 
         def last_user_text(messages):
             return " ".join(b.get("text", "") for b in messages[-1]["content"])
@@ -137,12 +139,14 @@ class TestBedrockLLMRouter(unittest.TestCase):
         class FakeClient:
             def converse(self, modelId, messages, system, inferenceConfig, toolConfig):
                 seen.append(last_user_text(messages))
+                limits.append(inferenceConfig["maxTokens"])
                 if len(seen) == 1:
                     return {"stopReason": "max_tokens", "output": {"message": {"role": "assistant", "content": []}}}
                 return {"stopReason": "end_turn", "output": {"message": {"role": "assistant", "content": [{"text": "Draft."}]}}}
 
             def converse_stream(self, modelId, messages, system, inferenceConfig, toolConfig):
                 seen.append(last_user_text(messages))
+                limits.append(inferenceConfig["maxTokens"])
                 stop = "max_tokens" if len(seen) == 1 else "end_turn"
                 text = [] if stop == "max_tokens" else [
                     {"contentBlockStart": {"contentBlockIndex": 0, "start": {}}},
@@ -156,6 +160,7 @@ class TestBedrockLLMRouter(unittest.TestCase):
         for run in (lambda r: asyncio.run(r.generate_chat(prompt="Write an email to the supplier about the late PO")),
                     lambda r: asyncio.run(stream(r))):
             seen.clear()
+            limits.clear()
             router = LLMRouter()
             router._bedrock_client = FakeClient()
             with patch.object(router, "is_bedrock_configured", return_value=True), \
@@ -163,6 +168,39 @@ class TestBedrockLLMRouter(unittest.TestCase):
                 run(router)
             self.assertEqual(len(seen), 2)
             self.assertIn("before calling any tool", seen[1])
+            self.assertEqual(limits, [1024 + len("Write an email to the supplier about the late PO"), _max_tokens_for(settings.BEDROCK_FAST_MODEL)])
+
+    def test_draft_rules_end_the_latest_message_of_every_round_and_are_never_stored(self):
+        from core.intent import draft_note
+        rules = draft_note("draft")
+        calls = []
+
+        class FakeClient:
+            def converse(self, modelId, messages, system, inferenceConfig, toolConfig):
+                calls.append(messages)
+                if len(calls) == 1:
+                    return {"stopReason": "max_tokens", "output": {"message": {"role": "assistant", "content": []}}}
+                return {"stopReason": "end_turn", "output": {"message": {"role": "assistant", "content": [{"text": "Draft."}]}}}
+
+        for prompt, expect_rules in (("Write a breakdown report for VF2-SS: spindle overheating", True), ("Which POs are late?", False)):
+            calls.clear()
+            router = LLMRouter()
+            router._bedrock_client = FakeClient()
+            with patch.object(router, "is_bedrock_configured", return_value=True), \
+                 patch("core.llm_router.get_system_instruction_async", new=AsyncMock(return_value="sys")):
+                asyncio.run(router.generate_chat(prompt=prompt))
+            self.assertEqual(len(calls), 2)
+            for messages in calls:
+                texts = [b.get("text") for m in messages for b in m["content"]]
+                self.assertEqual(texts.count(rules), 1 if expect_rules else 0, prompt)
+                if expect_rules:
+                    self.assertEqual(messages[-1]["content"][-1], {"text": rules})
+
+    def test_a_forced_round_keeps_room_to_copy_pasted_text(self):
+        program = "G01 X10.5 Y20.25 F300\n" * 400
+        self.assertEqual(_round_max_tokens("qwen.qwen3-235b-a22b-2507-v1:0", True, "Check this program\n" + program), 4096)
+        self.assertEqual(_round_max_tokens("qwen.qwen3-235b-a22b-2507-v1:0", True, "Check program O1001"), 1024 + 19)
+        self.assertEqual(_round_max_tokens("qwen.qwen3-235b-a22b-2507-v1:0", False, "Check program O1001"), 4096)
 
     def test_raises_when_bedrock_unconfigured(self):
         router = LLMRouter()
