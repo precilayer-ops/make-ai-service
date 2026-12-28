@@ -751,7 +751,7 @@ def trace_reference(reference: str, limit: int = 10) -> Dict[str, Any]:
 
     Returns:
         found, customer, quotation (versions), orders (page status, customer PO, delivery, shipping address), invoices (page status,
-        amounts, shipped and delivered dates, carrier, tracking, and the lines each one shipped), mes_jobs (status, due date, quantities), supplier_pos (supplier, status, due_to_ship, shipped, or part_shipped when the rest is still to be shipped, bills) and
+        amounts, shipped and delivered dates, carrier, tracking, and the lines each one shipped), mes_jobs (status, due date, quantities), supplier_pos (the sales_order the ERP links it to, null when it is linked to none, supplier, status, due_to_ship, shipped, or part_shipped when the rest is still to be shipped, bills) and
         where_it_is, a one-line summary of the furthest stage reached.
     """
     try:
@@ -789,13 +789,17 @@ def trace_reference(reference: str, limit: int = 10) -> Dict[str, Any]:
         rfqs = list(sc["rfqoffers"].find({"$or": [{"quotationId": {"$in": [str(i) for i in quote_ids]}}, {"quotationRefId": {"$regex": "^" + re.escape(base) + "-V", "$options": "i"}}]},
                                          {"quotationRefId": 1, "rfqOfferStatus": 1, "projectName": 1}))
         offers = list(sc["supplierrfqoffers"].find({"rfqOfferId": {"$in": [r["_id"] for r in rfqs]}}, {"_id": 1}))
+        # A PO belongs to the order it is linked to (Associate SO; the id is stored as a string), whichever quotation it was raised from.
         pos = list(sc["purchaseorders"].aggregate([
-            {"$match": {"supplierRfqOfferId": {"$in": [o["_id"] for o in offers]}}},
+            {"$match": {"$or": [{"supplierRfqOfferId": {"$in": [o["_id"] for o in offers]}}, {"salesOrderId": {"$in": [str(i) for i in order_ids]}}]}},
             {"$lookup": {"from": "bills", "localField": "_id", "foreignField": "purchaseOrderId", "as": "billsForOrder"}},
             {"$lookup": {"from": "supplierrfqoffers", "localField": "supplierRfqOfferId", "foreignField": "_id", "as": "supplierRfqOfferId"}},
             {"$unwind": {"path": "$supplierRfqOfferId", "preserveNullAndEmptyArrays": True}},
             {"$lookup": {"from": "suppliercompanies", "localField": "supplierId", "foreignField": "_id", "as": "supp"}},
-        ])) if offers else []
+        ])) if offers or order_ids else []
+        linked_orders = {str(o["_id"]): o.get("RefId") for o in make["checkouts"].find(
+            {"_id": {"$in": [ObjectId(p["salesOrderId"]) for p in pos if ObjectId.is_valid(p.get("salesOrderId") or "")]}}, {"RefId": 1})}
+        pos.sort(key=lambda p: linked_orders.get(p.get("salesOrderId")) not in order_refs)  # this order's own first
         if not (quotes or orders or jobs or rfqs or pos):
             return {"found": False, "reference": ref_in, "note": "No quotation, order, invoice, job or purchase order matches this reference."}
 
@@ -841,7 +845,7 @@ def trace_reference(reference: str, limit: int = 10) -> Dict[str, Any]:
             return {"shipped": None, "part_shipped": day, "rest_to_ship": "still to be shipped"} if day and _po_quantities_left(p) else {"shipped": day}
 
         out_pos = [{
-            "purchase_order": p.get("pORefId"), "supplier": (p.get("supp") or [{}])[0].get("companyName"), "status": p.get("status"),
+            "purchase_order": p.get("pORefId"), "sales_order": linked_orders.get(p.get("salesOrderId")), "supplier": (p.get("supp") or [{}])[0].get("companyName"), "status": p.get("status"),
             "on_page_cards": _on_cards(po_cards, _PO_CARD_NAMES, p), "amount": float(p.get("totalAmount") or 0), "created": _day(p.get("createdAt")),
             "due_to_ship": _day(po_due_date(p, (p.get("supplierRfqOfferId") or {}).get("leadTime"))),
             "delivery_date": _day(p.get("deliveryDate")), **shipment(p),

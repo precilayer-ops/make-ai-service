@@ -213,18 +213,30 @@ def _check_jobs(db: Any, jobs: List[Dict[str, Any]], now: datetime) -> List[Dict
 
 
 def _order_side(traced: Dict[str, Any], today: str) -> Dict[str, Any]:
-    """What the order itself and its supplier POs are waiting for, from the MAKE and Supply Chain records."""
-    waiting = []
+    """What the order itself and its supplier POs are waiting for, from the MAKE and Supply Chain records. A PO raised from the
+    order's quotation counts for the order only when the ERP links it to that order."""
+    def days_late(due: Optional[str]) -> int:
+        return (datetime.fromisoformat(today) - datetime.fromisoformat(due)).days if due else 0
+
+    orders = []
+    for o in traced.get("orders") or []:
+        late = days_late(o.get("customer_expected_delivery")) if {"In Progress", "Hold"} & set(o.get("on_page_cards") or []) else 0
+        orders.append({**{k: o.get(k) for k in ("order", "status_on_page", "customer_expected_delivery")}, **({"days_past_due": late} if late > 0 else {})})
+    waiting: List[Dict[str, Any]] = []
+    not_linked: List[Dict[str, Any]] = []
     for p in traced.get("supplier_pos") or []:
         if p.get("delivery_date") or not set(p["on_page_cards"]) & set(_WAITING_PO):
             continue
+        linked = p.get("sales_order")
+        if linked and linked not in [o["order"] for o in orders]:
+            continue
         due = p.get("due_to_ship")
-        late = (datetime.fromisoformat(today) - datetime.fromisoformat(due)).days if due else 0
-        waiting.append({"purchase_order": p["purchase_order"], "supplier": p["supplier"], "waiting_at": p["status"], "due_to_ship": due,
-                        **({"part_shipped": p["part_shipped"]} if p.get("part_shipped") else {}),
-                        **({"days_late": late} if late > 0 else {})})
-    return {"orders": [{k: o.get(k) for k in ("order", "status_on_page", "customer_expected_delivery")} for o in traced.get("orders") or []],
-            "supplier_pos_waiting": waiting}
+        late = days_late(due)
+        (waiting if linked else not_linked).append({
+            "purchase_order": p["purchase_order"], "supplier": p["supplier"], "waiting_at": p["status"], "due_to_ship": due,
+            **({"part_shipped": p["part_shipped"]} if p.get("part_shipped") else {}),
+            **({"days_late": late} if late > 0 else {})})
+    return {"orders": orders, "supplier_pos_waiting": waiting, "supplier_pos_not_linked_to_the_order": not_linked}
 
 
 def _answer(reference: str, limit: int) -> Dict[str, Any]:
@@ -282,7 +294,7 @@ def get_order_blockers(reference: str, limit: int = 15) -> Dict[str, Any]:
         limit: Maximum jobs to list, blocked ones first (default 15).
 
     Returns:
-        The order's status, its jobs with their blockers and supplier_pos_waiting.
+        The order's status and days_past_due, its jobs with their blockers, supplier_pos_waiting and supplier_pos_not_linked_to_the_order.
     """
     try:
         ref = (reference or "").strip()
@@ -290,7 +302,10 @@ def get_order_blockers(reference: str, limit: int = 15) -> Dict[str, Any]:
         if not traced.get("found"):
             return traced
         got = _answer(traced["base_reference"], limit)
-        got["rules"] += (" The supplier purchase orders are for the whole order, not one job; one with part_shipped sent a shipment that day and "
+        got["rules"] += (" Start with the order's expected delivery and, when days_past_due is there, how many days late the order is."
+                         " supplier_pos_waiting are the order's own purchase orders. supplier_pos_not_linked_to_the_order were raised from the same "
+                         "quotation, but the ERP links them to no sales order: list them apart and say they are not linked, so they may not be for this order."
+                         " The supplier purchase orders are for the whole order, not one job; one with part_shipped sent a shipment that day and "
                          "still owes the rest: never say it has not shipped. When jobs_found is 0, the order has no MES job yet.")
         return serialize_mongo({"found": True, **_order_side(traced, got["today"]), **got, "reference": ref})
     except Exception as e:  # noqa: BLE001
