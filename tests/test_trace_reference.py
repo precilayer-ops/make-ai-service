@@ -97,6 +97,18 @@ class TraceOnLiveRecords(unittest.TestCase):
         self.assertIn(po["pORefId"], [p["purchase_order"] for p in r["supplier_pos"]])
         self.assertTrue(all(p["supplier"] for p in r["supplier_pos"]))  # named, never an id
 
+    def test_a_shipment_recorded_on_the_bill_counts_as_shipped(self):
+        """Supply Chain keeps the shipped date on the supplier's bill, not on the purchase order."""
+        sc = get_sc_analytics_db()
+        bill = sc["bills"].find_one({"shippedDate": {"$type": "date"}, "purchaseOrderId": {"$in": sc["purchaseorders"].distinct("_id", {"pORefId": {"$regex": r"\d+[A-Za-z]+-V-\d"}})}},
+                                    sort=[("_id", -1)])
+        if not bill:
+            self.skipTest("no supplier bill with a shipped date")
+        ref = sc["purchaseorders"].find_one({"_id": bill["purchaseOrderId"]}, {"pORefId": 1})["pORefId"]
+        po = next(p for p in trace_reference(ref, limit=25)["supplier_pos"] if p["purchase_order"] == ref)
+        self.assertGreaterEqual(po["shipped"] or po["part_shipped"], bill["shippedDate"].date().isoformat())
+        self.assertIn(bill["shippedDate"].date().isoformat(), [b["shipped"] for b in po["bills"]])
+
     def test_mes_jobs_are_found_by_the_base_reference(self):
         from services.analytics_tools import get_mes_analytics_db
         try:

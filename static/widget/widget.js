@@ -11,6 +11,7 @@
  *     enabled: true,                               // whether the app shows it to this person
  *     texts: { emptyTitle, emptyDesc, placeholder, hint, launcherTitle, ... }, // optional: the app's own wording
  *   });
+ * The widget reads the page address itself: on a record page the chat says which record it is about and suggests questions for it.
  * Everything else (features, notices, the Alt+Shift+P shortcut) is the widget's own and the same in every app.
  *   bot.open({ prompt }) / bot.close() / bot.setEnabled(bool) / bot.setDocked(bool) / bot.setPrompts([...]) / bot.destroy()
  */
@@ -18,7 +19,7 @@
   "use strict";
   if (window.PreciAssistant && window.PreciAssistant.version) return;
 
-  var VERSION = "1.1.0";
+  var VERSION = "1.2.0";
   var ICONS = {"bot":"<path d=\"M12 8V4H8\"/><rect width=\"16\" height=\"12\" x=\"4\" y=\"8\" rx=\"2\"/><path d=\"M2 14h2\"/><path d=\"M20 14h2\"/><path d=\"M15 13v2\"/><path d=\"M9 13v2\"/>","sparkles":"<path d=\"M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z\"/><path d=\"M20 2v4\"/><path d=\"M22 4h-4\"/><circle cx=\"4\" cy=\"20\" r=\"2\"/>","x":"<path d=\"M18 6 6 18\"/><path d=\"m6 6 12 12\"/>","maximize2":"<path d=\"M15 3h6v6\"/><path d=\"m21 3-7 7\"/><path d=\"m3 21 7-7\"/><path d=\"M9 21H3v-6\"/>","minimize2":"<path d=\"m14 10 7-7\"/><path d=\"M20 10h-6V4\"/><path d=\"m3 21 7-7\"/><path d=\"M4 14h6v6\"/>","plus":"<path d=\"M5 12h14\"/><path d=\"M12 5v14\"/>","message":"<path d=\"M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z\"/>","paperclip":"<path d=\"m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551\"/>","send":"<path d=\"M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z\"/><path d=\"m21.854 2.147-10.94 10.939\"/>","trash":"<path d=\"M10 11v6\"/><path d=\"M14 11v6\"/><path d=\"M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6\"/><path d=\"M3 6h18\"/><path d=\"M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2\"/>","edit":"<path d=\"M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z\"/>","check":"<path d=\"M20 6 9 17l-5-5\"/>","file":"<path d=\"M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z\"/><path d=\"M14 2v5a1 1 0 0 0 1 1h5\"/><path d=\"M10 9H8\"/><path d=\"M16 13H8\"/><path d=\"M16 17H8\"/>","refresh":"<path d=\"M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8\"/><path d=\"M21 3v5h-5\"/><path d=\"M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16\"/><path d=\"M8 16H3v5\"/>","cpu":"<path d=\"M12 20v2\"/><path d=\"M12 2v2\"/><path d=\"M17 20v2\"/><path d=\"M17 2v2\"/><path d=\"M2 12h2\"/><path d=\"M2 17h2\"/><path d=\"M2 7h2\"/><path d=\"M20 12h2\"/><path d=\"M20 17h2\"/><path d=\"M20 7h2\"/><path d=\"M7 20v2\"/><path d=\"M7 2v2\"/><rect x=\"4\" y=\"4\" width=\"16\" height=\"16\" rx=\"2\"/><rect x=\"8\" y=\"8\" width=\"8\" height=\"8\" rx=\"1\"/>","copy":"<rect width=\"14\" height=\"14\" x=\"8\" y=\"8\" rx=\"2\" ry=\"2\"/><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"/>","square":"<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/>","sheet":"<path d=\"M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z\"/><path d=\"M14 2v5a1 1 0 0 0 1 1h5\"/><path d=\"M8 13h2\"/><path d=\"M14 13h2\"/><path d=\"M8 17h2\"/><path d=\"M14 17h2\"/>"};
   Object.assign(ICONS, {
     "minus": '<path d="M5 12h14"/>',
@@ -206,7 +207,7 @@
       geo: null, dock: null, min: false, opacity: 1, peek: false, menu: false, abort: null, libsReady: false, prompts: null,
     };
     var root = h("div", { class: "pai-assistant-root" });
-    var win = null, scroller = null, streamBody = null, inputEl = null, toastEl = null, chipsEl = null, filesEl = null, statusEl = null, menuEl = null, ro = null;
+    var win = null, scroller = null, streamBody = null, inputEl = null, toastEl = null, chipsEl = null, pageEl = null, filesEl = null, statusEl = null, menuEl = null, ro = null;
     document.body.appendChild(root);
 
     function userId() { return typeof o.userId === "function" ? o.userId() : o.userId || "me"; }
@@ -393,6 +394,33 @@
       });
     }
 
+    /* the page behind the chat: its open record and the questions that fit it */
+    var page = { path: null, label: null, prompts: [], skip: false };
+    async function syncPage() {
+      var path = window.location.pathname;
+      if (!S.open || !S.enabled || path === page.path) return;
+      page = { path: path, label: null, prompts: [], skip: false };
+      paintPage();
+      try {
+        var res = await api("/api/v1/ai/page-context?path=" + encodeURIComponent(path));
+        var d = res.ok ? await res.json() : null;
+        if (!d || page.path !== path) return; // the person has moved on
+        page.label = d.label; page.prompts = d.prompts;
+        paintPage();
+      } catch (e) { /* the chat works without it */ }
+    }
+    function paintPage() {
+      if (S.messages.length || S.streaming) renderChips(); else renderMessages();
+      if (!pageEl) return;
+      pageEl.innerHTML = "";
+      var show = Boolean(page.label && !page.skip && !S.estimate);
+      pageEl.style.display = show ? "" : "none";
+      if (!show) return;
+      pageEl.appendChild(h("span", { class: "pai-page-label", title: "Questions here are about " + page.label, text: "About " + page.label }));
+      pageEl.appendChild(h("button", { type: "button", class: "pai-page-clear", title: "Ask the next question without this record", "aria-label": "Ask the next question without " + page.label, onclick: function () { page.skip = true; paintPage(); if (inputEl) inputEl.focus(); } }, [icon("x", 12)]));
+    }
+    var pageTimer = setInterval(syncPage, 1000); // the apps change page without a page load, and no event tells the widget
+
     /* sending */
     async function send(textToSend) {
       var content = String(textToSend != null ? textToSend : S.input).trim();
@@ -406,13 +434,15 @@
         } catch (e) { notify("Failed to start chat session: " + e.message); return; }
       }
       var convId = S.activeId, files = S.pending.slice();
+      var pagePath = page.skip ? null : window.location.pathname;
+      page.skip = false;
       S.input = ""; S.pending = [];
       if (inputEl) { inputEl.value = ""; autosize(); }
       S.messages.push({ id: "user-" + Date.now(), role: "user", content: content, files: files, created_at: new Date().toISOString() });
       S.streaming = true; S.streamText = ""; S.status = "";
       var ctl = new AbortController(); S.abort = ctl;
       var full = "", truncated = false;
-      renderMessages(true); renderInput();
+      renderMessages(true); renderInput(); paintPage();
 
       var line = function (raw) {
         var t = raw.trim();
@@ -428,7 +458,7 @@
       try {
         var res = await api("/api/v1/ai/conversations/" + convId + "/messages", {
           method: "POST", headers: { "Content-Type": "application/json" }, signal: ctl.signal,
-          body: JSON.stringify({ content: content, files: files, ai_estimate: S.estimate }),
+          body: JSON.stringify({ content: content, files: files, ai_estimate: S.estimate, page_path: pagePath }),
         });
         if (!res.ok) throw new Error("Server returned status " + res.status);
         var reader = res.body.getReader(), dec = new TextDecoder("utf-8"), buf = "";
@@ -465,6 +495,7 @@
 
     /* ───────── drawing ───────── */
     function promptsList() {
+      if (page.prompts.length && !page.skip && !S.estimate) return page.prompts;
       var p = S.prompts || o.prompts || [];
       return typeof p === "function" ? p() || [] : p;
     }
@@ -684,7 +715,7 @@
       autosize();
       var hint = h("div", { class: "pai-input-hint", style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" } }, [h("span", { text: T.hint })]);
       var tg = h("button", { type: "button", class: "pai-mode-toggle" + (S.estimate ? " active" : ""), title: T.estimateTitle, text: "AI Estimate: " + (S.estimate ? "ON" : "OFF") });
-      tg.addEventListener("click", function () { S.estimate = !S.estimate; tg.className = "pai-mode-toggle" + (S.estimate ? " active" : ""); tg.textContent = "AI Estimate: " + (S.estimate ? "ON" : "OFF"); });
+      tg.addEventListener("click", function () { S.estimate = !S.estimate; tg.className = "pai-mode-toggle" + (S.estimate ? " active" : ""); tg.textContent = "AI Estimate: " + (S.estimate ? "ON" : "OFF"); paintPage(); });
       hint.appendChild(tg);
       inputWrap.appendChild(hint);
     }
@@ -740,8 +771,9 @@
       scroller = h("div", { class: "pai-messages-scroll" });
       scroller.addEventListener("click", copyFigure);
       chipsEl = h("div", { class: "pai-chip-strip" });
+      pageEl = h("div", { class: "pai-page-chip" });
       inputWrap = h("div", { class: "pai-input-area" });
-      body.appendChild(h("div", { class: "pai-chat-main" }, [scroller, chipsEl, inputWrap]));
+      body.appendChild(h("div", { class: "pai-chat-main" }, [scroller, chipsEl, pageEl, inputWrap]));
       win.appendChild(body);
       ["n", "s", "e", "w", "ne", "nw", "se", "sw"].forEach(function (d) {
         var hd = h("div", { class: "pai-rz " + d });
@@ -754,7 +786,7 @@
         ro.observe(win);
       }
       S.input = keep;
-      renderInput(); renderMessages(true);
+      renderInput(); renderMessages(true); paintPage();
       if (S.menu) showMenu();
       applyLayout();
     }
@@ -881,6 +913,7 @@
       avoidDrawer();
       if (opts && opts.prompt) S.input = opts.prompt;
       buildWindow();
+      syncPage();
       try { await ensureLibs(); S.libsReady = true; } catch (e) { console.warn(e.message); }
       renderMessages(true);
       if (!S.loadedConvs) await loadConversations();
@@ -908,6 +941,7 @@
     document.addEventListener("keydown", onKey);
     function destroy() {
       if (S.abort) S.abort.abort();
+      clearInterval(pageTimer);
       window.removeEventListener("resize", fitToViewport); document.removeEventListener("keydown", onKey);
       document.removeEventListener("pointerdown", outsideMenu, true);
       if (ro) ro.disconnect();
