@@ -2,6 +2,7 @@ import json
 import os
 import sys
 import time
+from unittest import mock
 
 import jwt
 
@@ -12,6 +13,7 @@ if BASE_DIR not in sys.path:
 
 from fastapi.testclient import TestClient  # noqa: E402
 from config import settings  # noqa: E402
+from core.llm_router import llm_router  # noqa: E402
 from server import app  # noqa: E402
 
 
@@ -55,6 +57,12 @@ def test_health_endpoint():
         print("  [OK] Health endpoint passed:", data)
 
 
+async def _fake_stream(**_kwargs):
+    """Stands in for the AI model, which charges for every call."""
+    yield 'data: {"text": "Yes, on a 5-axis machine.", "done": false}\n\n'
+    yield 'data: {"text": "", "done": true}\n\n'
+
+
 def test_conversation_lifecycle():
     print("\n[3/3] Testing Full Conversation Lifecycle (Create, List, Rename, Stream Message, History, Delete) ...")
     headers = _admin_headers()
@@ -82,11 +90,12 @@ def test_conversation_lifecycle():
             print("  [OK] Renamed conversation to 'Updated CNC Chat'")
 
             # 4. Send message and read SSE stream
-            msg_stream_res = client.post(
-                f"/api/v1/ai/conversations/{conv_id}/messages",
-                json={"content": "Can we machine SS316 with 0.02mm tolerance?"},
-                headers=headers,
-            )
+            with mock.patch.object(llm_router, "generate_chat_stream", _fake_stream):
+                msg_stream_res = client.post(
+                    f"/api/v1/ai/conversations/{conv_id}/messages",
+                    json={"content": "Can we machine SS316 with 0.02mm tolerance?"},
+                    headers=headers,
+                )
             assert msg_stream_res.status_code == 200
             assert "text/event-stream" in msg_stream_res.headers.get("content-type", "")
 
@@ -105,6 +114,7 @@ def test_conversation_lifecycle():
             assert len(detail["messages"]) >= 2  # user message + assistant reply
             assert detail["messages"][0]["role"] == "user"
             assert detail["messages"][1]["role"] == "model"
+            assert detail["messages"][1]["content"] == "Yes, on a 5-axis machine."
             print(f"  [OK] Conversation history persisted verified ({len(detail['messages'])} messages)")
         finally:
             # 6. Delete conversation cleanly even if an assertion above fails
