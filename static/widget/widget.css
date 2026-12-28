@@ -1082,6 +1082,10 @@
 .pai-chip-strip::-webkit-scrollbar { display: none; }
 .pai-chip-mini { flex: none; font: inherit; font-size: 11.5px; padding: 4px 10px; border-radius: 999px; background: #f1f5f9; color: #334155; border: 1px solid #e2e8f0; cursor: pointer; white-space: nowrap; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
 .pai-chip-mini:hover { background: #dbeafe; border-color: #93c5fd; color: #1d4ed8; }
+.pai-page-chip { display: flex; align-items: center; gap: 4px; align-self: flex-start; max-width: calc(100% - 24px); margin: 4px 12px 6px; padding: 3px 4px 3px 10px; border-radius: 999px; background: #eff6ff; border: 1px solid #bfdbfe; color: #1d4ed8; font-size: 11.5px; }
+.pai-page-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pai-page-clear { flex: none; display: flex; padding: 4px; border: 0; border-radius: 999px; background: none; color: inherit; cursor: pointer; }
+.pai-page-clear:hover { background: #dbeafe; }
 
 /* attachments: previews and progress */
 .pai-pending-files { max-height: 112px; overflow-y: auto; }

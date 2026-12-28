@@ -11,7 +11,7 @@ if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
 from core.llm_router import LLMRouter
-from core.verify import check_answer, checks_apply, evidence_from, find_unsupported, fix_miscopied
+from core.verify import check_answer, checks_apply, evidence_from, find_unsupported, fix_file_names, fix_miscopied
 
 TOOL_ROUND = [
     {"role": "user", "content": [{"text": "Show overdue orders"}]},
@@ -71,6 +71,12 @@ class TestFindUnsupported(unittest.TestCase):
     def test_short_figures_and_percentages_are_not_repaired(self):
         ev = json.dumps({"gp_pct": 11.44, "amount": 52310.0})
         self.assertEqual(fix_miscopied("GP 1.144% on ₹5,231.", ev)[1], [])
+
+    def test_a_miscopied_part_file_name_is_put_back(self):
+        ev = json.dumps({"parts": ["F24.PES.110.003.02-TM01.stp", "F24.PES.110.004.02-TM02.stp", "A-1.step", "A-01.step"]})
+        self.assertEqual(fix_file_names("F24.PES.110.003.002-TM01.stp costs more.", ev), "F24.PES.110.003.02-TM01.stp costs more.")
+        for text in ("F24.PES.110.003.02-TM01.stp is right.", "F24.PES.110.005.002-TM02.stp is unknown.", "A-001.step could be two."):
+            self.assertEqual(fix_file_names(text, ev), text)
 
     def test_repair_note_does_not_count_as_evidence(self):
         msgs = _with_draft("SO-2024-0099 first draft") + [{"role": "user", "content": [{"text": "[Verification] ... SO-2024-0099 ..."}]},

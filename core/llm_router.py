@@ -707,8 +707,10 @@ class LLMRouter:
         temperature: Optional[float] = 0.2,
         provider_mode: Optional[str] = None,
         disable_tools: bool = False,
+        page_note: str = "",
     ) -> AsyncGenerator[str, None]:
-        """Stream SSE chunks from Amazon Bedrock ConverseStream with automatic tool execution & Gemini fallback."""
+        """Stream SSE chunks from Amazon Bedrock ConverseStream with automatic tool execution & Gemini fallback.
+        page_note: what the person has open in the app (core/page_context.py)."""
         user_text = latest_user_text(prompt, messages)
         if is_out_of_scope(user_text):
             yield f"data: {json.dumps({'text': refusal_reply(user_text), 'done': False})}\n\n"
@@ -743,7 +745,8 @@ class LLMRouter:
                 tool_config, _ = build_bedrock_tool_config(allowed_tools)
                 registry = callable_tools(allowed_tools, permitted)
             require_code = intent == "app_howto"
-            tail_note = _turn_notes(intent, user_text, converse_msgs)
+            tail_note = "\n\n".join(n for n in (page_note, _turn_notes(intent, user_text, converse_msgs)) if n)
+            page_facts = [{"role": "user", "content": [{"text": page_note}]}] if page_note else []  # the answer may state them
             temp_val = float(temperature if temperature is not None else 0.2)
             client = self.bedrock_client
             allow_technical = wants_technical(user_text)
@@ -857,8 +860,8 @@ class LLMRouter:
                         refs: List[str] = []
                         amounts: List[str] = []
                         if stop_reason != "tool_use" and verify_on:
-                            held = [repair_figures("".join(held), working_msgs, len(converse_msgs), usage_totals["tool_names"], intent)]
-                            refs, amounts = check_answer("".join(held), working_msgs, len(converse_msgs), usage_totals["tool_names"], intent)
+                            held = [repair_figures("".join(held), page_facts + working_msgs, len(page_facts + converse_msgs), usage_totals["tool_names"], intent)]
+                            refs, amounts = check_answer("".join(held), page_facts + working_msgs, len(page_facts + converse_msgs), usage_totals["tool_names"], intent)
                             if (refs or amounts) and not repaired and round_idx < _MAX_TOOL_ROUNDS - 1:
                                 repaired = True
                                 usage_totals["verify_flags"] = refs + amounts

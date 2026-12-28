@@ -19,6 +19,8 @@ TOOL_PAGES: Dict[str, Tuple[str, List[str]]] = {
     "get_mes_dashboard_summary": ("production and WIP", ["production", "project_tracker", "job_orders", "dashboard"]),
     "get_dispatch_report": ("production and WIP", ["production", "project_tracker", "job_orders", "dashboard"]),
     "get_on_hold_jobs": ("production and WIP", ["production", "project_tracker", "job_orders", "dashboard"]),
+    "get_job_blockers": ("production and WIP", ["production", "project_tracker", "job_orders", "dashboard"]),
+    "get_material_disposition_report": ("scrap and disposition records", ["material_movements"]),
     "get_mes_quality_and_ncr_insights": ("quality", ["qc_inspections", "qms_ncrs", "quality_issues"]),
     "get_quality_period_report": ("quality", ["qc_inspections", "qms_ncrs", "quality_issues"]),
     "get_mes_resources_and_inventory": ("machines, material and tools", ["resources", "preventive_maintenance", "raw_materials", "tool_library"]),
@@ -37,6 +39,8 @@ TOOL_PAGES: Dict[str, Tuple[str, List[str]]] = {
     "estimate_cad_part_cost": ("costs", ["reports"]),
     "get_customer_order_rankings": ("sales, quotes and customers", ["customers"]),
     "get_sales_order_status_summary": ("sales, quotes and customers", ["customers"]),
+    "get_order_blockers": ("sales, quotes and customers", ["customers"]),
+    "get_quotation_price_breakdown": ("sales, quotes and customers", ["customers"]),
     "get_quotation_values": ("sales, quotes and customers", ["customers"]),
     "get_erp_dashboard_summary": ("sales, quotes and customers", ["customers"]),
     "get_customer_invoice_status_summary": ("sales, quotes and customers", ["customers"]),
@@ -58,7 +62,7 @@ ADMIN_ONLY = {"query_database_records", "aggregate_database_records", "search_co
 # A MES sign-in reads MES data only; the MAKE (ERP) admin chat reads MES, MAKE and Supply Chain. These tools read MAKE or
 # Supply Chain data (or compare it with MES), so MES sign-ins never get them, administrators included.
 MAKE_DATA_TOOLS = {
-    "get_customer_order_rankings", "get_sales_order_status_summary", "get_quotation_values", "get_erp_dashboard_summary", "get_customer_invoice_status_summary", "get_zoho_invoice_sync_status", "trace_reference", "get_spend_and_margin_report", "get_spend_dashboard_sections", "get_milestone_summary", "get_sales_analytics", "get_rfq_quote_summary",
+    "get_customer_order_rankings", "get_sales_order_status_summary", "get_quotation_values", "get_quotation_price_breakdown", "get_order_blockers", "get_erp_dashboard_summary", "get_customer_invoice_status_summary", "get_zoho_invoice_sync_status", "trace_reference", "get_spend_and_margin_report", "get_spend_dashboard_sections", "get_milestone_summary", "get_sales_analytics", "get_rfq_quote_summary",
     "get_purchase_order_summary", "get_supplier_bill_status_summary", "get_supplier_rfq_offer_summary", "get_supplier_scorecard_and_delay_radar", "get_quoted_vs_actual_variance",
     "get_manufacturing_master_data", "estimate_cad_part_cost",
     "get_cam_setup_and_tooling_advice",  # its part geometry, materials and machine rates come from MAKE

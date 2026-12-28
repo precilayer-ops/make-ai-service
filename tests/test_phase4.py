@@ -91,6 +91,7 @@ class TestIntent(unittest.TestCase):
         text = "Write an email to the customer that 9GN will be 5 days late"
         self.assertIn("Add nothing else", draft_note("draft", text))
         self.assertIn("even if no record was found", draft_note("draft", text))
+        self.assertIn("never name a supplier", draft_note("draft", text))
         for intent in ("data", "unknown", "nc_cam"):
             self.assertEqual(draft_note(intent, text), "")
 
