@@ -444,7 +444,7 @@ class LiveDispatchHoldAndWear(unittest.TestCase):
         start, end, _ = parse_period("last 30 days")
         finished = {"$ifNull": ["$prodCompleteDate", "$finalQtyCapturedAt"]}
         jobs = list(self.db["pl_projects"].find({"finalProducedQty": {"$gt": 0}, "$expr": {"$and": [{"$gte": [finished, start]}, {"$lt": [finished, end]}]}},
-                                                {"finalProducedQty": 1}))
+                                                {"finalProducedQty": 1, "projectId": 1}))
         q = get_quality_period_report("last 30 days")["finished_quantities"]
         self.assertEqual((q["projects"], q["produced"]), (len(jobs), sum(j["finalProducedQty"] for j in jobs)))
         self.assertEqual(len(q["jobs"]), min(len(jobs), 25))

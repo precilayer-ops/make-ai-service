@@ -751,7 +751,7 @@ def trace_reference(reference: str, limit: int = 10) -> Dict[str, Any]:
 
     Returns:
         found, customer, quotation (versions), orders (page status, customer PO, delivery, shipping address), invoices (page status,
-        amounts, shipped and delivered dates, carrier, tracking, and the lines each one shipped), mes_jobs (status, due date, quantities), supplier_pos (supplier, status, delivery dates, bills) and
+        amounts, shipped and delivered dates, carrier, tracking, and the lines each one shipped), mes_jobs (status, due date, quantities), supplier_pos (supplier, status, due_to_ship, shipped, or part_shipped when the rest is still to be shipped, bills) and
         where_it_is, a one-line summary of the furthest stage reached.
     """
     try:
@@ -836,12 +836,16 @@ def trace_reference(reference: str, limit: int = 10) -> Dict[str, Any]:
             "quantity": j.get("totalQty"), "accepted_qty": j.get("finalAcceptedQty"), "produced_qty": j.get("finalProducedQty"),
             "material": j.get("material"), "grade": j.get("grade"),
         } for j in jobs][:cap]
+        def shipment(p):  # a PO shipped in part is never called shipped
+            day = _day(po_shipped_date(p, [b.get("shippedDate") for b in p.get("billsForOrder") or []]))
+            return {"shipped": None, "part_shipped": day, "rest_to_ship": "still to be shipped"} if day and _po_quantities_left(p) else {"shipped": day}
+
         out_pos = [{
             "purchase_order": p.get("pORefId"), "supplier": (p.get("supp") or [{}])[0].get("companyName"), "status": p.get("status"),
             "on_page_cards": _on_cards(po_cards, _PO_CARD_NAMES, p), "amount": float(p.get("totalAmount") or 0), "created": _day(p.get("createdAt")),
-            "expected_shipping_dates": [_day(d) if isinstance(d, datetime) else str(d) for d in (p.get("expectedShippingDates") or [])][:5],
-            "delivery_date": _day(p.get("deliveryDate")), "shipped": _day(p.get("shippedDate")),
-            "bills": [{"bill": b.get("supplierBillNumber") or b.get("billNumber"), "status": b.get("status")} for b in p.get("billsForOrder") or []][:5],
+            "due_to_ship": _day(po_due_date(p, (p.get("supplierRfqOfferId") or {}).get("leadTime"))),
+            "delivery_date": _day(p.get("deliveryDate")), **shipment(p),
+            "bills": [{"bill": b.get("supplierBillNumber") or b.get("billNumber"), "status": b.get("status"), "shipped": _day(_parse_dt(b.get("shippedDate")))} for b in p.get("billsForOrder") or []][:5],
         } for p in pos][:cap]
         latest = quotes[-1] if quotes else None
         stages = []
@@ -2489,12 +2493,14 @@ from services.cad_estimator import estimate_cad_part_cost
 from services.cam_advisor import CAM_ADVISOR_TOOLS
 from services.code_intel import CODE_INTEL_TOOLS
 from services.nc_tools import NC_TOOLS
+from services.blockers import get_job_blockers, get_order_blockers
 from services.codebase_tools import CODEBASE_TOOLS
-from services.cross_db_tools import CROSS_DB_TOOLS
+from services.cross_db_tools import CROSS_DB_TOOLS, _parse_dt, po_due_date, po_shipped_date
 from services.erp_dashboard import get_erp_dashboard_summary
 from services.mes_actual_vs_planned import get_mes_actual_vs_planned
 from services.mes_gp_report import get_mes_gp_by_account
 from services.mes_tools import MES_TOOLS
+from services.quote_price import get_quotation_price_breakdown
 from services.shopfloor_reports import SHOPFLOOR_TOOLS
 
 def aggregate_database_records(
@@ -2635,9 +2641,12 @@ ERP_ANALYTICS_TOOLS = [
     get_erp_dashboard_summary,
     get_sales_order_status_summary,
     get_quotation_values,
+    get_quotation_price_breakdown,
     get_customer_invoice_status_summary,
     get_zoho_invoice_sync_status,
     trace_reference,
+    get_order_blockers,
+    get_job_blockers,
     get_spend_and_margin_report,
     get_spend_dashboard_sections,
     get_milestone_summary,
