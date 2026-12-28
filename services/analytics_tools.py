@@ -751,7 +751,7 @@ def trace_reference(reference: str, limit: int = 10) -> Dict[str, Any]:
 
     Returns:
         found, customer, quotation (versions), orders (page status, customer PO, delivery, shipping address), invoices (page status,
-        amounts, shipped and delivered dates, carrier, tracking, and the lines each one shipped), mes_jobs (status, due date, quantities), supplier_pos (supplier, status, delivery dates, bills) and
+        amounts, shipped and delivered dates, carrier, tracking, and the lines each one shipped), mes_jobs (status, due date, quantities), supplier_pos (the sales_order the ERP links it to, null when it is linked to none, supplier, status, due_to_ship, shipped, or part_shipped when the rest is still to be shipped, bills) and
         where_it_is, a one-line summary of the furthest stage reached.
     """
     try:
@@ -789,13 +789,17 @@ def trace_reference(reference: str, limit: int = 10) -> Dict[str, Any]:
         rfqs = list(sc["rfqoffers"].find({"$or": [{"quotationId": {"$in": [str(i) for i in quote_ids]}}, {"quotationRefId": {"$regex": "^" + re.escape(base) + "-V", "$options": "i"}}]},
                                          {"quotationRefId": 1, "rfqOfferStatus": 1, "projectName": 1}))
         offers = list(sc["supplierrfqoffers"].find({"rfqOfferId": {"$in": [r["_id"] for r in rfqs]}}, {"_id": 1}))
+        # A PO belongs to the order it is linked to (Associate SO; the id is stored as a string), whichever quotation it was raised from.
         pos = list(sc["purchaseorders"].aggregate([
-            {"$match": {"supplierRfqOfferId": {"$in": [o["_id"] for o in offers]}}},
+            {"$match": {"$or": [{"supplierRfqOfferId": {"$in": [o["_id"] for o in offers]}}, {"salesOrderId": {"$in": [str(i) for i in order_ids]}}]}},
             {"$lookup": {"from": "bills", "localField": "_id", "foreignField": "purchaseOrderId", "as": "billsForOrder"}},
             {"$lookup": {"from": "supplierrfqoffers", "localField": "supplierRfqOfferId", "foreignField": "_id", "as": "supplierRfqOfferId"}},
             {"$unwind": {"path": "$supplierRfqOfferId", "preserveNullAndEmptyArrays": True}},
             {"$lookup": {"from": "suppliercompanies", "localField": "supplierId", "foreignField": "_id", "as": "supp"}},
-        ])) if offers else []
+        ])) if offers or order_ids else []
+        linked_orders = {str(o["_id"]): o.get("RefId") for o in make["checkouts"].find(
+            {"_id": {"$in": [ObjectId(p["salesOrderId"]) for p in pos if ObjectId.is_valid(p.get("salesOrderId") or "")]}}, {"RefId": 1})}
+        pos.sort(key=lambda p: linked_orders.get(p.get("salesOrderId")) not in order_refs)  # this order's own first
         if not (quotes or orders or jobs or rfqs or pos):
             return {"found": False, "reference": ref_in, "note": "No quotation, order, invoice, job or purchase order matches this reference."}
 
@@ -836,12 +840,16 @@ def trace_reference(reference: str, limit: int = 10) -> Dict[str, Any]:
             "quantity": j.get("totalQty"), "accepted_qty": j.get("finalAcceptedQty"), "produced_qty": j.get("finalProducedQty"),
             "material": j.get("material"), "grade": j.get("grade"),
         } for j in jobs][:cap]
+        def shipment(p):  # a PO shipped in part is never called shipped
+            day = _day(po_shipped_date(p, [b.get("shippedDate") for b in p.get("billsForOrder") or []]))
+            return {"shipped": None, "part_shipped": day, "rest_to_ship": "still to be shipped"} if day and _po_quantities_left(p) else {"shipped": day}
+
         out_pos = [{
-            "purchase_order": p.get("pORefId"), "supplier": (p.get("supp") or [{}])[0].get("companyName"), "status": p.get("status"),
+            "purchase_order": p.get("pORefId"), "sales_order": linked_orders.get(p.get("salesOrderId")), "supplier": (p.get("supp") or [{}])[0].get("companyName"), "status": p.get("status"),
             "on_page_cards": _on_cards(po_cards, _PO_CARD_NAMES, p), "amount": float(p.get("totalAmount") or 0), "created": _day(p.get("createdAt")),
-            "expected_shipping_dates": [_day(d) if isinstance(d, datetime) else str(d) for d in (p.get("expectedShippingDates") or [])][:5],
-            "delivery_date": _day(p.get("deliveryDate")), "shipped": _day(p.get("shippedDate")),
-            "bills": [{"bill": b.get("supplierBillNumber") or b.get("billNumber"), "status": b.get("status")} for b in p.get("billsForOrder") or []][:5],
+            "due_to_ship": _day(po_due_date(p, (p.get("supplierRfqOfferId") or {}).get("leadTime"))),
+            "delivery_date": _day(p.get("deliveryDate")), **shipment(p),
+            "bills": [{"bill": b.get("supplierBillNumber") or b.get("billNumber"), "status": b.get("status"), "shipped": _day(_parse_dt(b.get("shippedDate")))} for b in p.get("billsForOrder") or []][:5],
         } for p in pos][:cap]
         latest = quotes[-1] if quotes else None
         stages = []
@@ -2489,12 +2497,14 @@ from services.cad_estimator import estimate_cad_part_cost
 from services.cam_advisor import CAM_ADVISOR_TOOLS
 from services.code_intel import CODE_INTEL_TOOLS
 from services.nc_tools import NC_TOOLS
+from services.blockers import get_job_blockers, get_order_blockers
 from services.codebase_tools import CODEBASE_TOOLS
-from services.cross_db_tools import CROSS_DB_TOOLS
+from services.cross_db_tools import CROSS_DB_TOOLS, _parse_dt, po_due_date, po_shipped_date
 from services.erp_dashboard import get_erp_dashboard_summary
 from services.mes_actual_vs_planned import get_mes_actual_vs_planned
 from services.mes_gp_report import get_mes_gp_by_account
 from services.mes_tools import MES_TOOLS
+from services.quote_price import get_quotation_price_breakdown
 from services.shopfloor_reports import SHOPFLOOR_TOOLS
 
 def aggregate_database_records(
@@ -2635,9 +2645,12 @@ ERP_ANALYTICS_TOOLS = [
     get_erp_dashboard_summary,
     get_sales_order_status_summary,
     get_quotation_values,
+    get_quotation_price_breakdown,
     get_customer_invoice_status_summary,
     get_zoho_invoice_sync_status,
     trace_reference,
+    get_order_blockers,
+    get_job_blockers,
     get_spend_and_margin_report,
     get_spend_dashboard_sections,
     get_milestone_summary,

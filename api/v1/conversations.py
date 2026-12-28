@@ -25,6 +25,7 @@ from config import settings
 from core.db import db_manager
 from core.prompts import AI_ESTIMATE_SYSTEM_PROMPT, get_system_instruction_async
 from core.llm_router import llm_router
+from core.page_context import open_page
 from schemas.chat import ChatMessage
 from services.audit_logger import audited_sse_stream
 from schemas.conversation import (
@@ -461,6 +462,7 @@ async def send_message_stream(
         "files": req.files or [],
         "created_at": now,
         "mode": "ai_estimate" if req.ai_estimate else "database",
+        "page_path": req.page_path,
     }
 
     if msg_coll is not None:
@@ -491,18 +493,15 @@ async def send_message_stream(
     # 3. Fetch latest sliding-window history for Gemini context (bounds token cost & latency)
     CONTEXT_WINDOW_SIZE = 12
     history_messages: List[ChatMessage] = []
+    recent_docs = _mem_messages[conversation_id][-CONTEXT_WINDOW_SIZE:]
     if msg_coll is not None:
         try:
-            recent_docs = await msg_coll.find({"conversation_id": conversation_id}).sort("created_at", -1).limit(CONTEXT_WINDOW_SIZE).to_list(length=CONTEXT_WINDOW_SIZE)
-            recent_docs.reverse()
-            for m in (d for d in recent_docs if _keep_for_mode(d, req.ai_estimate)):
-                history_messages.append(ChatMessage(role=m.get("role", "user"), content=_format_msg_content(m), files=m.get("files", [])))
-        except Exception:
-            for m in (d for d in _mem_messages.get(conversation_id, [])[-CONTEXT_WINDOW_SIZE:] if _keep_for_mode(d, req.ai_estimate)):
-                history_messages.append(ChatMessage(role=m.get("role", "user"), content=_format_msg_content(m), files=m.get("files", [])))
-    else:
-        for m in (d for d in _mem_messages.get(conversation_id, [])[-CONTEXT_WINDOW_SIZE:] if _keep_for_mode(d, req.ai_estimate)):
-            history_messages.append(ChatMessage(role=m.get("role", "user"), content=_format_msg_content(m), files=m.get("files", [])))
+            stored = await msg_coll.find({"conversation_id": conversation_id}).sort("created_at", -1).limit(CONTEXT_WINDOW_SIZE).to_list(length=CONTEXT_WINDOW_SIZE)
+            recent_docs = stored[::-1]
+        except Exception as e:
+            logger.warning(f"Error reading message history, using this process's copy: {e}")
+    for m in (d for d in recent_docs if _keep_for_mode(d, req.ai_estimate)):
+        history_messages.append(ChatMessage(role=m.get("role", "user"), content=_format_msg_content(m), files=m.get("files", [])))
 
     # Auto-rename if conversation title is still default
     if conv.get("title") == "New Conversation":
@@ -571,6 +570,11 @@ async def send_message_stream(
         effective_provider_mode = req.provider_mode or "engineering"
         disable_tools = True
         effective_system_instruction = AI_ESTIMATE_SYSTEM_PROMPT
+    page_note = ""
+    if req.page_path and not req.ai_estimate:
+        earlier_questions = [d for d in recent_docs if d.get("role") == "user" and d["_id"] != user_msg_id]
+        same_page = bool(earlier_questions) and earlier_questions[-1].get("page_path") == req.page_path
+        page_note = (await asyncio.to_thread(open_page, req.page_path, same_page)).note
 
     return StreamingResponse(
         audited_sse_stream(
@@ -580,6 +584,7 @@ async def send_message_stream(
                 model=req.model,
                 provider_mode=effective_provider_mode,
                 disable_tools=disable_tools,
+                page_note=page_note,
             ),
             user=current_user,
             endpoint=f"/api/v1/ai/conversations/{conversation_id}/messages",

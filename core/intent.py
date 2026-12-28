@@ -151,9 +151,13 @@ def draft_note(intent: str, text: str) -> str:
         "number). Add nothing else: no reason beyond the user's words (not 'unforeseen', not 'from our supplier'), nothing "
         "about the part or how the problem was found that the user did not say (not that it meets specification or works, "
         "not 'found at inspection'), no effect on anyone, and no promise (not 'actively working', not 'expedite', not "
-        "'priority', not 'tracking details', not a new date). Put each detail you do not have in brackets, such as "
-        "[Customer name]; possible causes or actions, where the document has a place for them, are labelled as possible. "
-        "After the draft, say in one line which details are placeholders."
+        "'priority', not 'tracking details', not a new date). To a customer, never name a supplier or a supplier purchase "
+        "order, and never give a cost, a margin or an internal status (such as Draft or In QC): a cause you found in the "
+        "records goes in the line after the draft, for the user to decide. Greet the customer by the name in the records. "
+        "Put each detail you do not have in brackets, such as "
+        "[Reason for the delay]; possible causes or actions, where the document has a place for them, are labelled as possible. "
+        "After the draft, say in one line which details are placeholders, and in another anything in the records that speaks "
+        "against sending it, such as an invoice that is still a draft, already paid or not due yet."
     )
 
 

@@ -1687,4 +1687,66 @@ def get_on_hold_jobs(limit: int = 30) -> Dict[str, Any]:
         return _mes_error_response("get_on_hold_jobs", e, db_name)
 
 
-SHOPFLOOR_TOOLS = [get_mes_users_summary, get_downtime_report, get_machine_utilisation_report, get_tooling_report, get_inspection_report, get_raw_material_report, get_maintenance_report, get_quality_period_report, get_shift_roster, get_operator_hours, get_clocked_in_now, get_my_work, get_mes_dashboard_summary, get_dispatch_report, get_on_hold_jobs]
+_DISPOSITIONS = {"UseAsIs": "Use as-is", "ReturnToSupplier": "Return to supplier"}  # the others read as they are stored
+
+
+def disposition_label(code: Optional[str]) -> str:
+    return _DISPOSITIONS.get(code or "", code or "Not decided")
+
+
+def get_material_disposition_report(search: Optional[str] = None, status: Optional[str] = None, disposition: Optional[str] = None,
+                                    limit: int = 15) -> Dict[str, Any]:
+    """
+    The MES Scrap / disposition register: material or parts set aside to scrap, rework, repair, use as-is or return to the
+    supplier, with quantity, reason, NCR, status and who raised and reviewed it. Use for "which dispositions are waiting for
+    QC review", "why was 957BA-1273 scrapped", "what was returned to the supplier". For the scrap or reject rate of a period
+    use get_quality_period_report.
+
+    Args:
+        search: Words from the job, part, material, reason or record number.
+        status: 'Draft', 'QC Review' or 'Closed'.
+        disposition: 'Scrap', 'Rework', 'Repair', 'Use as-is' or 'Return to supplier'.
+        limit: Maximum records to list, newest first (default 15, at most 50).
+
+    Returns:
+        Counts by status and by disposition, and the matching records.
+    """
+    db_name = None
+    try:
+        db = get_mes_db()
+        db_name = db.name
+        match: Dict[str, Any] = {}
+        if status and status.strip():
+            match["status"] = {"$regex": "^" + re.escape(status.strip()) + "$", "$options": "i"}
+        if disposition and disposition.strip():
+            match["disposition"] = {"$regex": "^" + re.sub(r"[^a-z]", "", disposition.lower()) + "$", "$options": "i"}
+        if search and search.strip():
+            rx = {"$regex": re.escape(search.strip()), "$options": "i"}
+            match["$or"] = [{f: rx} for f in ("recordNumber", "reason", "snapshot.jobId", "snapshot.projectCode", "snapshot.partName", "snapshot.partNumber",
+                                              "snapshot.material", "snapshot.grade")]
+        rows = list(db["pl_material_dispositions"].find(match, {"history": 0}).sort("_id", -1))
+        listed = rows[:max(1, min(int(limit or 15), 50))]
+        ncrs = {n["_id"]: n.get("ncrNumber") for n in db["pl_ncrs"].find({"_id": {"$in": [r["ncrRef"] for r in listed if r.get("ncrRef")]}}, {"ncrNumber": 1})}
+        by_status: Dict[str, int] = defaultdict(int)
+        by_disposition: Dict[str, int] = defaultdict(int)
+        for r in rows:
+            by_status[r.get("status") or "Draft"] += 1
+            by_disposition[disposition_label(r.get("disposition"))] += 1
+        return serialize_mongo({
+            "instance": "MES", "source_database": "MES", "database": db_name, "total": len(rows), "by_status": dict(by_status),
+            "by_disposition": dict(by_disposition),
+            "records": [{
+                "job": (r.get("snapshot") or {}).get("jobId") or (r.get("snapshot") or {}).get("projectCode"), "part": (r.get("snapshot") or {}).get("partName"),
+                "material": (r.get("snapshot") or {}).get("material"), "disposition": disposition_label(r.get("disposition")), "quantity": r.get("quantity"),
+                "unit": r.get("unit"), "status": r.get("status"), "reason": (r.get("reason") or "")[:400] or None, "ncr": ncrs.get(r.get("ncrRef")),
+                "raised_by": r.get("createdBy"), "raised": r.get("createdAt"), "submitted_by": r.get("submittedBy"), "reviewed_by": r.get("reviewedBy"),
+                "qc_remarks": r.get("qcRemarks") or None,
+            } for r in listed],
+            "note": "A Draft is not submitted yet, QC Review waits for QC, Closed is done. A null ncr means no NCR is linked. The register is a "
+                    "record only: it does not change the stock.",
+        })
+    except Exception as e:  # noqa: BLE001
+        return _mes_error_response("get_material_disposition_report", e, db_name)
+
+
+SHOPFLOOR_TOOLS = [get_material_disposition_report, get_mes_users_summary, get_downtime_report, get_machine_utilisation_report, get_tooling_report, get_inspection_report, get_raw_material_report, get_maintenance_report, get_quality_period_report, get_shift_roster, get_operator_hours, get_clocked_in_now, get_my_work, get_mes_dashboard_summary, get_dispatch_report, get_on_hold_jobs]

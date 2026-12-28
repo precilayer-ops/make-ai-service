@@ -246,11 +246,30 @@ def fix_miscopied(answer: str, evidence: str, tools_used: bool = True) -> Tuple[
     return answer, fixed
 
 
+_FILE_RE = re.compile(r"[A-Za-z0-9][\w.\-]*\.(?:step|stp|stl|iges|igs|x_t|sldprt|dxf|pdf)\b", re.I)
+
+
+def fix_file_names(answer: str, evidence: str) -> str:
+    """The answer with miscopied part file names put back. A model copying one sometimes adds or drops a zero
+    (F24.PES.110.003.02 written as F24.PES.110.003.002): a name the tools did not return, that equals exactly one returned
+    name when the zeros leading each number are left out, is that name."""
+    def key(name: str) -> str:
+        return re.sub(r"\d+", lambda m: m.group(0).lstrip("0"), name.lower())
+
+    returned = set(_FILE_RE.findall(evidence))
+    for name in set(_FILE_RE.findall(answer)) - returned:
+        same = [r for r in returned if key(r) == key(name)]
+        if len(same) == 1:
+            answer = answer.replace(name, same[0])
+    return answer
+
+
 def repair_figures(answer: str, messages: List[Dict[str, Any]], history_len: int, tool_names: List[str], intent: str) -> str:
-    """The answer with miscopied figures put back (fix_miscopied), where the check applies."""
+    """The answer with miscopied figures and file names put back, where the check applies."""
     if not checks_apply(intent, tool_names) or not (answer or "").strip():
         return answer
-    return fix_miscopied(answer, evidence_from(messages, history_len), tools_used=bool(tool_names))[0]
+    evidence = evidence_from(messages, history_len)
+    return fix_file_names(fix_miscopied(answer, evidence, tools_used=bool(tool_names))[0], evidence)
 
 
 def repair_notice(refs: List[str], amounts: List[str]) -> str:
