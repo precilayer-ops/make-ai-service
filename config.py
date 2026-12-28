@@ -51,6 +51,8 @@ class Settings(BaseSettings):
     JWT_KEY: str = ""
     # Optional. Secret the MES server signs its short-lived assistant tokens with; empty = MES logins are not accepted.
     MES_AI_JWT_KEY: str = ""
+    # Your own computer only: with ENVIRONMENT=development, calls without a sign-in are treated as an admin. Never set it on a server.
+    ALLOW_ANON_DEV: bool = False
     ALLOWED_ORIGINS: Optional[str] = None
 
     # Amazon Bedrock (AWS-native AI inference in ap-south-1)
