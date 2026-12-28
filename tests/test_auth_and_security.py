@@ -1,8 +1,10 @@
 import base64
 import os
+import re
 import sys
 import time
 import unittest
+from unittest import mock
 from fastapi import HTTPException
 from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.testclient import TestClient
@@ -16,6 +18,7 @@ from api import deps
 from api.v1 import conversations as conv_api
 from config import settings
 from core.db import db_manager
+from core.identity import set_current_user
 from server import app
 from services.analytics_tools import query_database_records
 
@@ -87,6 +90,38 @@ class TestAuthAndSecurity(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(quoted_info["userType"], "admin")
         finally:
             settings.ENVIRONMENT = orig_env
+
+    def test_a_development_server_needs_a_sign_in_on_every_route(self):
+        public = "/api/v1/ai/widget/"  # the chat's own script and styles, loaded before anyone signs in
+        client = TestClient(app)
+        checked = 0
+        with mock.patch.object(settings, "ENVIRONMENT", "development"), mock.patch.object(settings, "ALLOW_ANON_DEV", False):
+            for path, methods in client.get("/openapi.json").json()["paths"].items():
+                if not path.startswith("/api/v1/ai/") or path.startswith(public):
+                    continue
+                for method in methods:
+                    res = client.request(method, re.sub(r"{[^}]+}", "x", path) + "?user_id=someone", headers={"X-User-Id": "someone"})
+                    self.assertEqual(res.status_code, 401, f"{method.upper()} {path}")
+                    checked += 1
+        self.assertGreaterEqual(checked, 10)
+
+    def test_a_development_server_refuses_an_expired_sign_in(self):
+        expired = jwt.encode({"_id": "adm1", "userType": "admin", "exp": int(time.time()) - 120}, settings.JWT_KEY, algorithm="HS256")
+        with mock.patch.object(settings, "ENVIRONMENT", "development"), self.assertRaises(HTTPException) as ctx:
+            deps.decode_jwt_payload(expired)
+        self.assertEqual(ctx.exception.status_code, 401)
+
+    async def test_calls_without_a_sign_in_need_both_the_local_setting_and_development(self):
+        for environment, allowed in (("development", True), ("production", False)):
+            with mock.patch.object(settings, "ENVIRONMENT", environment), mock.patch.object(settings, "ALLOW_ANON_DEV", True):
+                if allowed:
+                    user = await deps.get_current_user(credentials=None, user_id_query=None, x_user_id="anil_yadav")
+                    self.assertEqual((user["username"], user["source"]), ("anil_yadav", "dev"))
+                else:
+                    with self.assertRaises(HTTPException) as ctx:
+                        await deps.get_current_user(credentials=None, user_id_query=None, x_user_id="anil_yadav")
+                    self.assertEqual(ctx.exception.status_code, 401)
+        set_current_user(None)
 
     def test_bola_isolation_and_query_param_override_blocked(self):
         orig_env = settings.ENVIRONMENT
