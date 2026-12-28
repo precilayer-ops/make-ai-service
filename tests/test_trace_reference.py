@@ -1,5 +1,6 @@
 """trace_reference follows one reference through quotation, order, invoices, MES jobs and supplier purchase orders."""
 import unittest
+from unittest.mock import patch
 
 from services.analytics_tools import _reference_base, order_row_status
 
@@ -108,6 +109,30 @@ class TraceOnLiveRecords(unittest.TestCase):
         po = next(p for p in trace_reference(ref, limit=25)["supplier_pos"] if p["purchase_order"] == ref)
         self.assertGreaterEqual(po["shipped"] or po["part_shipped"], bill["shippedDate"].date().isoformat())
         self.assertIn(bill["shippedDate"].date().isoformat(), [b["shipped"] for b in po["bills"]])
+
+    def test_a_purchase_order_linked_to_another_projects_order(self):
+        """Associate SO on the Purchase Orders page can link a PO to an order of another quotation: it belongs to that order."""
+        make, sc = get_analytics_db(), get_sc_analytics_db()
+        po = sc["purchaseorders"].find_one({"pORefId": {"$regex": r"\d+[A-Za-z]+-V-\d"}}, {"pORefId": 1})
+        own = _reference_base(po["pORefId"]) if po else None
+        order = next((o for o in make["checkouts"].find({"RefId": {"$ne": None}}, {"RefId": 1}) if _reference_base(o["RefId"]) not in (None, own)), None)
+        if not order or not po:
+            self.skipTest("no supplier PO and order of different projects")
+
+        class Linked:
+            """The database as if this one PO were linked to the order; nothing is written."""
+            def __getitem__(self, name):
+                return self if name == "purchaseorders" else sc[name]
+
+            def aggregate(self, pipeline):
+                link = {"$cond": [{"$eq": ["$_id", po["_id"]]}, str(order["_id"]), None]}
+                return sc["purchaseorders"].aggregate([{"$addFields": {"salesOrderId": link}}, *pipeline])
+
+        with patch("services.analytics_tools.get_sc_analytics_db", return_value=Linked()):
+            for reference in (order["RefId"], po["pORefId"]):
+                rows = {p["purchase_order"]: p for p in trace_reference(reference, limit=25)["supplier_pos"]}
+                self.assertEqual(rows[po["pORefId"]]["sales_order"], order["RefId"], reference)
+        self.assertNotIn(po["pORefId"], [p["purchase_order"] for p in trace_reference(order["RefId"], limit=25)["supplier_pos"]])
 
     def test_mes_jobs_are_found_by_the_base_reference(self):
         from services.analytics_tools import get_mes_analytics_db

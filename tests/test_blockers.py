@@ -94,12 +94,32 @@ class JobRules(unittest.TestCase):
 class OrderSide(unittest.TestCase):
     def test_only_purchase_orders_not_yet_shipped_are_waiting(self):
         def po(number, card, **more):
-            return {"purchase_order": number, "supplier": "S", "status": card, "on_page_cards": [card], **more}
+            return {"purchase_order": number, "supplier": "S", "status": card, "on_page_cards": [card], "sales_order": "S9GN V-0", **more}
         got = blockers._order_side({"orders": [{"order": "S9GN V-0", "status_on_page": "In Progress"}], "supplier_pos": [
             po("late", "Order processing", due_to_ship="2026-12-20"), po("due", "Order processing", due_to_ship="2027-01-05"), po("undated", "Draft"),
             po("part", "Order processing", due_to_ship="2026-12-20", part_shipped="2026-12-21"), po("done", "Completed"), po("cancelled", "Cancelled")]}, "2026-12-28")
         self.assertEqual([(p["purchase_order"], p.get("days_late")) for p in got["supplier_pos_waiting"]], [("late", 8), ("due", None), ("undated", None), ("part", 8)])
         self.assertEqual([p.get("part_shipped") for p in got["supplier_pos_waiting"]], [None, None, None, "2026-12-21"])
+
+    def test_a_purchase_order_counts_for_the_order_the_erp_links_it_to(self):
+        """On dev, S888GN was said to wait for two POs of its quotation that the ERP links to no order."""
+        def po(number, linked):
+            return {"purchase_order": number, "supplier": "S", "status": "Draft", "on_page_cards": ["Draft"], "sales_order": linked}
+        got = blockers._order_side({"orders": [{"order": "S888GN V-0"}], "supplier_pos": [
+            po("linked", "S888GN V-0"), po("unlinked", None), po("another order's", "S910GN V-0")]}, "2026-12-28")
+        self.assertEqual([p["purchase_order"] for p in got["supplier_pos_waiting"]], ["linked"])
+        self.assertEqual([p["purchase_order"] for p in got["supplier_pos_not_linked_to_the_order"]], ["unlinked"])
+
+    def test_an_unfinished_order_past_its_expected_delivery_is_late(self):
+        def late(expected, *cards):
+            order = {"order": "S888GN V-0", "status_on_page": cards[0], "on_page_cards": list(cards), "customer_expected_delivery": expected}
+            return blockers._order_side({"orders": [order]}, "2026-12-28")["orders"][0].get("days_past_due")
+        self.assertEqual(late("2026-09-18", "In Progress"), 101)
+        self.assertEqual(late("2026-12-20", "In Progress", "Invoiced"), 8)  # part of it is still to ship
+        self.assertEqual(late("2026-12-20", "Hold"), 8)
+        for expected, card in (("2026-12-28", "In Progress"), ("2027-01-02", "In Progress"), (None, "In Progress"), ("2026-12-20", "Completed"),
+                               ("2026-12-20", "Shipped"), ("2026-12-20", "Invoiced"), ("2026-12-20", "Cancelled")):
+            self.assertIsNone(late(expected, card), (expected, card))
 
 
 @unittest.skipUnless(_LIVE, "database not available")
