@@ -1,5 +1,4 @@
 import logging
-import time
 from typing import Any, Dict, Optional
 
 import jwt
@@ -26,23 +25,8 @@ def decode_jwt_payload(token: str) -> Dict[str, Any]:
             detail="Authentication verification is not configured on this server.",
         )
 
-    is_dev = settings.ENVIRONMENT.lower() == "development"
     try:
-        # Always verify the HMAC-SHA256 signature.
-        # In development only, tolerate already-expired tokens with a warning to avoid breaking stale local browser sessions.
-        payload = jwt.decode(
-            token,
-            secret,
-            algorithms=["HS256"],
-            options={"verify_signature": True, "verify_exp": not is_dev},
-        )
-        if is_dev and payload.get("exp") is not None:
-            now_ts = time.time()
-            if now_ts > float(payload["exp"]):
-                logger.warning(
-                    f"JWT token expired at {payload['exp']} (now {now_ts}), permitted in development environment."
-                )
-        return payload
+        return jwt.decode(token, secret, algorithms=["HS256"])
     except jwt.ExpiredSignatureError:
         logger.warning("Rejected expired JWT token.")
         raise HTTPException(
@@ -87,7 +71,8 @@ async def get_current_user(
 ) -> Dict[str, Any]:
     """
     Validate incoming user identity and administrator privilege.
-    Extracts claims from verified Bearer JWT payload, with development-only fallbacks when unauthenticated.
+    Extracts claims from the verified Bearer JWT payload. Without a token the answer is 401, on development servers too;
+    only a developer's own computer may skip the sign-in (ALLOW_ANON_DEV).
     """
     if credentials and credentials.credentials:
         mes_user = _mes_user_from_token(credentials.credentials)
@@ -128,8 +113,7 @@ async def get_current_user(
         set_current_user(user)
         return user
 
-    # Development-only fallbacks (strictly blocked in non-development environments)
-    if settings.ENVIRONMENT.lower() == "development":
+    if settings.ALLOW_ANON_DEV and settings.ENVIRONMENT.lower() == "development":
         fallback_id = x_user_id or user_id_query or "default_user"
         user = {
             "id": fallback_id,
