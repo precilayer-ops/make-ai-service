@@ -7,7 +7,7 @@ rule MES uses for its own screens. MAKE sign-ins (admin only) and local dev requ
 import functools
 import logging
 import time
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from core.identity import current_user, is_me
 
@@ -87,6 +87,8 @@ PERSONAL_OK = {"get_shift_roster", "get_operator_hours", "get_clocked_in_now"}
 
 # Money fields hidden from roles that cannot open Reports.
 COST_FIELDS = {"hourlyRate"}
+# The team's own notes on a record, kept out of an email to a customer.
+INTERNAL_NOTES = {"quotationOutcome", "quotationOutcomeReason", "quotationOutcomeRemarks", "adminComments"}
 
 ADMIN_ROLE = "administrator"
 _LEGACY = {"admin": "administrator", "sales": "project_manager", "manufacturing": "production_manager",
@@ -133,12 +135,22 @@ def _refusal(topic: str, role: str) -> Dict[str, Any]:
             "hint": "Ask an administrator if your role should see this; access follows MES User Management."}
 
 
-def _strip_costs(value: Any) -> Any:
+def _strip(value: Any, fields: Set[str]) -> Any:
     if isinstance(value, dict):
-        return {k: _strip_costs(v) for k, v in value.items() if k not in COST_FIELDS}
+        return {k: _strip(v, fields) for k, v in value.items() if k not in fields}
     if isinstance(value, list):
-        return [_strip_costs(v) for v in value]
+        return [_strip(v, fields) for v in value]
     return value
+
+
+def without_internal_notes(tools: List[Callable[..., Any]]) -> List[Callable[..., Any]]:
+    """The same tools with the team's own notes on a record left out of what the free-form queries return."""
+    def hide(fn: Callable[..., Any]) -> Callable[..., Any]:
+        @functools.wraps(fn)
+        def run(*args: Any, **kwargs: Any) -> Any:
+            return _strip(fn(*args, **kwargs), INTERNAL_NOTES)
+        return run
+    return [hide(t) if t.__name__ in GENERIC_DB_TOOLS else t for t in tools]
 
 
 def _guarded(fn: Callable[..., Any], topic: str, role: str, personal_only: bool, hide_costs: bool) -> Callable[..., Any]:
@@ -148,7 +160,7 @@ def _guarded(fn: Callable[..., Any], topic: str, role: str, personal_only: bool,
         if personal_only and not about_me:
             return _refusal(topic + " for other people", role)
         res = fn(*args, **kwargs)
-        return _strip_costs(res) if hide_costs else res
+        return _strip(res, COST_FIELDS) if hide_costs else res
     return wrapper
 
 
