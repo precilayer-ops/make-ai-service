@@ -59,6 +59,14 @@ class LiveQuotes(unittest.TestCase):
         off = [m["_id"] for m in saved if abs(sum(quote_price.cnc_cost_lines(m, 1)[0].values()) - _js_num(m["cnc_unit_Cost1"])) > 0.5]
         self.assertLess(len(off), len(saved) * 0.1, off[:5])
 
+    def test_a_quotation_with_priced_parts_is_never_called_not_priced(self):
+        """Its saved total can be 0; its own page adds up the parts."""
+        quote = get_analytics_db()["quotes"].find_one({"price1": 0, "partsData.price1": {"$gt": 0}})
+        if not quote:
+            self.skipTest("no such quotation in this database")
+        rapid = get_quotation_price_breakdown(f"{quote['RefId']}-V-{quote['version']}")["totals_by_option"]["RAPID"]
+        self.assertGreater(rapid["parts"], 0)
+
     def test_versions(self):
         quote = get_analytics_db()["quotes"].find_one({"version": 1}, {"RefId": 1})
         self.assertEqual(get_quotation_price_breakdown(f"{quote['RefId']}-V-0")["version"], 0)

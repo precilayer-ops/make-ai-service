@@ -1,8 +1,11 @@
 """trace_reference follows one reference through quotation, order, invoices, MES jobs and supplier purchase orders."""
 import unittest
+from datetime import datetime
 from unittest.mock import patch
 
-from services.analytics_tools import _reference_base, order_row_status
+from bson import ObjectId
+
+from services.analytics_tools import _js_num, _latest_comments, _listed_parts, _reference_base, _supplier_reply, order_row_status, part_name, parts_total
 
 try:
     from services.analytics_tools import get_analytics_db, get_sc_analytics_db, trace_reference
@@ -38,8 +41,88 @@ class RowStatus(unittest.TestCase):
         self.assertIsNone(order_row_status([]))
 
 
+class Parts(unittest.TestCase):
+    def test_a_part_is_named_like_the_page_does(self):
+        file = {"originalname": "085DAP36.stp"}
+        self.assertEqual(part_name({"linePartName": "", "selectedFile": file, "description": "x"}), "085DAP36.stp")
+        self.assertEqual(part_name({"partName": "Bush", "selectedFile": file}), "Bush")
+        self.assertIsNone(part_name({"linePartName": "", "selectedFile": None}))
+
+    def test_the_parts_total_is_price_times_quantity(self):
+        quote = {"price1": 0, "partsData": [{"price1": "20", "Qty": "2"}, {"price1": 2.5, "Qty": 1}, {"price1": None}]}
+        self.assertEqual((parts_total(quote, 1), parts_total(quote, 2), parts_total({}, 1)), (42.5, 0, 0))
+
+    def test_a_long_list_says_how_many_there_are(self):
+        got = _listed_parts([{"linePartName": f"P{i}", "Qty": "2", "masterPartsDataCNCId": f"id{i}"} for i in range(20)], {"id0": {"material": "AL6061"}})
+        self.assertEqual((got["parts_count"], len(got["parts"])), (20, 15))
+        self.assertEqual(got["parts"][:2], [{"part": "P0", "quantity": 2, "material": "AL6061"}, {"part": "P1", "quantity": 2}])
+        self.assertEqual(_listed_parts([{"partName": "A", "qty": 3}])["parts"], [{"part": "A", "quantity": 3}])
+        self.assertEqual(_listed_parts(None), {"parts_count": 0, "parts": []})
+
+
+class PageDetails(unittest.TestCase):
+    def test_a_supplier_who_has_not_quoted_has_no_price(self):
+        waiting = _supplier_reply({"price": 0, "leadTime": 0, "status": "Pending"}, "Acme")
+        self.assertEqual((waiting["supplier"], waiting["price"], waiting["lead_time_business_days"], waiting["quoted"]), ("Acme", None, None, None))
+        self.assertNotIn("decline_reason", waiting)
+
+    def test_a_reply_gives_its_price_or_why_it_was_declined(self):
+        quoted = _supplier_reply({"price": 68.2, "leadTime": 2, "quoteSubmitDate": datetime(2026, 12, 30), "isSelected": True}, "Acme")
+        self.assertEqual((quoted["price"], quoted["lead_time_business_days"], quoted["quoted"], quoted["selected"]), (68.2, 2, "2026-12-30", True))
+        declined = _supplier_reply({"isDeclined": True, "declineReason": "Capacity"}, "Acme")
+        self.assertEqual((declined["declined"], declined["decline_reason"]), (True, "Capacity"))
+
+    def test_the_newest_comments_come_first(self):
+        comments = [{"adminName": "A", "comment": str(d), "createdAt": datetime(2026, 1, d)} for d in range(1, 9)]
+        self.assertEqual([c["comment"] for c in _latest_comments({"adminComments": comments})], ["8", "7", "6", "5", "4"])
+        self.assertEqual(_latest_comments({}), [])
+
+
 @unittest.skipIf(_DB is None, "database not reachable")
 class TraceOnLiveRecords(unittest.TestCase):
+    def test_an_order_shows_its_owner_value_and_comments(self):
+        """The value is the Spend Dashboard's; without tax it is parts, shipping and certification."""
+        orders = list(get_analytics_db()["checkouts"].find({"adminOwnerId": {"$nin": [None, ""]}}).sort("_id", -1).limit(4))
+        for o in orders:
+            q = get_analytics_db()["quotes"].find_one({"_id": o["quoteId"]})
+            row = next((r for r in trace_reference(o["RefId"], limit=25)["orders"] if r["order"] == o["RefId"]), None)
+            if not q or not row:
+                continue
+            owner = get_analytics_db()["users"].find_one({"_id": ObjectId(str(o["adminOwnerId"]))}) or {}
+            self.assertEqual(row["sales_owner"], " ".join(filter(None, (owner.get("firstName"), owner.get("lastName")))) or None)
+            self.assertEqual(len(row["admin_comments"]), min(len(o.get("adminComments") or []), 5))
+            parts = parts_total(q, o["quoteSelectedShipMethod"])
+            extras = _js_num(o.get("shippingCharge")) + _js_num(o.get("orderCertificationsCost"))
+            self.assertAlmostEqual(row["value_excl_tax"], parts + extras if parts else 0, delta=0.02, msg=o["RefId"])
+            self.assertGreaterEqual(row["value_incl_tax"], row["value_excl_tax"])
+
+    def test_a_quotation_shows_whether_it_was_sent_and_its_outcome(self):
+        for q in get_analytics_db()["quotes"].find({"$or": [{"isSent": True}, {"quotationOutcome": {"$ne": None}}, {"adminComments.0": {"$exists": True}}]}).sort("_id", -1).limit(6):
+            got = trace_reference(f"{q['RefId']}-V-{q.get('version') or 0}")["quotation"]
+            self.assertEqual((got["sent_to_customer"], got["outcome"]["result"]), (bool(q.get("isSent")), q.get("quotationOutcome")), q["RefId"])
+            self.assertEqual(len(got["admin_comments"]), min(len(q.get("adminComments") or []), 5))
+
+    def test_a_quotation_and_its_rfqs_list_their_parts(self):
+        for q in get_analytics_db()["quotes"].find({"partsData.0": {"$exists": True}}).sort("_id", -1).limit(8):
+            got = trace_reference(f"{q['RefId']}-V-{q.get('version') or 0}")
+            quotation = got["quotation"]
+            self.assertEqual((quotation["details_of_version"], quotation["parts_count"]), (q.get("version"), len(q["partsData"])), q["RefId"])
+            self.assertEqual([p["part"] for p in quotation["parts"]], [part_name(p) for p in q["partsData"][:15]])
+            if parts_total(q, 1):
+                self.assertTrue(next(v for v in quotation["versions"] if v["version"] == q.get("version"))["value"], q["RefId"])
+            for rfq in got["supplier_rfqs"]:
+                self.assertTrue(rfq["parts_count"], rfq)
+
+    def test_the_parts_are_those_of_the_version_asked_for(self):
+        newer = get_analytics_db()["quotes"].find_one({"version": {"$gte": 1}}, sort=[("_id", -1)])
+        if not newer:
+            self.skipTest("no quotation with two versions in this database")
+        versions = {q["version"]: q for q in get_analytics_db()["quotes"].find({"RefId": newer["RefId"]})}
+        self.assertEqual(trace_reference(newer["RefId"])["quotation"]["details_of_version"], max(versions))
+        for number, q in versions.items():
+            quotation = trace_reference(f"{newer['RefId']}-V-{number}")["quotation"]
+            self.assertEqual((quotation["details_of_version"], quotation["parts_count"]), (number, len(q["partsData"])))
+
     """The trace must find exactly the records an independent query finds, for real references in the database."""
 
     def _ordered_quote_with_invoice(self):
