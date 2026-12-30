@@ -24,7 +24,7 @@ from core.guardrails import (
     should_force_tool,
     wants_technical,
 )
-from core.intent import callable_tools, challenge_note, draft_note, followup_note, nc_context, outside_letter, resolve_intent, select_tools
+from core.intent import callable_tools, challenge_note, draft_note, followup_note, nc_context, outside_letter, resolve_intent, select_tools, supplier_letter
 from core.progress import BACKUP_MODEL, CORRECTING, READING, START, StatusTracker, tool_status
 from core.numfmt import indian_grouping
 from core.timefmt import india_times
@@ -752,7 +752,7 @@ class LLMRouter:
                 start_sources(earlier_user_texts(prompt, messages) + [user_text])
                 permitted, access_note = filter_tools(ERP_ANALYTICS_TOOLS)
                 if to_outsider:
-                    permitted = without_internal_notes(permitted)
+                    permitted = without_internal_notes(permitted, to_supplier=supplier_letter(user_text, page_note))
                 allowed_tools = select_tools(intent, permitted, nc_context(user_text, earlier_user_texts(prompt, messages))) + card_tools
                 sys_prompt += access_note
                 tool_config, _ = build_bedrock_tool_config(allowed_tools)

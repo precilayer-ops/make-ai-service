@@ -91,6 +91,8 @@ COST_FIELDS = {"hourlyRate"}
 # database gives them and by the name trace_reference does.
 INTERNAL_NOTES = {"quotationOutcome", "quotationOutcomeReason", "quotationOutcomeRemarks", "adminComments", "holdReason",
                   "outcome", "admin_comments", "hold_reason", "supplier_replies"}
+# What trace_reference says about the customer and what they pay, kept out of an email to a supplier as well.
+CUSTOMER_DETAILS = {"customer", "customer_po", "billing_address", "value", "value_incl_tax", "value_excl_tax", "total_incl_tax"}
 
 ADMIN_ROLE = "administrator"
 _LEGACY = {"admin": "administrator", "sales": "project_manager", "manufacturing": "production_manager",
@@ -145,12 +147,13 @@ def _strip(value: Any, fields: Set[str]) -> Any:
     return value
 
 
-def without_internal_notes(tools: List[Callable[..., Any]]) -> List[Callable[..., Any]]:
-    """The same tools with the team's own notes on a record left out of what they return."""
+def without_internal_notes(tools: List[Callable[..., Any]], to_supplier: bool = False) -> List[Callable[..., Any]]:
+    """The same tools with the team's own notes on a record left out of what they return, and for an email to a supplier the
+    customer's details too."""
     def hide(fn: Callable[..., Any]) -> Callable[..., Any]:
         @functools.wraps(fn)
         def run(*args: Any, **kwargs: Any) -> Any:
-            return _strip(fn(*args, **kwargs), INTERNAL_NOTES)
+            return _strip(fn(*args, **kwargs), INTERNAL_NOTES | CUSTOMER_DETAILS if to_supplier else INTERNAL_NOTES)
         return run
     return [hide(t) if t.__name__ in GENERIC_DB_TOOLS | {"trace_reference"} else t for t in tools]
 

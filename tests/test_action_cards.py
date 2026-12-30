@@ -8,6 +8,7 @@ from bson import ObjectId
 
 from core import llm_router as router_module
 from core.access import without_internal_notes
+from core.intent import supplier_letter
 from core.llm_router import LLMRouter
 from schemas.chat import ChatMessage
 from services import action_cards
@@ -232,6 +233,26 @@ class InTheChat(_WithRecords):
                     "orders": [{"order": "S9GN V-0", "hold_reason": "no supplier"}], "supplier_rfqs": [{"rfq": "9GN-V-0", "supplier_replies": [{"price": 68.2}]}]}
         self.assertEqual(without_internal_notes([trace_reference])[0]("9GN"), {
             "quotation": {"sent_to_customer": True}, "orders": [{"order": "S9GN V-0"}], "supplier_rfqs": [{"rfq": "9GN-V-0"}]})
+
+    def test_an_email_to_a_supplier_leaves_the_customer_out(self):
+        def trace_reference(reference: str) -> dict:
+            """Trace."""
+            return {"customer": {"email": "a@b.c"}, "orders": [{"order": "S9GN V-0", "value_incl_tax": 90, "customer_po": "7"}],
+                    "supplier_pos": [{"purchase_order": "S-PLS-1", "amount": 50}]}
+        self.assertEqual(without_internal_notes([trace_reference], to_supplier=True)[0]("9GN"),
+                         {"orders": [{"order": "S9GN V-0"}], "supplier_pos": [{"purchase_order": "S-PLS-1", "amount": 50}]})
+        self.assertIn("customer", without_internal_notes([trace_reference])[0]("9GN"))  # an email to the customer needs them
+
+    def test_who_an_email_is_for(self):
+        po, order = "OPEN RECORD: the user has purchase order S-PLS-1 open", "OPEN RECORD: the user has sales order S9GN open"
+        for text, page, supplier in (
+                ("Draft a follow-up email to the supplier about this purchase order", po, True),
+                ("Draft an email about customer order S9GN to our vendor", "", True),
+                ("Draft an email to the customer that the supplier is late", po, False),
+                ("Draft a delay email to the customer for this order", order, False),
+                ("Write them an email about this", po, True), ("Write them an email about this", order, False),
+                ("Write a supplier reminder email", "", True)):
+            self.assertEqual(supplier_letter(text, page), supplier, text)
 
     def test_other_drafts_keep_them(self):
         for request in ("Write a report on quotation 9GN", "Draft an email to the sales team about 9GN", "Draft an email to the customer saying why 9GN is lost"):

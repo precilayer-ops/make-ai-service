@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from bson import ObjectId
 
-from services.analytics_tools import _js_num, _latest_comments, _listed_parts, _reference_base, _supplier_reply, order_row_status, part_name, parts_total
+from services.analytics_tools import _js_num, _latest_comments, _listed_parts, _reference_base, _supplier_reply, order_row_status, part_name, parts_total, quotation_asked_for
 
 try:
     from services.analytics_tools import get_analytics_db, get_sc_analytics_db, trace_reference
@@ -60,6 +60,29 @@ class Parts(unittest.TestCase):
         self.assertEqual(_listed_parts(None), {"parts_count": 0, "parts": []})
 
 
+class VersionAskedFor(unittest.TestCase):
+    """9GN was ordered on version 0 and revised twice since."""
+    QUOTES = [{"_id": f"q{v}", "version": v} for v in range(3)]
+
+    def version(self, reference, ordered=("q0",), order=None):
+        return quotation_asked_for(reference, self.QUOTES, [{"quoteId": i} for i in ordered], order)["version"]
+
+    def test_an_invoice_or_customer_po_number_gives_the_ordered_version(self):
+        self.assertEqual(self.version("111111", order={"quoteId": "q0"}), 0)
+        self.assertEqual(self.version("111111", ordered=("q0", "q1"), order={"quoteId": "q0"}), 0)
+        self.assertEqual(self.version("PO/V-2", order={"quoteId": "q0"}), 0)  # their number, not our version
+
+    def test_an_order_reference_without_a_version_gives_the_ordered_one(self):
+        self.assertEqual((self.version("S9GN"), self.version("s-9gn")), (0, 0))
+        self.assertEqual(self.version("S9GN", ordered=("q0", "q1")), 1)
+        self.assertEqual(self.version("S9GN", ordered=()), 2)
+
+    def test_a_named_version_wins_and_a_quotation_reference_gives_the_latest(self):
+        self.assertEqual((self.version("9GN-V-1"), self.version("S9GN V-0"), self.version("S-PLS-1-9GN-V-1_2")), (1, 0, 1))
+        self.assertEqual((self.version("9GN"), self.version("9GN-V-7")), (2, 2))
+        self.assertIsNone(quotation_asked_for("9GN", [], []))
+
+
 class PageDetails(unittest.TestCase):
     def test_a_supplier_who_has_not_quoted_has_no_price(self):
         waiting = _supplier_reply({"price": 0, "leadTime": 0, "status": "Pending"}, "Acme")
@@ -80,6 +103,51 @@ class PageDetails(unittest.TestCase):
 
 @unittest.skipIf(_DB is None, "database not reachable")
 class TraceOnLiveRecords(unittest.TestCase):
+    def test_an_order_on_an_older_version_gives_that_versions_details(self):
+        db = get_analytics_db()
+        latest = {}
+        for q in db["quotes"].find({}, {"RefId": 1, "version": 1}).sort("version", 1):
+            latest[q["RefId"]] = q["_id"]
+        checked = 0
+        for o in db["checkouts"].find().sort("_id", -1):
+            q = db["quotes"].find_one({"_id": o["quoteId"]})
+            if not q or latest[q["RefId"]] == q["_id"]:
+                continue
+            po, inv = o.get("purchaseOrderNumber"), db["invoices"].find_one({"salesOrderId": o["_id"]}, {"invoiceNumber": 1})
+            numbers = [inv["invoiceNumber"]] if inv else []
+            if po and db["checkouts"].count_documents({"purchaseOrderNumber": po}) == 1:
+                numbers.append(po)
+            for number in numbers:
+                if _reference_base(number):
+                    continue
+                got = trace_reference(number, limit=25)
+                self.assertEqual((got["quotation"]["details_of_version"], got["quotation"]["parts_count"]), (q["version"], len(q["partsData"])), number)
+                row = next(r for r in got["orders"] if r["order"] == o["RefId"])
+                self.assertEqual((row["quotation_version"], "parts" in row), (q["version"], False))
+                checked += 1
+            if checked >= 4:
+                break
+        if not checked:
+            self.skipTest("no order on an older version in this database")
+
+    def test_an_order_on_another_version_than_the_details_lists_its_own_parts(self):
+        db = get_analytics_db()
+        for o in db["checkouts"].find().sort("_id", -1):
+            q = db["quotes"].find_one({"_id": o["quoteId"]})
+            if q and db["quotes"].count_documents({"RefId": q["RefId"], "version": {"$gt": q["version"]}}):
+                row = next(r for r in trace_reference(q["RefId"], limit=25)["orders"] if r["order"] == o["RefId"])  # 9GN: the latest
+                self.assertEqual((row["quotation_version"], row["parts_count"]), (q["version"], len(q["partsData"])))
+                return
+        self.skipTest("no order on an older version in this database")
+
+    def test_an_invoice_shows_its_payment(self):
+        for i in get_analytics_db()["invoices"].find({"invoiceNumber": {"$ne": None}}).sort("_id", -1).limit(4):
+            row = next((r for r in trace_reference(i["invoiceNumber"], limit=25).get("invoices", []) if r["invoice"] == i["invoiceNumber"]), None)
+            if row:
+                paid_on = i.get("paymentDate")
+                self.assertEqual((row["payment_terms_days"], row["paid"], row["payment_date"]),
+                                 (i.get("paymentTerm"), bool(i.get("isPaid")), paid_on.date().isoformat() if paid_on else None))
+
     def test_an_order_shows_its_owner_value_and_comments(self):
         """The value is the Spend Dashboard's; without tax it is parts, shipping and certification."""
         orders = list(get_analytics_db()["checkouts"].find({"adminOwnerId": {"$nin": [None, ""]}}).sort("_id", -1).limit(4))
