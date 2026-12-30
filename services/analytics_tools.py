@@ -708,6 +708,24 @@ def _reference_base(reference: str) -> Optional[str]:
     return m.group(1).upper() if m else None
 
 
+def quotation_asked_for(reference: str, quotes: List[Dict[str, Any]], orders: List[Dict[str, Any]], order: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
+    """Which version of a quotation a reference is about, from its versions oldest first. An order stays on the version the
+    customer ordered when the quotation is revised later, so: order (the one an invoice number or customer PO number led to)
+    gives its own version; then the version named (9GN-V-0); then, for an order reference without one (S9GN), the version
+    ordered last; else the latest."""
+    named = re.search(r"\bV-?(\d+)", reference, re.I)
+    if order:
+        wanted = [q for q in quotes if q["_id"] == order.get("quoteId")]
+    elif named:
+        wanted = [q for q in quotes if int(_js_num(q.get("version"))) == int(named.group(1))]
+    elif re.match(r"S-?\d", reference, re.I):
+        ordered = {o.get("quoteId") for o in orders}
+        wanted = [q for q in quotes if q["_id"] in ordered]
+    else:
+        wanted = []
+    return (wanted or quotes or [None])[-1]
+
+
 _ORDER_CARD_NAMES = {"in_progress": "In Progress", "hold": "Hold", "shipped": "Shipped", "delivered": "Delivered", "invoiced": "Invoiced",
                      "completed": "Completed", "issues": "Issues", "cancelled": "Cancelled"}
 _INVOICE_CARD_NAMES = {"draft": "Draft", "approved": "Approved", "shipment_notified": "Shipment notified", "sent": "Sent (unpaid)", "paid": "Paid"}
@@ -807,8 +825,8 @@ def trace_reference(reference: str, limit: int = 10) -> Dict[str, Any]:
         limit: Maximum number of records to list per stage (default 10).
 
     Returns:
-        found, customer, quotation (versions; for the version asked for or the latest its sales owner, process, sent date, outcome,
-        certifications, admin comments and parts), supplier_rfqs (status, parts, each supplier's reply with price and lead time), orders (page status, customer PO, value, owners, hold reason, delivery, addresses, admin comments), invoices (page status,
+        found, customer, quotation (versions; for the version asked for, the one ordered, or the latest, its sales owner, process, sent date, outcome,
+        certifications, admin comments and parts), supplier_rfqs (status, parts, each supplier's reply with price and lead time), orders (page status, customer PO, the quotation version ordered, value, owners, hold reason, delivery, addresses, admin comments), invoices (page status,
         amounts, payment terms and date, shipped and delivered dates, carrier, tracking, and the lines each one shipped), mes_jobs (status, due date, quantities), supplier_pos (the sales_order the ERP links it to, null when it is linked to none, supplier, status, due_to_ship, shipped, or part_shipped when the rest is still to be shipped, approved and accepted dates, owner, shipping address, bills, parts) and
         where_it_is, a one-line summary of the furthest stage reached.
     """
@@ -819,6 +837,7 @@ def trace_reference(reference: str, limit: int = 10) -> Dict[str, Any]:
         make, sc, mes = get_analytics_db(), get_sc_analytics_db(), get_mes_analytics_db()
         cap = max(1, min(int(limit or 10), 25))
         base = _reference_base(ref_in)
+        order = None
         if not base:  # not a quotation-style reference: an invoice number or the customer's PO number
             inv = make["invoices"].find_one({"invoiceNumber": {"$regex": "^" + re.escape(ref_in) + "$", "$options": "i"}})
             order = make["checkouts"].find_one({"_id": inv["salesOrderId"]}) if inv else make["checkouts"].find_one(
@@ -871,13 +890,16 @@ def trace_reference(reference: str, limit: int = 10) -> Dict[str, Any]:
         company = make["companies"].find_one({"_id": buyer.get("companySiteId")}, {"companyName": 1, "taxes": 1, "taxes2": 1}) if buyer and buyer.get("companySiteId") else None
         cur = get_org_currency().get("currency_symbol", "")
         latest = quotes[-1] if quotes else None
-        named = re.search(r"\bV-?(\d+)", ref_in, re.I)
-        shown = next((q for q in quotes if named and int(_js_num(q.get("version"))) == int(named.group(1))), latest)
+        shown = quotation_asked_for(ref_in, quotes, orders, order)
         owner_ids = {str(r.get(f)) for r in [*orders, *pos, shown or {}] for f in ("adminOwnerId", "projectOwnerId") if ObjectId.is_valid(str(r.get(f)))}
         owners = {str(u["_id"]): _full_name(u) for u in make["users"].find(
             {"_id": {"$in": [ObjectId(i) for i in owner_ids]}}, {"firstName": 1, "lastName": 1})} if owner_ids else {}
         suppliers = {c["_id"]: c.get("companyName") for c in sc["suppliercompanies"].find(
             {"_id": {"$in": [o.get("supplierId") for o in offers]}}, {"companyName": 1})} if offers else {}
+
+        def ordered_version(o):  # with its own parts when the details above them are another version's
+            q = (o["quote"] or [{}])[0]
+            return {"quotation_version": q.get("version"), **({} if q.get("_id") == shown["_id"] else _listed_parts(q.get("partsData")))}
 
         def order_value(o):
             inc, ex = _order_values({**o, "quoteId": (o["quote"] or [{}])[0], "companyInfo": company})
@@ -888,7 +910,7 @@ def trace_reference(reference: str, limit: int = 10) -> Dict[str, Any]:
             return ", ".join(str(a[k]) for k in ("addressLineOne", "addressLineTwo", "city", "state", "postalCode", "country") if a.get(k)) or None
 
         out_orders = [{
-            "order": o.get("RefId"), "customer_po": o.get("purchaseOrderNumber"),
+            "order": o.get("RefId"), "customer_po": o.get("purchaseOrderNumber"), **ordered_version(o),
             "status_on_page": order_row_status(_on_cards(cards, _ORDER_CARD_NAMES, o)) or ("Invoiced" if "Invoiced" in _on_cards(cards, _ORDER_CARD_NAMES, o) else "Open"),
             "on_page_cards": _on_cards(cards, _ORDER_CARD_NAMES, o),
             "placed": _day(o.get("createdAt")), "customer_expected_delivery": _day(o.get("customerExpectedDeliveryDate")),
@@ -955,7 +977,8 @@ def trace_reference(reference: str, limit: int = 10) -> Dict[str, Any]:
             "orders": out_orders, "invoices": out_invoices, "mes_jobs": out_jobs, "supplier_pos": out_pos,
             "counts": {"orders": len(orders), "invoices": len(invoices), "mes_jobs": len(jobs), "supplier_pos": len(pos)},
             "where_it_is": "; ".join(stages),
-            "note": "status_on_page is the status the Sales Orders page shows for the order; on_page_cards lists every card the record is counted on (an order can be on In Progress and Invoiced at once). A missing stage means no record exists there yet. "
+            "note": "The quotation's details and parts are those of details_of_version. An order is for its own quotation_version: when that is another version, its parts are listed with the order, and the quotation's other details are not that order's; say which version you give. Say yes or no, never true or false. "
+                    "status_on_page is the status the Sales Orders page shows for the order; on_page_cards lists every card the record is counted on (an order can be on In Progress and Invoiced at once). A missing stage means no record exists there yet. "
                     f"parts lists the first {_MOST_PARTS_LISTED} of parts_count; prices per part are in get_quotation_price_breakdown. A field that is null or an empty list is not set on the record: say so. "
                     f"Never say a record has none of something this result has no field for: say you cannot see it. admin_comments are the newest {_MOST_COMMENTS}. A quoted date on a supplier reply means they sent a price. "
                     "A line shipped on its invoice's shipped date: asked when lines shipped, list each invoice's lines (part and shipped_qty) with that date; an invoice with no shipped date has not been marked shipped.",

@@ -54,6 +54,23 @@ def outside_letter(text: str) -> bool:
     m = _DRAFT.search(text)
     return bool(m and _LETTER.search(m.group(0)) and not _INSIDE.search(text))
 
+
+_TO = r"\b(to|for|ask|tell|remind|e-?mail) (the |our |this |that |their )?"
+_TO_SUPPLIER = re.compile(_TO + r"(supplier|vendor)", _I)
+_TO_CUSTOMER = re.compile(_TO + r"(customer|client|buyer)", _I)
+_SUPPLIER = re.compile(r"\b(supplier|vendor)", _I)
+_CUSTOMER = re.compile(r"\b(customer|client|buyer)", _I)
+_SUPPLIER_PAGE = re.compile(r"OPEN RECORD: the user has (purchase order|supplier bill|supplier RFQ|supplier offer) ")
+
+
+def supplier_letter(text: str, page_note: str = "") -> bool:
+    """Is this letter for a supplier? By whom it is written to, else by who is mentioned, else ("write them an email") by the
+    page it is asked on."""
+    for pattern, answer in ((_TO_SUPPLIER, True), (_TO_CUSTOMER, False), (_SUPPLIER, True), (_CUSTOMER, False)):
+        if pattern.search(text):
+            return answer
+    return bool(_SUPPLIER_PAGE.match(page_note))
+
 _BASE = {"get_knowledge_reference"}
 _CODE = {"find_in_code", "read_code_file", "search_codebase", "read_pm2_logs"}
 _CAD_TOOLS = {"estimate_cad_part_cost", "get_manufacturing_master_data", "get_cam_setup_and_tooling_advice"}
