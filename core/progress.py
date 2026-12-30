@@ -62,6 +62,8 @@ TOOL_STATUS = {
     "read_pm2_logs": "Checking the service activity",
     "generate_haas_nc_program": "Writing the NC program",
     "lint_nc_program": "Checking the NC program",
+    "suggest_quotation_outcome": "Preparing the change for you to check",
+    "suggest_comment": "Preparing the comment for you to check",
 }
 GENERIC_TOOL = "Looking up data"
 START = "Understanding your question"

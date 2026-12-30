@@ -52,3 +52,4 @@ class SendMessageRequest(BaseModel):
         description="When True, force pure AI engineering cost/cycle-time estimation instead of rigid ERP/CAD formulas.",
     )
     page_path: Optional[str] = Field(default=None, description="Address of the app page behind the chat (its open record)")
+    actions: Optional[List[str]] = Field(default=None, description="Changes the app can save for this person from a card in the chat")

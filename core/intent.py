@@ -41,6 +41,19 @@ def _written_analysis(text: str) -> bool:
     m = _DRAFT.search(text)
     return bool(m and _ANALYSIS.search(m.group(0)))
 
+
+_LETTER = re.compile(r"\b(e-?mails?|mails?|letters?|messages?|repl(y|ies)|notices?)$", _I)
+_INSIDE = re.compile(
+    r"\b(team|colleagues?|managers?|management|supervisors?|operators?|directors?|boss|internal(ly)?|sales owner|"
+    r"outcomes?|won(?!['’]?t)|lost|on hold|(admin )?comments?)\b", _I)
+
+
+def outside_letter(text: str) -> bool:
+    """Is this a request for an email or letter to someone outside the company? Not a report or a note, not one for the
+    team, and not one that itself asks about the outcome or the comments."""
+    m = _DRAFT.search(text)
+    return bool(m and _LETTER.search(m.group(0)) and not _INSIDE.search(text))
+
 _BASE = {"get_knowledge_reference"}
 _CODE = {"find_in_code", "read_code_file", "search_codebase", "read_pm2_logs"}
 _CAD_TOOLS = {"estimate_cad_part_cost", "get_manufacturing_master_data", "get_cam_setup_and_tooling_advice"}
@@ -153,10 +166,12 @@ def draft_note(intent: str, text: str) -> str:
         "not 'found at inspection'), no effect on anyone, and no promise (not 'actively working', not 'expedite', not "
         "'priority', not 'tracking details', not a new date). To a customer, never name a supplier or a supplier purchase "
         "order, and never give a cost, a margin or an internal status (such as Draft or In QC): a cause you found in the "
-        "records goes in the line after the draft, for the user to decide. Greet the customer by the name in the records. "
+        "records goes in the line after the draft, for the user to decide. Never tell a customer a "
+        "quotation's outcome (WON, LOST, HOLD), its reason or remarks, or an admin comment, even if they came up earlier in "
+        "this chat, unless this message asks you to: say it in the line after the draft. Greet the customer by the name in the records. "
         "Put each detail you do not have in brackets, such as "
         "[Reason for the delay]; possible causes or actions, where the document has a place for them, are labelled as possible. "
-        "After the draft, say in one line which details are placeholders, and in another anything in the records that speaks "
+        "After the draft, write a line with only ---, then say in one line which details are placeholders, and in another anything in the records that speaks "
         "against sending it, such as an invoice that is still a draft, already paid or not due yet."
     )
 
