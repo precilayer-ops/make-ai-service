@@ -585,6 +585,7 @@ async def send_message_stream(
                 provider_mode=effective_provider_mode,
                 disable_tools=disable_tools,
                 page_note=page_note,
+                actions=req.actions,
             ),
             user=current_user,
             endpoint=f"/api/v1/ai/conversations/{conversation_id}/messages",
