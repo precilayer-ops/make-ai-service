@@ -24,15 +24,15 @@ from core.guardrails import (
     should_force_tool,
     wants_technical,
 )
-from core.intent import callable_tools, challenge_note, draft_note, followup_note, nc_context, resolve_intent, select_tools
+from core.intent import callable_tools, challenge_note, draft_note, followup_note, nc_context, outside_letter, resolve_intent, select_tools
 from core.progress import BACKUP_MODEL, CORRECTING, READING, START, StatusTracker, tool_status
 from core.numfmt import indian_grouping
 from core.timefmt import india_times
 from core.verify import check_answer, checks_apply, closing_note, repair_figures, repair_notice
 from core.prompts import UPLOAD_DIR, get_system_instruction_async, today_note
 from schemas.chat import ChatMessage, ChatResponse
-from core.access import denied_tool_reply, filter_tools
-from services.action_cards import ASK_COMMENT, card_request, cards_from, cards_text, comment_without_text, not_saved_note
+from core.access import denied_tool_reply, filter_tools, without_internal_notes
+from services.action_cards import ASK_COMMENT, card_request, cards_from, cards_text, comment_without_text, not_saved_note, without_card_turns
 from services.nc_tools import add_source, start_sources
 from services.analytics_tools import ERP_ANALYTICS_TOOLS
 
@@ -728,6 +728,9 @@ class LLMRouter:
         yield tracker.next(START)  # first sign of life, before any setup work
         card_tools, card_rules = ([], "") if disable_tools else card_request(user_text, earlier_user_texts(prompt, messages), actions)
         intent = "unknown" if disable_tools else "data" if card_tools else resolve_intent(user_text, earlier_user_texts(prompt, messages))
+        to_outsider = intent == "draft" and outside_letter(user_text)
+        if to_outsider:
+            messages = without_card_turns(messages or [])
         force_tool = should_force_tool(user_text, intent)
         converse_msgs, has_media = await asyncio.to_thread(_normalize_bedrock_messages, prompt, messages)
         provider, candidates = select_bedrock_models(
@@ -748,6 +751,8 @@ class LLMRouter:
                 logger.info(f"Chat intent={intent}")
                 start_sources(earlier_user_texts(prompt, messages) + [user_text])
                 permitted, access_note = filter_tools(ERP_ANALYTICS_TOOLS)
+                if to_outsider:
+                    permitted = without_internal_notes(permitted)
                 allowed_tools = select_tools(intent, permitted, nc_context(user_text, earlier_user_texts(prompt, messages))) + card_tools
                 sys_prompt += access_note
                 tool_config, _ = build_bedrock_tool_config(allowed_tools)

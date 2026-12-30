@@ -16,6 +16,7 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 from core.db import serialize_mongo
 from core.identity import current_user
 from core.intent import classify_intent
+from schemas.chat import ChatMessage
 from services.analytics_tools import _js_num, _reference_base, get_analytics_db
 
 # The reasons the ERP offers on its Quotation Outcome form (AdminQuote.js and Quotes.js: holdReasons, lostReasons).
@@ -210,6 +211,25 @@ def cards_from(tool_results: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return cards
 
 
+_CARD_INTRO = "I prepared this change on a card for you to check. It is saved only if you click Save on the card."
+_CARD_RECORD = re.compile(r"^- (.+?): (?:outcome |add a comment)", re.M)
+
+
+def without_card_turns(messages: List[ChatMessage]) -> List[ChatMessage]:
+    """The chat with each request for a card, and the reply that came with the card, cut down to the record they were about.
+    For an email to a customer: an outcome, its reason and a comment are internal, and with them in the chat the model wrote
+    them into the email although a rule told it not to."""
+    kept: List[ChatMessage] = []
+    for m in messages:
+        if m.role in ("assistant", "model") and _CARD_INTRO in m.content:
+            records = " and ".join(dict.fromkeys(_CARD_RECORD.findall(m.content)))
+            if kept and kept[-1].role == "user":
+                kept[-1] = kept[-1].model_copy(update={"content": f"I am working on {records}."})
+            m = m.model_copy(update={"content": f"OK, {records}."})
+        kept.append(m)
+    return kept
+
+
 def cards_text(cards: List[Dict[str, Any]]) -> str:
     """The reply that goes with the cards. It is fixed text, so it can never claim that something was saved."""
     def line(card: Dict[str, Any]) -> str:
@@ -217,7 +237,7 @@ def cards_text(cards: List[Dict[str, Any]]) -> str:
         if card["kind"] in COMMENT_KINDS:
             return f"{label}: add a comment"
         return f"{label}: outcome {values['outcome']}" + (f" ({values['reason']})" if values["reason"] else "")
-    return "I prepared this change on a card for you to check. It is saved only if you click Save on the card.\n\n" + "\n".join(f"- {line(c)}" for c in cards)
+    return f"{_CARD_INTRO}\n\n" + "\n".join(f"- {line(c)}" for c in cards)
 
 
 _CLAIM = re.compile(r"\b(I['’]ve|I have|has been|have been|is now|successfully)\b[^.\n]{0,40}\b(marked|added|saved|updated|recorded|changed|set)\b", re.I)

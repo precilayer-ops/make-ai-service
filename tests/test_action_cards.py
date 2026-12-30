@@ -10,7 +10,7 @@ from core import llm_router as router_module
 from core.llm_router import LLMRouter
 from schemas.chat import ChatMessage
 from services import action_cards
-from services.action_cards import asked_changes, card_request, comment_without_text, not_saved_note, suggest_comment, suggest_quotation_outcome
+from services.action_cards import asked_changes, card_request, cards_text, comment_without_text, not_saved_note, suggest_comment, suggest_quotation_outcome
 from services.analytics_tools import ERP_ANALYTICS_TOOLS
 
 BOTH = ["quotation_outcome", "quotation_comment", "order_comment", "invoice_comment"]
@@ -199,6 +199,36 @@ class InTheChat(_WithRecords):
         model = _Model()
         text, cards, _ = self.ask(model, "add a comment to 9GN")
         self.assertEqual((text, cards, model.sent), (router_module.ASK_COMMENT, [], []))
+
+    def sent_for_a_draft(self, request):
+        """Everything the model is sent for this request, in a chat where 9GN was marked LOST and commented on."""
+        def query_database_records(collection_name: str = "quotes") -> dict:
+            """Read records."""
+            return {"records": [{"RefId": "9GN", "projectName": "Bracket", "quotationOutcome": "LOST", "quotationOutcomeReason": "Out of capacity",
+                                 "quotationOutcomeRemarks": "no machine free", "adminComments": [{"comment": "slow payer"}]}]}
+        outcome = suggest_quotation_outcome("9GN", "LOST", "Out of capacity")["card"]
+        comment = suggest_comment("9GN", "slow payer")["card"]
+        model = _Model([("query_database_records", {"collection_name": "quotes"})], *["Subject: Quotation 9GN"] * 3)
+        with patch.object(router_module, "ERP_ANALYTICS_TOOLS", [query_database_records]):
+            self.ask(model, "Mark 9GN as LOST, we were out of capacity. Remarks: no machine free", cards_text([outcome]),
+                     "add a comment to 9GN: slow payer", cards_text([comment]), request)
+        self.assertGreater(len(model.sent), 1)  # the lookup ran
+        return json.dumps(model.sent[-1]["messages"]) + json.dumps(model.sent[-1]["system"])
+
+    def test_an_email_to_a_customer_is_written_without_the_teams_notes(self):
+        for request in ("Draft a follow-up email to the customer about quotation 9GN", "Write them an email about this",
+                        "Draft an email to the customer that 9GN won't ship this week"):
+            sent = self.sent_for_a_draft(request)
+            for note in ("out of capacity", "no machine free", "slow payer", "quotationOutcome", "adminComments"):
+                self.assertNotIn(note, sent.lower() if note.islower() else sent, request)
+            self.assertIn("I am working on Quotation 9GN V-1.", sent)
+            self.assertIn("Bracket", sent)
+
+    def test_other_drafts_keep_them(self):
+        for request in ("Write a report on quotation 9GN", "Draft an email to the sales team about 9GN", "Draft an email to the customer saying why 9GN is lost"):
+            sent = self.sent_for_a_draft(request)
+            self.assertIn("quotationOutcomeReason", sent, request)
+            self.assertIn("slow payer", sent, request)
 
 
 if __name__ == "__main__":
