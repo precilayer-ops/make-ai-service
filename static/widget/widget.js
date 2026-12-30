@@ -10,7 +10,10 @@
  *     prompts: [{ label, prompt }],                // starter chips (array or () => array)
  *     enabled: true,                               // whether the app shows it to this person
  *     texts: { emptyTitle, emptyDesc, placeholder, hint, launcherTitle, ... }, // optional: the app's own wording
+ *     actions: () => ({ order_comment: async (card) => {} }),    // optional: the changes this person may save from a card, by kind
  *   });
+ * A card never saves by itself. The person's click on Save calls the app's function with exactly what the card shows; the app sends
+ * it to its own backend (which checks the role again) and resolves, or throws an Error with the reason to show.
  * The widget reads the page address itself: on a record page the chat says which record it is about and suggests questions for it.
  * Everything else (features, notices, the Alt+Shift+P shortcut) is the widget's own and the same in every app.
  *   bot.open({ prompt }) / bot.close() / bot.setEnabled(bool) / bot.setDocked(bool) / bot.setPrompts([...]) / bot.destroy()
@@ -19,7 +22,7 @@
   "use strict";
   if (window.PreciAssistant && window.PreciAssistant.version) return;
 
-  var VERSION = "1.2.0";
+  var VERSION = "1.3.0";
   var ICONS = {"bot":"<path d=\"M12 8V4H8\"/><rect width=\"16\" height=\"12\" x=\"4\" y=\"8\" rx=\"2\"/><path d=\"M2 14h2\"/><path d=\"M20 14h2\"/><path d=\"M15 13v2\"/><path d=\"M9 13v2\"/>","sparkles":"<path d=\"M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z\"/><path d=\"M20 2v4\"/><path d=\"M22 4h-4\"/><circle cx=\"4\" cy=\"20\" r=\"2\"/>","x":"<path d=\"M18 6 6 18\"/><path d=\"m6 6 12 12\"/>","maximize2":"<path d=\"M15 3h6v6\"/><path d=\"m21 3-7 7\"/><path d=\"m3 21 7-7\"/><path d=\"M9 21H3v-6\"/>","minimize2":"<path d=\"m14 10 7-7\"/><path d=\"M20 10h-6V4\"/><path d=\"m3 21 7-7\"/><path d=\"M4 14h6v6\"/>","plus":"<path d=\"M5 12h14\"/><path d=\"M12 5v14\"/>","message":"<path d=\"M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z\"/>","paperclip":"<path d=\"m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551\"/>","send":"<path d=\"M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z\"/><path d=\"m21.854 2.147-10.94 10.939\"/>","trash":"<path d=\"M10 11v6\"/><path d=\"M14 11v6\"/><path d=\"M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6\"/><path d=\"M3 6h18\"/><path d=\"M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2\"/>","edit":"<path d=\"M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z\"/>","check":"<path d=\"M20 6 9 17l-5-5\"/>","file":"<path d=\"M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z\"/><path d=\"M14 2v5a1 1 0 0 0 1 1h5\"/><path d=\"M10 9H8\"/><path d=\"M16 13H8\"/><path d=\"M16 17H8\"/>","refresh":"<path d=\"M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8\"/><path d=\"M21 3v5h-5\"/><path d=\"M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16\"/><path d=\"M8 16H3v5\"/>","cpu":"<path d=\"M12 20v2\"/><path d=\"M12 2v2\"/><path d=\"M17 20v2\"/><path d=\"M17 2v2\"/><path d=\"M2 12h2\"/><path d=\"M2 17h2\"/><path d=\"M2 7h2\"/><path d=\"M20 12h2\"/><path d=\"M20 17h2\"/><path d=\"M20 7h2\"/><path d=\"M7 20v2\"/><path d=\"M7 2v2\"/><rect x=\"4\" y=\"4\" width=\"16\" height=\"16\" rx=\"2\"/><rect x=\"8\" y=\"8\" width=\"8\" height=\"8\" rx=\"1\"/>","copy":"<rect width=\"14\" height=\"14\" x=\"8\" y=\"8\" rx=\"2\" ry=\"2\"/><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"/>","square":"<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/>","sheet":"<path d=\"M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z\"/><path d=\"M14 2v5a1 1 0 0 0 1 1h5\"/><path d=\"M8 13h2\"/><path d=\"M14 13h2\"/><path d=\"M8 17h2\"/><path d=\"M14 17h2\"/>"};
   Object.assign(ICONS, {
     "minus": '<path d="M5 12h14"/>',
@@ -192,6 +195,25 @@
       var row = function (cells) { return cells.map(function (c) { return cell(inlineText(c.tokens, c.text)); }).join(","); };
       return tabs.map(function (t) { return [row(t.header)].concat(t.rows.map(row)).join("\n"); }).join("\n\n");
     } catch (e) { return ""; }
+  }
+
+  /* ───────── an email draft in an answer: its subject and body, without the notes around it ───────── */
+  function emailDraft(text) {
+    var m = /^[ \t>*_#]*subject[ \t*_]*:[ \t*_]*(.+)$/im.exec(text || "");
+    if (!m) return null;
+    var plain = function (t) { return t.replace(/\*\*|`/g, "").replace(/^#+[ \t]*/gm, "").replace(/[ \t]+$/gm, "").trim(); };
+    var body = text.slice(m.index + m[0].length).split(/\n[ \t]*(?:-{3,}|\*{3,}|_{3,})[ \t]*(?=\n|$)/).map(plain).filter(Boolean)[0];
+    return body ? { subject: plain(m[1]), body: body } : null;
+  }
+  var MAILTO_LIMIT = 1900; // longer addresses are cut off or refused by some email apps
+
+  /* ───────── cards: a change the person can save (services/action_cards.py) ───────── */
+  var CARD_TITLES = { quotation_outcome: "Change quotation outcome", quotation_comment: "Add admin comment", order_comment: "Add admin comment", invoice_comment: "Add admin comment" };
+  var FIELD_NAMES = { outcome: "Outcome", reason: "Reason", remarks: "Remarks" };
+  function isComment(card) { return card.kind !== "quotation_outcome"; }
+  function cardMissing(c) {
+    if (isComment(c.card)) return !c.values.comment.trim();
+    return !c.values.outcome || (c.card.reasons[c.values.outcome].length > 0 && !c.values.reason);
   }
 
   /* ───────── the widget ───────── */
@@ -421,6 +443,87 @@
     }
     var pageTimer = setInterval(syncPage, 1000); // the apps change page without a page load, and no event tells the widget
 
+    /* cards */
+    function savable() { return (typeof o.actions === "function" ? o.actions() : o.actions) || {}; }
+    function newCard(card) {
+      var c = { card: card, values: Object.assign({}, card.values), editing: false, state: "open", error: "", node: null };
+      c.editing = cardMissing(c); // the reason was not given: the person picks it
+      return c;
+    }
+    async function saveCard(ev, c) {
+      if (!ev.isTrusted || c.state !== "open" || cardMissing(c)) return; // only a real click, once
+      var save = savable()[c.card.kind];
+      if (!save) { c.error = "Your role does not allow this change."; paintCard(c); return; }
+      c.state = "saving"; c.error = ""; paintCard(c);
+      try { await save({ record: c.card.record, values: Object.assign({}, c.values) }); c.state = "saved"; }
+      catch (e) { c.state = "open"; c.error = (e && e.message) || "It could not be saved. Please try again."; }
+      paintCard(c);
+    }
+    function paintCard(c) {
+      if (!c.node) return;
+      var old = c.node; cardNode(c); old.replaceWith(c.node);
+    }
+    function cardField(c, name) {
+      var value = c.values[name];
+      if (!c.editing || c.state !== "open") {
+        var was = c.card.current ? c.card.current[name] : "";
+        var kids = [h("span", { class: "pai-card-new", text: value || "(empty)" })];
+        if (was && was !== value) kids.unshift(h("span", { class: "pai-card-old", text: was }), h("span", { "aria-label": "changes to", text: " → " }));
+        return h("div", { class: "pai-card-value" }, kids);
+      }
+      var saveBtn = function () { return c.node.querySelector(".pai-card-save"); };
+      if (name === "comment" || name === "remarks") {
+        var area = h("textarea", { class: "pai-card-input", rows: "3", "aria-label": name === "comment" ? "Comment" : FIELD_NAMES[name] });
+        area.value = value;
+        area.addEventListener("input", function () { c.values[name] = area.value; saveBtn().disabled = cardMissing(c); });
+        return area;
+      }
+      var choices = name === "outcome" ? Object.keys(c.card.reasons) : c.card.reasons[c.values.outcome];
+      var select = h("select", { class: "pai-card-input", "aria-label": FIELD_NAMES[name] },
+        (value ? [] : [h("option", { value: "", text: "Select " + FIELD_NAMES[name].toLowerCase() })]).concat(choices.map(function (x) { return h("option", { value: x, text: x }); })));
+      select.value = value;
+      select.addEventListener("change", function () {
+        c.values[name] = select.value;
+        if (name === "outcome") c.values.reason = "";
+        paintCard(c);
+      });
+      return select;
+    }
+    function cardNode(c) {
+      var card = c.card, rec = card.record, open = c.state === "open", rows;
+      if (isComment(card)) rows = [cardField(c, "comment")];
+      else rows = Object.keys(FIELD_NAMES).filter(function (f) {
+        if (f === "reason" && !card.reasons[c.values.outcome].length) return Boolean(card.current.reason) && !(c.editing && open);
+        return (c.editing && open) || c.values[f] || card.current[f];
+      }).map(function (f) { return h("div", { class: "pai-card-row" }, [h("span", { class: "pai-card-label", text: FIELD_NAMES[f] }), cardField(c, f)]); });
+      var foot;
+      if (c.state === "saved") foot = [h("div", { class: "pai-card-done", role: "status" }, [icon("check", 14), h("span", { text: "Saved on " + rec.label })])];
+      else if (c.state === "cancelled") foot = [h("div", { class: "pai-card-note", role: "status", text: "Cancelled. Nothing was saved." })];
+      else foot = [
+        c.error ? h("div", { class: "pai-card-error", role: "alert", text: c.error }) : null,
+        h("div", { class: "pai-card-note", text: "Nothing is saved until you click Save." }),
+        h("div", { class: "pai-card-btns" }, [
+          h("button", { type: "button", class: "pai-card-save", disabled: !open || cardMissing(c), onclick: function (e) { saveCard(e, c); },
+            text: !open ? "Saving…" : isComment(card) ? "Save comment" : "Save as " + c.values.outcome }),
+          c.editing ? null : h("button", { type: "button", class: "pai-card-btn", text: "Edit", disabled: !open, onclick: function () { c.editing = true; paintCard(c); c.node.querySelector(".pai-card-input").focus(); c.node.scrollIntoView({ block: "nearest" }); } }),
+          h("button", { type: "button", class: "pai-card-btn", text: "Cancel", disabled: !open, onclick: function () { c.state = "cancelled"; paintCard(c); } }),
+        ]),
+      ];
+      c.node = h("div", { class: "pai-card" + (open || c.state === "saving" ? "" : " closed"), role: "group", "aria-label": CARD_TITLES[card.kind] + ", " + rec.label }, [
+        h("div", { class: "pai-card-title", text: CARD_TITLES[card.kind] }),
+        h("div", { class: "pai-card-record", text: rec.label + (rec.name ? " · " + rec.name : "") }),
+      ].concat(rows, foot));
+      return c.node;
+    }
+    function emailButton(draft) {
+      var mailto = function (body) { return "mailto:?subject=" + encodeURIComponent(draft.subject) + (body ? "&body=" + encodeURIComponent(body.replace(/\r?\n/g, "\r\n")) : ""); };
+      var full = mailto(draft.body), fits = full.length <= MAILTO_LIMIT;
+      return h("a", { class: "pai-followup-btn", href: fits ? full : mailto(""), target: "_blank", rel: "noopener", text: "Open in email app", title: "Opens a new email with this draft. You add the recipient and send it.", onclick: function () {
+        if (fits) return;
+        navigator.clipboard.writeText(draft.body).then(function () { notify("This draft is long, so its text was copied. Paste it into the email.", "success"); }, function () { notify("This draft is long. Copy its text into the email."); });
+      } });
+    }
+
     /* sending */
     async function send(textToSend) {
       var content = String(textToSend != null ? textToSend : S.input).trim();
@@ -441,7 +544,7 @@
       S.messages.push({ id: "user-" + Date.now(), role: "user", content: content, files: files, created_at: new Date().toISOString() });
       S.streaming = true; S.streamText = ""; S.status = "";
       var ctl = new AbortController(); S.abort = ctl;
-      var full = "", truncated = false;
+      var full = "", truncated = false, cards = [];
       renderMessages(true); renderInput(); paintPage();
 
       var line = function (raw) {
@@ -451,6 +554,7 @@
           var p = JSON.parse(t.slice(6));
           if (p.status) { S.status = p.status; paintStream(); paintStatus(); }
           if (p.truncated) truncated = true;
+          if (p.card && CARD_TITLES[p.card.kind]) cards.push(newCard(p.card));
           if (p.text) { full += p.text; S.streamText = full; paintStream(); }
           if (p.error) { full += "\n\n*[Error: " + p.error + "]*"; S.streamText = full; paintStream(); }
         } catch (e) { /* heartbeat or partial line */ }
@@ -458,7 +562,7 @@
       try {
         var res = await api("/api/v1/ai/conversations/" + convId + "/messages", {
           method: "POST", headers: { "Content-Type": "application/json" }, signal: ctl.signal,
-          body: JSON.stringify({ content: content, files: files, ai_estimate: S.estimate, page_path: pagePath }),
+          body: JSON.stringify({ content: content, files: files, ai_estimate: S.estimate, page_path: pagePath, actions: o.actions ? Object.keys(savable()) : undefined }),
         });
         if (!res.ok) throw new Error("Server returned status " + res.status);
         var reader = res.body.getReader(), dec = new TextDecoder("utf-8"), buf = "";
@@ -471,7 +575,7 @@
         }
         buf += dec.decode();
         if (buf) line(buf);
-        S.messages.push({ id: "model-" + Date.now(), role: "model", content: full, files: [], truncated: truncated, created_at: new Date().toISOString() });
+        S.messages.push({ id: "model-" + Date.now(), role: "model", content: full, files: [], cards: cards, truncated: truncated, created_at: new Date().toISOString() });
         S.streamText = "";
         refreshConvList();
       } catch (e) {
@@ -540,10 +644,13 @@
       if (m.role === "user") content.appendChild(h("div", { class: "pai-user-text", text: m.content }));
       else { content.innerHTML = renderFormatted(m.content); markFigures(content); }
       bubble.appendChild(content);
-      if (m.role === "model" && isLast && !S.streaming && (m.truncated || m.retryText)) {
+      (m.cards || []).forEach(function (c) { bubble.appendChild(cardNode(c)); });
+      var last = isLast && !S.streaming, draft = m.role === "model" ? emailDraft(m.content) : null;
+      if (draft || (m.role === "model" && last && (m.truncated || m.retryText))) {
         var fu = h("div", { class: "pai-msg-followup" });
-        if (m.truncated) fu.appendChild(h("button", { type: "button", class: "pai-followup-btn", text: "Continue", onclick: function () { send("Continue"); } }));
-        if (m.retryText) fu.appendChild(h("button", { type: "button", class: "pai-followup-btn", text: "Retry", onclick: function () { send(m.retryText); } }));
+        if (draft) fu.appendChild(emailButton(draft));
+        if (last && m.truncated) fu.appendChild(h("button", { type: "button", class: "pai-followup-btn", text: "Continue", onclick: function () { send("Continue"); } }));
+        if (last && m.retryText) fu.appendChild(h("button", { type: "button", class: "pai-followup-btn", text: "Retry", onclick: function () { send(m.retryText); } }));
         bubble.appendChild(fu);
       }
       if (m.stopped) bubble.appendChild(h("div", { class: "pai-status-line", text: "Generation stopped" }));
