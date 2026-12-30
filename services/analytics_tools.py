@@ -736,13 +736,70 @@ def _day(d: Any) -> Optional[str]:
     return d.date().isoformat() if isinstance(d, datetime) else None
 
 
+_MOST_PARTS_LISTED = 15
+
+
+def part_name(p: Dict[str, Any]) -> Optional[str]:
+    """What a line of a quotation, RFQ or supplier offer is called: its own name, else its file, else its description."""
+    return p.get("linePartName") or p.get("partName") or (p.get("selectedFile") or {}).get("originalname") or p.get("description") or None
+
+
+def parts_total(quote: Dict[str, Any], method: int) -> float:
+    """The parts' price times quantity for one delivery option, as the quotation's own page adds it up. The total saved on
+    the quotation (price1 to price3) stays 0 on some quotations whose parts are priced."""
+    return sum(_js_num(p.get(f"price{method}")) * _js_num(p.get("Qty")) for p in quote.get("partsData") or [])
+
+
+def _listed_parts(parts: Optional[List[Dict[str, Any]]], details: Optional[Dict[Any, Dict[str, Any]]] = None) -> Dict[str, Any]:
+    """How many parts a record has, and their names and quantities (with material and finish where details has them)."""
+    parts = parts or []
+    return {"parts_count": len(parts), "parts": [
+        {"part": part_name(p), "quantity": _js_num(_nullish(p.get("Qty"), p.get("qty"))),
+         **(details or {}).get(p.get("masterPartsDataCNCId") or p.get("masterPartsDataThreeDId"), {})} for p in parts[:_MOST_PARTS_LISTED]]}
+
+
+def _part_details(make: Any, parts: List[Dict[str, Any]]) -> Dict[Any, Dict[str, Any]]:
+    """Process, material and finish of the parts, by the id of the calculation saved for each."""
+    fields = {"masterPartsDataCNCId": ("master_part_data_cncs", {"material": "cnc_material_grade", "finish": "cnc_surface_finish"}),
+              "masterPartsDataThreeDId": ("master_parts_data_threeds", {
+                  "process": "threeD_Technology_Process", "material": "threeD_Material", "finish": "threeD_Surface_Finish"})}
+    details = {}
+    for id_field, (coll, names) in fields.items():
+        ids = [p[id_field] for p in parts if p.get(id_field)]
+        for d in make[coll].find({"_id": {"$in": ids}}, dict.fromkeys(names.values(), 1)) if ids else []:
+            details[d["_id"]] = {k: str(d[f]).strip() for k, f in names.items() if str(d.get(f) or "").strip()}
+    return details
+
+
+_MOST_COMMENTS = 5
+
+
+def _full_name(person: Optional[Dict[str, Any]]) -> Optional[str]:
+    return " ".join(filter(None, [(person or {}).get("firstName"), (person or {}).get("lastName")])) or None
+
+
+def _latest_comments(record: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """The newest admin comments on a record, as its page lists them."""
+    comments = sorted(record.get("adminComments") or [], key=lambda c: c.get("createdAt") or datetime.min, reverse=True)
+    return [{"by": c.get("adminName"), "date": _day(c.get("createdAt")), "comment": (c.get("comment") or "")[:300]} for c in comments[:_MOST_COMMENTS]]
+
+
+def _supplier_reply(offer: Dict[str, Any], supplier: Optional[str]) -> Dict[str, Any]:
+    """One supplier asked on an RFQ: what they answered. The price and lead time are 0 in the record until they quote."""
+    declined = bool(offer.get("isDeclined") or offer.get("isOfferDeclined"))
+    return {"supplier": supplier, "reference": offer.get("supplierRFQRefId"), "status": offer.get("status"), "received": _day(offer.get("receivedDate")),
+            "quoted": _day(offer.get("quoteSubmitDate")), "price": _js_num(offer.get("price")) or None, "lead_time_business_days": _js_num(offer.get("leadTime")) or None,
+            "price_offered_to_supplier": _js_num(offer.get("offerPrice")) or None, "selected": bool(offer.get("isSelected")), "declined": declined,
+            **({"decline_reason": ": ".join(filter(None, [offer.get("declineReason"), offer.get("declineDescription")])) or None} if declined else {})}
+
+
 def trace_reference(reference: str, limit: int = 10) -> Dict[str, Any]:
     """
     Follow one reference through MAKE (quotation, order, invoices), the shop floor (MES jobs) and Supply Chain (supplier
     RFQs, purchase orders and bills), and say where it is now. Use this for any question about ONE order, quotation,
     project or job by its reference: "where is 9GN", "status of S9GN", "which customer is 25DA for", "customer PO number
     for S9GN", "has the invoice been raised for S9GN", "tracking link for S9GN", "delivery date on the PO for 16GN",
-    "which supplier is doing 16GN", "when will 9GN finish". The reference can be the quotation reference (9GN), the order
+    "which supplier is doing 16GN", "when will 9GN finish", "which parts are in 9GN", "who is the sales owner of 9GN", "was 9GN sent", "which suppliers have quoted for 9GN". The reference can be the quotation reference (9GN), the order
     (S9GN V-0), the supplier PO or RFQ reference, an invoice number or the customer's PO number.
 
     Args:
@@ -750,8 +807,9 @@ def trace_reference(reference: str, limit: int = 10) -> Dict[str, Any]:
         limit: Maximum number of records to list per stage (default 10).
 
     Returns:
-        found, customer, quotation (versions), orders (page status, customer PO, delivery, shipping address), invoices (page status,
-        amounts, shipped and delivered dates, carrier, tracking, and the lines each one shipped), mes_jobs (status, due date, quantities), supplier_pos (the sales_order the ERP links it to, null when it is linked to none, supplier, status, due_to_ship, shipped, or part_shipped when the rest is still to be shipped, bills) and
+        found, customer, quotation (versions; for the version asked for or the latest its sales owner, process, sent date, outcome,
+        certifications, admin comments and parts), supplier_rfqs (status, parts, each supplier's reply with price and lead time), orders (page status, customer PO, value, owners, hold reason, delivery, addresses, admin comments), invoices (page status,
+        amounts, payment terms and date, shipped and delivered dates, carrier, tracking, and the lines each one shipped), mes_jobs (status, due date, quantities), supplier_pos (the sales_order the ERP links it to, null when it is linked to none, supplier, status, due_to_ship, shipped, or part_shipped when the rest is still to be shipped, approved and accepted dates, owner, shipping address, bills, parts) and
         where_it_is, a one-line summary of the furthest stage reached.
     """
     try:
@@ -787,8 +845,8 @@ def trace_reference(reference: str, limit: int = 10) -> Dict[str, Any]:
                                             {"projectId": 1, "partName": 1, "status": 1, "dueDate": 1, "totalQty": 1, "finalAcceptedQty": 1,
                                              "finalProducedQty": 1, "material": 1, "grade": 1, "priority": 1, "erpSalesOrderId": 1}).sort("projectId", 1))
         rfqs = list(sc["rfqoffers"].find({"$or": [{"quotationId": {"$in": [str(i) for i in quote_ids]}}, {"quotationRefId": {"$regex": "^" + re.escape(base) + "-V", "$options": "i"}}]},
-                                         {"quotationRefId": 1, "rfqOfferStatus": 1, "projectName": 1}))
-        offers = list(sc["supplierrfqoffers"].find({"rfqOfferId": {"$in": [r["_id"] for r in rfqs]}}, {"_id": 1}))
+                                         {"quotationRefId": 1, "rfqOfferStatus": 1, "projectName": 1, "partsData": 1}))
+        offers = list(sc["supplierrfqoffers"].find({"rfqOfferId": {"$in": [r["_id"] for r in rfqs]}}, {"partsData": 0}))
         # A PO belongs to the order it is linked to (Associate SO; the id is stored as a string), whichever quotation it was raised from.
         pos = list(sc["purchaseorders"].aggregate([
             {"$match": {"$or": [{"supplierRfqOfferId": {"$in": [o["_id"] for o in offers]}}, {"salesOrderId": {"$in": [str(i) for i in order_ids]}}]}},
@@ -810,8 +868,20 @@ def trace_reference(reference: str, limit: int = 10) -> Dict[str, Any]:
         buyer = next((o["buyer"][0] for o in orders if o["buyer"]), None)
         if not buyer and quotes:
             buyer = make["users"].find_one({"_id": quotes[-1].get("userId")})
-        company = make["companies"].find_one({"_id": buyer.get("companySiteId")}, {"companyName": 1}) if buyer and buyer.get("companySiteId") else None
+        company = make["companies"].find_one({"_id": buyer.get("companySiteId")}, {"companyName": 1, "taxes": 1, "taxes2": 1}) if buyer and buyer.get("companySiteId") else None
         cur = get_org_currency().get("currency_symbol", "")
+        latest = quotes[-1] if quotes else None
+        named = re.search(r"\bV-?(\d+)", ref_in, re.I)
+        shown = next((q for q in quotes if named and int(_js_num(q.get("version"))) == int(named.group(1))), latest)
+        owner_ids = {str(r.get(f)) for r in [*orders, *pos, shown or {}] for f in ("adminOwnerId", "projectOwnerId") if ObjectId.is_valid(str(r.get(f)))}
+        owners = {str(u["_id"]): _full_name(u) for u in make["users"].find(
+            {"_id": {"$in": [ObjectId(i) for i in owner_ids]}}, {"firstName": 1, "lastName": 1})} if owner_ids else {}
+        suppliers = {c["_id"]: c.get("companyName") for c in sc["suppliercompanies"].find(
+            {"_id": {"$in": [o.get("supplierId") for o in offers]}}, {"companyName": 1})} if offers else {}
+
+        def order_value(o):
+            inc, ex = _order_values({**o, "quoteId": (o["quote"] or [{}])[0], "companyInfo": company})
+            return {"value_incl_tax": round(inc, 2), "value_excl_tax": round(ex, 2)}
 
         def addr(a):
             a = a or {}
@@ -823,14 +893,17 @@ def trace_reference(reference: str, limit: int = 10) -> Dict[str, Any]:
             "on_page_cards": _on_cards(cards, _ORDER_CARD_NAMES, o),
             "placed": _day(o.get("createdAt")), "customer_expected_delivery": _day(o.get("customerExpectedDeliveryDate")),
             "shipping_address": addr(o.get("shippingAddress")),
-            "shipping_contact": " ".join(filter(None, [(o.get("shippingAddress") or {}).get("firstName"), (o.get("shippingAddress") or {}).get("lastName")])) or None,
+            "shipping_contact": _full_name(o.get("shippingAddress")), "billing_address": addr(o.get("billingAddress")),
+            **order_value(o), "delivery_option": next((n.upper() for n, m in _DELIVERY_OPTIONS.items() if m == _js_num(o.get("quoteSelectedShipMethod"))), None),
+            "sales_owner": owners.get(str(o.get("adminOwnerId"))), "project_owner": owners.get(str(o.get("projectOwnerId"))),
+            "hold_reason": o.get("holdReason") or None, "admin_comments": _latest_comments(o),
         } for o in orders][:cap]
         # An invoice line names the order's part by its id in the quotation (partItemId = partsData[]._id).
-        part_names = {str(p.get("_id")): p.get("linePartName") or (p.get("selectedFile") or {}).get("originalname") or p.get("description")
-                      for o in orders for q in o["quote"] for p in q.get("partsData") or []}
+        part_names = {str(p.get("_id")): part_name(p) for o in orders for q in o["quote"] for p in q.get("partsData") or []}
         out_invoices = [{
             "invoice": i.get("invoiceNumber"), "order": next((o.get("RefId") for o in orders if o["_id"] == i.get("salesOrderId")), None),
             "on_page_cards": _on_cards(inv_cards, _INVOICE_CARD_NAMES, i) or [str(i.get("status") or "")], "total_incl_tax": float(i.get("invoiceTotalAmount") or 0),
+            "payment_terms_days": i.get("paymentTerm"), "due": _day(i.get("dueDate")), "paid": bool(i.get("isPaid")), "payment_date": _day(i.get("paymentDate")),
             "created": _day(i.get("createdAt")), "sent": _day(i.get("sentDate")), "shipped": _day(i.get("shippedDate")), "delivered": _day(i.get("deliveryDate")),
             "carrier": i.get("shippingCarrier"), "tracking_link": i.get("deliveryTrackingLink"), "tracking_status": i.get("trackingStatus"),
             "lines": [{"part": part_names.get(str(ln.get("partItemId"))), "shipped_qty": ln.get("shippedQty")} for ln in i.get("partsData") or []],
@@ -849,9 +922,11 @@ def trace_reference(reference: str, limit: int = 10) -> Dict[str, Any]:
             "on_page_cards": _on_cards(po_cards, _PO_CARD_NAMES, p), "amount": float(p.get("totalAmount") or 0), "created": _day(p.get("createdAt")),
             "due_to_ship": _day(po_due_date(p, (p.get("supplierRfqOfferId") or {}).get("leadTime"))),
             "delivery_date": _day(p.get("deliveryDate")), **shipment(p),
+            "approved": _day(p.get("poApprovedDate")), "accepted_by_supplier": _day(p.get("poAcceptanceDate")),
+            "owner": owners.get(str(p.get("adminOwnerId"))), "shipping_address": addr(p.get("shippingAddress")),
             "bills": [{"bill": b.get("supplierBillNumber") or b.get("billNumber"), "status": b.get("status"), "shipped": _day(_parse_dt(b.get("shippedDate")))} for b in p.get("billsForOrder") or []][:5],
+            **_listed_parts([x for x in (p.get("supplierRfqOfferId") or {}).get("partsData") or [] if x.get("isPartSelected") is not False and not x.get("isDeleted")]),
         } for p in pos][:cap]
-        latest = quotes[-1] if quotes else None
         stages = []
         if latest:
             stages.append(f"quotation {latest.get('RefId')} version {latest.get('version')}" + (" (ordered)" if latest.get("myorders") else ""))
@@ -865,14 +940,24 @@ def trace_reference(reference: str, limit: int = 10) -> Dict[str, Any]:
             stages.append("supplier PO " + ", ".join(f"{x['purchase_order']} ({x['status']})" for x in out_pos[:3]))
         return {
             "found": True, "reference": ref_in, "base_reference": base, "currency": cur,
-            "customer": {"name": " ".join(filter(None, [buyer.get("firstName"), buyer.get("lastName")])) or None, "company": (company or {}).get("companyName")} if buyer else None,
+            "customer": {"name": _full_name(buyer), "email": buyer.get("email"), "company": (company or {}).get("companyName")} if buyer else None,
             "quotation": {"versions": [{"version": q.get("version"), "project": q.get("projectName"), "created": _day(q.get("quoteCreatedAt")),
-                                         "ordered": bool(q.get("myorders")), "cancelled": bool(q.get("isCancelled")), "value": float(q.get("price1") or 0)}
-                          for q in quotes][-cap:]} if quotes else None,
+                                         "ordered": bool(q.get("myorders")), "cancelled": bool(q.get("isCancelled")), "value": round(_js_num(q.get("price1")) or parts_total(q, 1), 2)}
+                          for q in quotes][-cap:], "details_of_version": shown.get("version"),
+                          "sales_owner": owners.get(str(shown.get("adminOwnerId"))), "process": _PROCESS_NAMES.get(_js_num(shown.get("selectedProcess"))),
+                          "sent_to_customer": bool(shown.get("isSent")), "sent_date": _day(shown.get("quotationSentDate")),
+                          "outcome": {k: shown.get(f) or None for k, f in (
+                              ("result", "quotationOutcome"), ("reason", "quotationOutcomeReason"), ("remarks", "quotationOutcomeRemarks"))},
+                          "certifications": [c.get("name") for c in shown.get("certifications") or []], "admin_comments": _latest_comments(shown),
+                          **_listed_parts(shown.get("partsData"), _part_details(make, shown.get("partsData") or []))} if quotes else None,
+            "supplier_rfqs": [{"rfq": r.get("quotationRefId"), "status": r.get("rfqOfferStatus"), **_listed_parts(r.get("partsData")),
+                               "supplier_replies": [_supplier_reply(o, suppliers.get(o.get("supplierId"))) for o in offers if o.get("rfqOfferId") == r["_id"]]} for r in rfqs][:cap],
             "orders": out_orders, "invoices": out_invoices, "mes_jobs": out_jobs, "supplier_pos": out_pos,
             "counts": {"orders": len(orders), "invoices": len(invoices), "mes_jobs": len(jobs), "supplier_pos": len(pos)},
             "where_it_is": "; ".join(stages),
             "note": "status_on_page is the status the Sales Orders page shows for the order; on_page_cards lists every card the record is counted on (an order can be on In Progress and Invoiced at once). A missing stage means no record exists there yet. "
+                    f"parts lists the first {_MOST_PARTS_LISTED} of parts_count; prices per part are in get_quotation_price_breakdown. A field that is null or an empty list is not set on the record: say so. "
+                    f"Never say a record has none of something this result has no field for: say you cannot see it. admin_comments are the newest {_MOST_COMMENTS}. A quoted date on a supplier reply means they sent a price. "
                     "A line shipped on its invoice's shipped date: asked when lines shipped, list each invoice's lines (part and shipped_qty) with that date; an invoice with no shipped date has not been marked shipped.",
         }
     except Exception as e:  # noqa: BLE001

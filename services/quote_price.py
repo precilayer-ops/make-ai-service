@@ -13,7 +13,7 @@ import re
 from typing import Any, Dict, Optional, Tuple
 
 from core.db import serialize_mongo
-from services.analytics_tools import (_DELIVERY_OPTIONS, _js_num, _reference_base, erp_order_total, get_analytics_db, get_org_currency)
+from services.analytics_tools import (_DELIVERY_OPTIONS, _js_num, _reference_base, erp_order_total, get_analytics_db, get_org_currency, part_name, parts_total)
 
 logger = logging.getLogger(__name__)
 
@@ -53,7 +53,7 @@ def cnc_cost_lines(m: Dict[str, Any], option: int) -> Tuple[Dict[str, float], fl
 
 def _part(p: Dict[str, Any], cnc: Optional[Dict[str, Any]], threed: Optional[Dict[str, Any]], option: int) -> Dict[str, Any]:
     price, qty = _js_num(p.get(f"price{option}")), _js_num(p.get("Qty"))
-    out = {"part": p.get("linePartName") or (p.get("selectedFile") or {}).get("originalname") or p.get("description") or None, "quantity": qty,
+    out = {"part": part_name(p), "quantity": qty,
            "quoted_price_per_piece": round(price, 2), "quoted_price_for_quantity": round(price * qty, 2)}
     if threed:
         return {**out, "process": threed.get("threeD_Technology_Process"), "material": threed.get("threeD_Material"),
@@ -117,10 +117,11 @@ def get_quotation_price_breakdown(reference: str, version: Optional[int] = None,
         taxes = 2 if company.get("taxes2Label") and company.get("taxes2") else 1  # as the Quotations page counts them
 
         def totals(m: int) -> Optional[Dict[str, float]]:
-            if not q.get(f"price{m}"):
+            in_parts = parts_total(q, m)
+            if not q.get(f"price{m}") and not in_parts:
                 return None
             without_tax, total = (erp_order_total(q, m, count, None, None) for count in (0, taxes))
-            return {"parts": round(sum(_js_num(p.get(f"price{m}")) * _js_num(p.get("Qty")) for p in parts), 2),
+            return {"parts": round(in_parts, 2),
                     "shipping": round(_js_num(q.get(f"shippingCharge{m}")), 2), "certification": round(_js_num(q.get("orderCertificationsCost")), 2),
                     "tax": round(total - without_tax, 2), "total": round(total, 2), "lead_time_days": q.get(f"leadTime{m}")}
 
