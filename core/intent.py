@@ -156,7 +156,7 @@ def draft_note(intent: str, text: str) -> str:
         "records goes in the line after the draft, for the user to decide. Greet the customer by the name in the records. "
         "Put each detail you do not have in brackets, such as "
         "[Reason for the delay]; possible causes or actions, where the document has a place for them, are labelled as possible. "
-        "After the draft, say in one line which details are placeholders, and in another anything in the records that speaks "
+        "After the draft, write a line with only ---, then say in one line which details are placeholders, and in another anything in the records that speaks "
         "against sending it, such as an invoice that is still a draft, already paid or not due yet."
     )
 

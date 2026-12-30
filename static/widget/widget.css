@@ -997,6 +997,31 @@
 .pai-toast { position: absolute; left: 12px; right: 12px; bottom: 96px; z-index: 5; padding: 8px 12px; border-radius: 8px; font-size: 12px; color: #fff; background: #dc2626; box-shadow: 0 6px 16px rgba(0,0,0,0.2); }
 .pai-toast.success { background: #16a34a; }
 .pai-ico svg { display: block; }
+a.pai-followup-btn { display: inline-block; text-decoration: none; }
+
+/* cards: a change the person can save */
+.pai-card { margin-top: 10px; padding: 12px; border: 1px solid #bfdbfe; border-left: 3px solid #2563eb; border-radius: 8px; background: #f8fafc; color: #1e293b; font-size: 13px; line-height: 1.45; }
+.pai-card.closed { border-color: #e2e8f0; border-left-color: #94a3b8; }
+.pai-card-title { font-size: 11px; font-weight: 600; color: #475569; }
+.pai-card-record { margin-bottom: 8px; font-weight: 600; overflow-wrap: anywhere; }
+.pai-card-row { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 8px; align-items: baseline; margin-bottom: 6px; }
+.pai-card-label { color: #475569; font-size: 12px; }
+.pai-card-value { white-space: pre-wrap; overflow-wrap: anywhere; }
+.pai-card-new { font-weight: 600; }
+.pai-card-old { color: #64748b; text-decoration: line-through; }
+.pai-card .pai-card-input { width: 100%; margin: 0; padding: 6px 8px; border: 1px solid #94a3b8; border-radius: 6px; background: #fff; color: #1e293b; font: inherit; font-size: 13px; }
+.pai-card textarea.pai-card-input { resize: vertical; }
+.pai-card-note { margin-top: 8px; font-size: 12px; color: #475569; }
+.pai-card-error { margin-top: 8px; font-size: 12px; font-weight: 600; color: #b91c1c; }
+.pai-card-done { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 12px; font-weight: 600; color: #15803d; }
+.pai-card-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.pai-card-save, .pai-card-btn { padding: 6px 14px; border-radius: 6px; font-size: 13px; cursor: pointer; }
+.pai-card-save { border: 1px solid #1d4ed8; background: #1d4ed8; color: #fff; font-weight: 600; }
+.pai-card-save:hover:not(:disabled) { background: #1e40af; }
+.pai-card-btn { border: 1px solid #cbd5e1; background: #fff; color: #1e293b; }
+.pai-card-btn:hover:not(:disabled) { background: #f1f5f9; }
+.pai-card-save:disabled, .pai-card-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.pai-card :focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
 
 /* ───────── layout: handles, docking, collapsed bar, bottom sheet ───────── */
 .pai-title-wrap { min-width: 0; }

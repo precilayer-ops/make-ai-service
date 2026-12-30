@@ -32,6 +32,7 @@ from core.verify import check_answer, checks_apply, closing_note, repair_figures
 from core.prompts import UPLOAD_DIR, get_system_instruction_async, today_note
 from schemas.chat import ChatMessage, ChatResponse
 from core.access import denied_tool_reply, filter_tools
+from services.action_cards import ASK_COMMENT, card_request, cards_from, cards_text, comment_without_text, not_saved_note
 from services.nc_tools import add_source, start_sources
 from services.analytics_tools import ERP_ANALYTICS_TOOLS
 
@@ -708,18 +709,25 @@ class LLMRouter:
         provider_mode: Optional[str] = None,
         disable_tools: bool = False,
         page_note: str = "",
+        actions: Optional[List[str]] = None,
     ) -> AsyncGenerator[str, None]:
         """Stream SSE chunks from Amazon Bedrock ConverseStream with automatic tool execution & Gemini fallback.
-        page_note: what the person has open in the app (core/page_context.py)."""
+        page_note: what the person has open in the app (core/page_context.py).
+        actions: the changes the app can save for this person from a card (services/action_cards.py)."""
         user_text = latest_user_text(prompt, messages)
         if is_out_of_scope(user_text):
             yield f"data: {json.dumps({'text': refusal_reply(user_text), 'done': False})}\n\n"
             yield f"data: {json.dumps({'text': '', 'done': True, 'model': 'guardrail'})}\n\n"
             return
+        if not disable_tools and comment_without_text(user_text, actions):
+            yield f"data: {json.dumps({'text': ASK_COMMENT, 'done': False})}\n\n"
+            yield f"data: {json.dumps({'text': '', 'done': True, 'model': 'guardrail'})}\n\n"
+            return
         carry = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}  # tokens of failed attempts
         tracker = StatusTracker()
         yield tracker.next(START)  # first sign of life, before any setup work
-        intent = "unknown" if disable_tools else resolve_intent(user_text, earlier_user_texts(prompt, messages))
+        card_tools, card_rules = ([], "") if disable_tools else card_request(user_text, earlier_user_texts(prompt, messages), actions)
+        intent = "unknown" if disable_tools else "data" if card_tools else resolve_intent(user_text, earlier_user_texts(prompt, messages))
         force_tool = should_force_tool(user_text, intent)
         converse_msgs, has_media = await asyncio.to_thread(_normalize_bedrock_messages, prompt, messages)
         provider, candidates = select_bedrock_models(
@@ -740,12 +748,12 @@ class LLMRouter:
                 logger.info(f"Chat intent={intent}")
                 start_sources(earlier_user_texts(prompt, messages) + [user_text])
                 permitted, access_note = filter_tools(ERP_ANALYTICS_TOOLS)
-                allowed_tools = select_tools(intent, permitted, nc_context(user_text, earlier_user_texts(prompt, messages)))
+                allowed_tools = select_tools(intent, permitted, nc_context(user_text, earlier_user_texts(prompt, messages))) + card_tools
                 sys_prompt += access_note
                 tool_config, _ = build_bedrock_tool_config(allowed_tools)
-                registry = callable_tools(allowed_tools, permitted)
+                registry = callable_tools(allowed_tools, permitted + card_tools)
             require_code = intent == "app_howto"
-            tail_note = "\n\n".join(n for n in (page_note, _turn_notes(intent, user_text, converse_msgs)) if n)
+            tail_note = "\n\n".join(n for n in (page_note, _turn_notes(intent, user_text, converse_msgs), card_rules) if n)
             page_facts = [{"role": "user", "content": [{"text": page_note}]}] if page_note else []  # the answer may state them
             temp_val = float(temperature if temperature is not None else 0.2)
             client = self.bedrock_client
@@ -884,6 +892,8 @@ class LLMRouter:
                             if refs or amounts:
                                 note = indian_grouping(closing_note(refs, amounts), rupee_answer="₹" in "".join(held))
                                 yield f"data: {json.dumps({'text': note, 'done': False})}\n\n"
+                            if card_rules and (note := not_saved_note("".join(b.get("text", "") for b in assistant_blocks))):
+                                yield f"data: {json.dumps({'text': note, 'done': False})}\n\n"
                             if stop_reason == "max_tokens":
                                 yield f"data: {json.dumps({'text': _TRUNCATION_NOTICE, 'done': False})}\n\n"
                             yield f"data: {json.dumps({'text': '', 'done': True, 'model': m_id, 'usage': _reported(usage_totals), 'truncated': stop_reason == 'max_tokens'})}\n\n"
@@ -894,6 +904,12 @@ class LLMRouter:
                             if line := tracker.next(label):
                                 yield line
                         tool_results = await _execute_tool_uses(registry, tool_uses, usage_totals, seen_calls)
+                        if cards := cards_from(tool_results):  # the person decides now: no further model round
+                            yield f"data: {json.dumps({'text': cards_text(cards), 'done': False})}\n\n"
+                            for card in cards:
+                                yield f"data: {json.dumps({'card': card, 'done': False})}\n\n"
+                            yield f"data: {json.dumps({'text': '', 'done': True, 'model': m_id, 'usage': _reported(usage_totals)})}\n\n"
+                            return
                         working_msgs.append({"role": "user", "content": _with_budget_notice(tool_results, round_idx)})
 
                     yield f"data: {json.dumps({'text': _EMPTY_ANSWER, 'done': False})}\n\n"
