@@ -7,6 +7,7 @@ from unittest.mock import patch
 from bson import ObjectId
 
 from core import llm_router as router_module
+from core.access import without_internal_notes
 from core.llm_router import LLMRouter
 from schemas.chat import ChatMessage
 from services import action_cards
@@ -223,6 +224,14 @@ class InTheChat(_WithRecords):
                 self.assertNotIn(note, sent.lower() if note.islower() else sent, request)
             self.assertIn("I am working on Quotation 9GN V-1.", sent)
             self.assertIn("Bracket", sent)
+
+    def test_the_record_lookup_hides_them_too(self):
+        def trace_reference(reference: str) -> dict:
+            """Trace."""
+            return {"quotation": {"sent_to_customer": True, "outcome": {"result": "LOST"}, "admin_comments": [{"comment": "slow payer"}]},
+                    "orders": [{"order": "S9GN V-0", "hold_reason": "no supplier"}], "supplier_rfqs": [{"rfq": "9GN-V-0", "supplier_replies": [{"price": 68.2}]}]}
+        self.assertEqual(without_internal_notes([trace_reference])[0]("9GN"), {
+            "quotation": {"sent_to_customer": True}, "orders": [{"order": "S9GN V-0"}], "supplier_rfqs": [{"rfq": "9GN-V-0"}]})
 
     def test_other_drafts_keep_them(self):
         for request in ("Write a report on quotation 9GN", "Draft an email to the sales team about 9GN", "Draft an email to the customer saying why 9GN is lost"):
