@@ -87,8 +87,10 @@ PERSONAL_OK = {"get_shift_roster", "get_operator_hours", "get_clocked_in_now"}
 
 # Money fields hidden from roles that cannot open Reports.
 COST_FIELDS = {"hourlyRate"}
-# The team's own notes on a record, kept out of an email to a customer.
-INTERNAL_NOTES = {"quotationOutcome", "quotationOutcomeReason", "quotationOutcomeRemarks", "adminComments"}
+# The team's own notes on a record and what each supplier quoted, kept out of an email to anyone outside: by the name the
+# database gives them and by the name trace_reference does.
+INTERNAL_NOTES = {"quotationOutcome", "quotationOutcomeReason", "quotationOutcomeRemarks", "adminComments", "holdReason",
+                  "outcome", "admin_comments", "hold_reason", "supplier_replies"}
 
 ADMIN_ROLE = "administrator"
 _LEGACY = {"admin": "administrator", "sales": "project_manager", "manufacturing": "production_manager",
@@ -144,13 +146,13 @@ def _strip(value: Any, fields: Set[str]) -> Any:
 
 
 def without_internal_notes(tools: List[Callable[..., Any]]) -> List[Callable[..., Any]]:
-    """The same tools with the team's own notes on a record left out of what the free-form queries return."""
+    """The same tools with the team's own notes on a record left out of what they return."""
     def hide(fn: Callable[..., Any]) -> Callable[..., Any]:
         @functools.wraps(fn)
         def run(*args: Any, **kwargs: Any) -> Any:
             return _strip(fn(*args, **kwargs), INTERNAL_NOTES)
         return run
-    return [hide(t) if t.__name__ in GENERIC_DB_TOOLS else t for t in tools]
+    return [hide(t) if t.__name__ in GENERIC_DB_TOOLS | {"trace_reference"} else t for t in tools]
 
 
 def _guarded(fn: Callable[..., Any], topic: str, role: str, personal_only: bool, hide_costs: bool) -> Callable[..., Any]:
