@@ -41,6 +41,19 @@ def _written_analysis(text: str) -> bool:
     m = _DRAFT.search(text)
     return bool(m and _ANALYSIS.search(m.group(0)))
 
+
+_LETTER = re.compile(r"\b(e-?mails?|mails?|letters?|messages?|repl(y|ies)|notices?)$", _I)
+_INSIDE = re.compile(
+    r"\b(team|colleagues?|managers?|management|supervisors?|operators?|directors?|boss|internal(ly)?|sales owner|"
+    r"outcomes?|won(?!['’]?t)|lost|on hold|(admin )?comments?)\b", _I)
+
+
+def outside_letter(text: str) -> bool:
+    """Is this a request for an email or letter to someone outside the company? Not a report or a note, not one for the
+    team, and not one that itself asks about the outcome or the comments."""
+    m = _DRAFT.search(text)
+    return bool(m and _LETTER.search(m.group(0)) and not _INSIDE.search(text))
+
 _BASE = {"get_knowledge_reference"}
 _CODE = {"find_in_code", "read_code_file", "search_codebase", "read_pm2_logs"}
 _CAD_TOOLS = {"estimate_cad_part_cost", "get_manufacturing_master_data", "get_cam_setup_and_tooling_advice"}
