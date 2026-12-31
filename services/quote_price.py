@@ -53,7 +53,8 @@ def cnc_cost_lines(m: Dict[str, Any], option: int) -> Tuple[Dict[str, float], fl
 
 def _made_for_another(spec: Dict[str, str], calculated: Dict[str, Any]) -> List[str]:
     """A note for the material or finish the price was calculated for, when the quotation's line has another one now."""
-    return [f"The price was calculated for {what} {calculated[what]}, but the quotation now has {spec[what]}: say so."
+    return [f"The price was calculated for {what} {calculated[what]}, but the quotation now has {spec[what]}: say so. Every calculated "
+            f"figure and cost line here is for {calculated[what]}, none is for {spec[what]}."
             for what in ("material", "finish") if spec.get(what) and calculated.get(what)
             and re.sub(r"\W", "", spec[what]).lower() != re.sub(r"\W", "", calculated[what]).lower()]
 
@@ -79,7 +80,7 @@ def _part(p: Dict[str, Any], cnc: Optional[Dict[str, Any]], threed: Optional[Dic
         notes.append("The saved cost lines do not add up to the saved cost: some were changed after it was worked out. Say so.")
     if abs(calculated - price) > _NEAR:
         notes.append("The quoted price is not the calculated price: it was changed by hand or the part was recalculated since. The cost "
-                     "lines explain the calculated price only; say so and give both.")
+                     "lines explain the calculated price only; say so and give both. Why it differs is not recorded: do not suggest a reason.")
     if qty and _js_num(cnc.get("cnc_qty")) != qty:
         notes.append(f"The calculation was made for quantity {_js_num(cnc.get('cnc_qty')):g}, not {qty:g}.")
     hours = _js_num(cnc.get("cnc_roughing_time_min")) + _js_num(cnc.get("cnc_finishing_time_min"))
@@ -87,6 +88,19 @@ def _part(p: Dict[str, Any], cnc: Optional[Dict[str, Any]], threed: Optional[Dic
             "cost_lines_per_piece": lines, "calculated_cost_per_piece": round(cost, 2),
             "margin_multiplier": margin or None, "calculated_price_per_piece": round(calculated, 2),
             **({"note": " ".join(notes)} if notes else {})}
+
+
+def tax_lines(q: Dict[str, Any], option: int, names: List[str]) -> List[Dict[str, Any]]:
+    """Each tax in a quotation's total by name and rate: parts, shipping and certification can each have their own rate."""
+    amounts: Dict[Tuple[str, float], float] = {}
+    for i, name in enumerate(names, 1):
+        charged = [(_js_num(p.get(f"price{option}")) * _js_num(p.get("Qty")), p.get(f"tax{i}")) for p in q.get("partsData") or []]
+        charged += [(_js_num(q.get(f"shippingCharge{option}")), q.get(f"shippingTax{i}")),
+                    (_js_num(q.get("orderCertificationsCost")), q.get(f"certificationTax{i}"))]
+        for amount, rate in charged:
+            key = (name, _js_num(rate))
+            amounts[key] = amounts.get(key, 0) + amount * key[1] / 100
+    return [{"tax": name, "rate_percent": rate, "amount": round(amount, 2)} for (name, rate), amount in amounts.items() if round(amount, 2)]
 
 
 def get_quotation_price_breakdown(reference: str, version: Optional[int] = None, option: str = "rapid") -> Dict[str, Any]:
@@ -122,30 +136,35 @@ def get_quotation_price_breakdown(reference: str, version: Optional[int] = None,
         cnc = {d["_id"]: d for d in db["master_part_data_cncs"].find({"_id": {"$in": [p.get("masterPartsDataCNCId") for p in parts]}})}
         threed = {d["_id"]: d for d in db["master_parts_data_threeds"].find({"_id": {"$in": [p.get("masterPartsDataThreeDId") for p in parts]}})}
         buyer = db["users"].find_one({"_id": q.get("userId")}, {"companySiteId": 1}) or {}
-        company = db["companies"].find_one({"_id": buyer.get("companySiteId")}, {"taxes2Label": 1, "taxes2": 1}) or {}
-        taxes = 2 if company.get("taxes2Label") and company.get("taxes2") else 1  # as the Quotations page counts them
+        company = db["companies"].find_one({"_id": buyer.get("companySiteId")}, {"taxesLabel": 1, "taxes2Label": 1, "taxes2": 1}) or {}
+        taxes = [company.get("taxesLabel") or "Tax"]
+        if company.get("taxes2Label") and company.get("taxes2"):  # as the Quotations page counts them
+            taxes.append(company["taxes2Label"])
 
         def totals(m: int) -> Optional[Dict[str, float]]:
             in_parts = parts_total(q, m)
             if not q.get(f"price{m}") and not in_parts:
                 return None
-            without_tax, total = (erp_order_total(q, m, count, None, None) for count in (0, taxes))
+            without_tax, total = (erp_order_total(q, m, count, None, None) for count in (0, len(taxes)))
             return {"parts": round(in_parts, 2),
                     "shipping": round(_js_num(q.get(f"shippingCharge{m}")), 2), "certification": round(_js_num(q.get("orderCertificationsCost")), 2),
-                    "tax": round(total - without_tax, 2), "total": round(total, 2), "lead_time_days": q.get(f"leadTime{m}")}
+                    "tax": round(total - without_tax, 2), "tax_lines": tax_lines(q, m, taxes), "total": round(total, 2), "lead_time_days": q.get(f"leadTime{m}")}
 
+        by_option = {name.upper(): totals(m) for name, m in _DELIVERY_OPTIONS.items()}
         cur = get_org_currency()
         return serialize_mongo({
             "found": True, "quotation": base, "version": wanted, "all_versions": sorted(quotes), "project": q.get("projectName"),
             "currency": cur["currency"], "currency_symbol": cur["currency_symbol"],
-            "totals_by_option": {name.upper(): totals(m) or "not priced" for name, m in _DELIVERY_OPTIONS.items()},
+            "totals_by_option": {name: t or "not priced" for name, t in by_option.items()},
+            "priced_options_cheapest_first": sorted((name for name, t in by_option.items() if t), key=lambda name: by_option[name]["total"]),
             "explained_option": next(name.upper() for name, m in _DELIVERY_OPTIONS.items() if m == method),
             "parts": [_part(p, cnc.get(p.get("masterPartsDataCNCId")), threed.get(p.get("masterPartsDataThreeDId")), method, spec)
                       for p, spec in zip(parts[:_MOST_PARTS], part_specs(db, parts[:_MOST_PARTS]))],
             **({"parts_note": f"The {_MOST_PARTS} most expensive of {len(parts)} parts."} if len(parts) > _MOST_PARTS else {}),
             "rules": "Cost lines are per piece and add up to calculated_cost_per_piece. With a margin_multiplier the calculated price is cost x "
                      "margin: give it as the multiplier (cost x 1.5), never as a percentage margin; without one the price was worked out automatically and has no separate margin: say that, never state a margin of 0. "
-                     "Name the biggest lines first. Costs and margins are internal: never put them in an email or text for a customer unless the "
+                     "Name the biggest lines first. Give a tax rate only from tax_lines, and take which delivery option is cheapest or most expensive "
+                     "from priced_options_cheapest_first. Costs and margins are internal: never put them in an email or text for a customer unless the "
                      "user asks for exactly that.",
         })
     except Exception as e:  # noqa: BLE001

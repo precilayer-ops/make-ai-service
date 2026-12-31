@@ -59,6 +59,14 @@ class OpenPages(unittest.TestCase):
             self.assertIn("even if earlier messages were about another record", open_page(JOB).note)
             self.assertIn("unless it clearly continues your previous answer", open_page(JOB, asked_before_here=True).note)
 
+    def test_a_report_is_never_narrowed_to_the_open_record(self):
+        """The exception comes last, after the lookup, so the lookup does not win for "show the disposition report"."""
+        with reading(JOB, ("1051BA-1691", "1051BA-1691", {})):
+            note = open_page(JOB).note
+        self.assertNotIn("a question that names no record means", note)
+        self.assertGreater(note.index("asks for a report"), note.rindex("project_query="))
+        self.assertIn("without saying 'this' or 'it'", note)  # "write an 8D report for this NCR" is about the open one
+
     def test_a_list_page_names_only_the_page(self):
         page = open_page("/preci/ncrs")
         self.assertIsNone(page.label)
