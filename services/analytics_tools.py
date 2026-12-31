@@ -768,25 +768,36 @@ def parts_total(quote: Dict[str, Any], method: int) -> float:
     return sum(_js_num(p.get(f"price{method}")) * _js_num(p.get("Qty")) for p in quote.get("partsData") or [])
 
 
-def _listed_parts(parts: Optional[List[Dict[str, Any]]], details: Optional[Dict[Any, Dict[str, Any]]] = None) -> Dict[str, Any]:
-    """How many parts a record has, and their names and quantities (with material and finish where details has them)."""
+def _listed_parts(parts: Optional[List[Dict[str, Any]]], specs: Optional[List[Dict[str, str]]] = None) -> Dict[str, Any]:
+    """How many parts a record has, and their names and quantities (with what part_specs gave for them)."""
     parts = parts or []
     return {"parts_count": len(parts), "parts": [
         {"part": part_name(p), "quantity": _js_num(_nullish(p.get("Qty"), p.get("qty"))),
-         **(details or {}).get(p.get("masterPartsDataCNCId") or p.get("masterPartsDataThreeDId"), {})} for p in parts[:_MOST_PARTS_LISTED]]}
+         **(specs[i] if specs else {})} for i, p in enumerate(parts[:_MOST_PARTS_LISTED])]}
 
 
-def _part_details(make: Any, parts: List[Dict[str, Any]]) -> Dict[Any, Dict[str, Any]]:
-    """Process, material and finish of the parts, by the id of the calculation saved for each."""
-    fields = {"masterPartsDataCNCId": ("master_part_data_cncs", {"material": "cnc_material_grade", "finish": "cnc_surface_finish"}),
-              "masterPartsDataThreeDId": ("master_parts_data_threeds", {
-                  "process": "threeD_Technology_Process", "material": "threeD_Material", "finish": "threeD_Surface_Finish"})}
-    details = {}
-    for id_field, (coll, names) in fields.items():
-        ids = [p[id_field] for p in parts if p.get(id_field)]
-        for d in make[coll].find({"_id": {"$in": ids}}, dict.fromkeys(names.values(), 1)) if ids else []:
-            details[d["_id"]] = {k: str(d[f]).strip() for k, f in names.items() if str(d.get(f) or "").strip()}
-    return details
+# What a quotation page shows of a part, by the field on its line: (collection, fields of the name, what it is).
+_PART_SPECS = {"threeDTechnology": ("threedtechnologies", ("name",), "process"),
+               "threeDMaterial": ("threedmaterials", ("name",), "material"),
+               "threeDPostProcessing": ("threedpostprocessings", ("name",), "finish"),
+               "cncMaterial": ("cnc_materials", ("cnc_material", "cnc_grade"), "material"),
+               "cncSurfaceFinish": ("cnc_surface_finishes", ("cnc_surface_finish",), "finish"),
+               "cncTolerance": ("cnc_tolerances", ("cnc_tolerance",), "tolerance"),
+               "cncHeatTreatment": ("cnc_heat_treatments", ("cnc_heat_treatment",), "heat_treatment")}
+
+
+def part_specs(make: Any, parts: List[Dict[str, Any]]) -> List[Dict[str, str]]:
+    """Process, material, finish, tolerance and heat treatment of each part of a quotation, in order. They come from the
+    part's line, as on the page: the calculation saved for a part keeps the ones it was made for when the line is changed."""
+    specs: List[Dict[str, str]] = [{} for _ in parts]
+    for field, (coll, names, what) in _PART_SPECS.items():
+        ids = {p[field] for p in parts if p.get(field)}
+        found = {d["_id"]: " - ".join(str(d[n]).strip() for n in names if d.get(n))
+                 for d in make[coll].find({"_id": {"$in": list(ids)}}, dict.fromkeys(names, 1))} if ids else {}
+        for spec, p in zip(specs, parts):
+            if found.get(p.get(field)):
+                spec[what] = found[p[field]]
+    return specs
 
 
 _MOST_COMMENTS = 5
@@ -899,7 +910,8 @@ def trace_reference(reference: str, limit: int = 10) -> Dict[str, Any]:
 
         def ordered_version(o):  # with its own parts when the details above them are another version's
             q = (o["quote"] or [{}])[0]
-            return {"quotation_version": q.get("version"), **({} if q.get("_id") == shown["_id"] else _listed_parts(q.get("partsData")))}
+            return {"quotation_version": q.get("version"), **({} if q.get("_id") == shown["_id"] else _listed_parts(
+                q.get("partsData"), part_specs(make, q.get("partsData") or [])))}
 
         def order_value(o):
             inc, ex = _order_values({**o, "quoteId": (o["quote"] or [{}])[0], "companyInfo": company})
@@ -971,7 +983,7 @@ def trace_reference(reference: str, limit: int = 10) -> Dict[str, Any]:
                           "outcome": {k: shown.get(f) or None for k, f in (
                               ("result", "quotationOutcome"), ("reason", "quotationOutcomeReason"), ("remarks", "quotationOutcomeRemarks"))},
                           "certifications": [c.get("name") for c in shown.get("certifications") or []], "admin_comments": _latest_comments(shown),
-                          **_listed_parts(shown.get("partsData"), _part_details(make, shown.get("partsData") or []))} if quotes else None,
+                          **_listed_parts(shown.get("partsData"), part_specs(make, shown.get("partsData") or []))} if quotes else None,
             "supplier_rfqs": [{"rfq": r.get("quotationRefId"), "status": r.get("rfqOfferStatus"), **_listed_parts(r.get("partsData")),
                                "supplier_replies": [_supplier_reply(o, suppliers.get(o.get("supplierId"))) for o in offers if o.get("rfqOfferId") == r["_id"]]} for r in rfqs][:cap],
             "orders": out_orders, "invoices": out_invoices, "mes_jobs": out_jobs, "supplier_pos": out_pos,
