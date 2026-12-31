@@ -38,7 +38,9 @@ class CostLines(unittest.TestCase):
     def test_a_price_the_lines_cannot_explain_is_said_so(self):
         part = {"price1": 5300.43, "Qty": 1}
         self.assertNotIn("note", quote_price._part(part, CALCULATOR, None, 1))
-        self.assertIn("not the calculated price", quote_price._part({**part, "price1": 100}, CALCULATOR, None, 1)["note"])
+        by_hand = quote_price._part({**part, "price1": 100}, CALCULATOR, None, 1)["note"]
+        self.assertIn("not the calculated price", by_hand)
+        self.assertIn("do not suggest a reason", by_hand)
         self.assertIn("quantity 1, not 5", quote_price._part({**part, "Qty": 5}, CALCULATOR, None, 1)["note"])
         self.assertIn("do not add up", quote_price._part(part, {**CALCULATOR, "cnc_material_cost1": 9}, None, 1)["note"])
         self.assertIn("No price calculation", quote_price._part(part, None, None, 1)["note"])
@@ -50,17 +52,34 @@ class CostLines(unittest.TestCase):
         changed = quote_price._part(part, saved, None, 1, {"material": "Brass - C260"})
         self.assertEqual((changed["material"], "finish" in changed), ("Brass - C260", False))  # the page shows no finish either
         self.assertIn("calculated for material Aluminum-AL 6061, but the quotation now has Brass - C260", changed["note"])
+        self.assertIn("none is for Brass - C260", changed["note"])
         self.assertEqual(quote_price._part(part, saved, None, 1)["material"], "Aluminum-AL 6061")  # an old line that names none
+
+
+class TaxLines(unittest.TestCase):
+    def test_each_tax_is_given_with_its_own_rate(self):
+        quote = {"shippingCharge1": 50, "shippingTax1": 18, "shippingTax2": 28, "partsData": [
+            {"price1": 100, "Qty": 2, "tax1": "12", "tax2": "28"}, {"price1": 300, "Qty": 1, "tax1": "12", "tax2": "0"}]}
+        self.assertEqual(quote_price.tax_lines(quote, 1, ["CGST", "SGST"]), [
+            {"tax": "CGST", "rate_percent": 12, "amount": 60}, {"tax": "CGST", "rate_percent": 18, "amount": 9},
+            {"tax": "SGST", "rate_percent": 28, "amount": 70}])
+        self.assertEqual(len(quote_price.tax_lines(quote, 1, ["CGST"])), 2)  # a customer with one tax
+        self.assertEqual(quote_price.tax_lines({}, 1, ["CGST"]), [])
 
 
 @unittest.skipUnless(_LIVE, "database not available")
 class LiveQuotes(unittest.TestCase):
     def test_the_totals_are_the_quotations_pages(self):
         for row in get_quotation_values(limit=8)["quotations"]:
-            got = get_quotation_price_breakdown(row["quotation"], version=row["version"])["totals_by_option"]
+            breakdown = get_quotation_price_breakdown(row["quotation"], version=row["version"])
+            got = breakdown["totals_by_option"]
+            in_order = [got[option]["total"] for option in breakdown["priced_options_cheapest_first"]]
+            self.assertEqual(in_order, sorted(t["total"] for t in got.values() if not isinstance(t, str)), row["quotation"])
             for option in ("rapid", "standard", "economy"):
                 total = got[option.upper()]
                 self.assertEqual(total if isinstance(total, str) else total["total"], row[option] or "not priced", row["quotation"])
+                if not isinstance(total, str):
+                    self.assertAlmostEqual(sum(t["amount"] for t in total["tax_lines"]), total["tax"], delta=0.05, msg=row["quotation"])
 
     def test_most_saved_calculations_are_explained_in_full(self):
         """The two formulas are the ERP's: if it changes one, the lines stop adding up."""

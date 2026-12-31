@@ -254,14 +254,15 @@ def open_page(path: Optional[str], asked_before_here: bool = False) -> OpenPage:
     earlier = ("unless it clearly continues your previous answer about another record" if asked_before_here
                else "even if earlier messages were about another record")
     shown = {k: v for k, v in facts.items() if v not in (None, "", [])}
-    lookup = f" For anything else about it, call {kind.lookup.format(reference)} first." if reference else ""
+    lookup = f" For anything else about {number}, call {kind.lookup.format(reference)} first." if reference else ""
     prompts = kind.prompts
     if reference and kind.also and filter_tools([kind.also.tool])[0]:
         tool, question, about = kind.also
         prompts = (question, *prompts)
-        lookup = f' Look it up first: for {about} {tool.__name__}(reference="{reference}"); for anything else {kind.lookup.format(reference)}.'
+        lookup = f' For a question about {number}, look it up first: for {about} {tool.__name__}(reference="{reference}"); for anything else {kind.lookup.format(reference)}.'
     return OpenPage(str(number), prompts, (
         f"OPEN RECORD: the user has {kind.name} {number} open on their screen: {json.dumps(shown, default=str, ensure_ascii=False)}. "
-        f"'This', 'it' or a question that names no record means {number}, {earlier}. "
-        f"Say its number in the answer. If the question names another record or asks about records in general, answer that instead."
-        + lookup))
+        f"'This', 'it' or a question about one record that it does not name means {number}, {earlier}. "
+        f"Say its number in the answer.{lookup} A question that names another record, or that asks for a report, a register or records in "
+        f"general without saying 'this' or 'it' ('show the scrap report', 'which orders are late?'), is not about {number}: answer it for all records, with the tool "
+        f"for that question, and leave {number} out."))
