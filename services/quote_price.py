@@ -10,10 +10,10 @@ after the calculation, the result says so instead of explaining a price it canno
 
 import logging
 import re
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from core.db import serialize_mongo
-from services.analytics_tools import (_DELIVERY_OPTIONS, _js_num, _reference_base, erp_order_total, get_analytics_db, get_org_currency, part_name, parts_total)
+from services.analytics_tools import (_DELIVERY_OPTIONS, _js_num, _reference_base, erp_order_total, get_analytics_db, get_org_currency, part_name, part_specs, parts_total)
 
 logger = logging.getLogger(__name__)
 
@@ -51,20 +51,30 @@ def cnc_cost_lines(m: Dict[str, Any], option: int) -> Tuple[Dict[str, float], fl
     return {k: round(v, 2) for k, v in lines.items() if round(v, 2)}, margin
 
 
-def _part(p: Dict[str, Any], cnc: Optional[Dict[str, Any]], threed: Optional[Dict[str, Any]], option: int) -> Dict[str, Any]:
+def _made_for_another(spec: Dict[str, str], calculated: Dict[str, Any]) -> List[str]:
+    """A note for the material or finish the price was calculated for, when the quotation's line has another one now."""
+    return [f"The price was calculated for {what} {calculated[what]}, but the quotation now has {spec[what]}: say so."
+            for what in ("material", "finish") if spec.get(what) and calculated.get(what)
+            and re.sub(r"\W", "", spec[what]).lower() != re.sub(r"\W", "", calculated[what]).lower()]
+
+
+def _part(p: Dict[str, Any], cnc: Optional[Dict[str, Any]], threed: Optional[Dict[str, Any]], option: int, spec: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+    spec = spec or {}
     price, qty = _js_num(p.get(f"price{option}")), _js_num(p.get("Qty"))
     out = {"part": part_name(p), "quantity": qty,
            "quoted_price_per_piece": round(price, 2), "quoted_price_for_quantity": round(price * qty, 2)}
     if threed:
-        return {**out, "process": threed.get("threeD_Technology_Process"), "material": threed.get("threeD_Material"),
-                "finish": threed.get("threeD_Surface_Finish"), "calculated_price_per_piece": round(_js_num(threed.get(f"threeD_line_Cost{option}")), 2),
-                "note": "3D printing prices are saved without separate cost lines."}
+        calculated_for = {"process": threed.get("threeD_Technology_Process"), "material": threed.get("threeD_Material"), "finish": threed.get("threeD_Surface_Finish")}
+        return {**out, **(spec or calculated_for), "calculated_price_per_piece": round(_js_num(threed.get(f"threeD_line_Cost{option}")), 2),
+                "note": " ".join(["3D printing prices are saved without separate cost lines.", *_made_for_another(spec, calculated_for)])}
     if not cnc:
-        return {**out, "note": "No price calculation is saved for this part, so its price cannot be broken down."}
+        return {**out, **spec, "note": "No price calculation is saved for this part, so its price cannot be broken down."}
     lines, margin = cnc_cost_lines(cnc, option)
     cost = _js_num(cnc.get(f"cnc_unit_Cost{option}"))
     calculated = cost * (margin or 1)
-    notes = []
+    calculated_for = {"material": cnc.get("cnc_material_grade"), "finish": (cnc.get("cnc_surface_finish") or "").strip() or None,
+                      "tolerance": (cnc.get("cnc_tolerance") or "").strip() or None}
+    notes = _made_for_another(spec, calculated_for)
     if abs(sum(lines.values()) - cost) > _NEAR * max(len(lines), 1):
         notes.append("The saved cost lines do not add up to the saved cost: some were changed after it was worked out. Say so.")
     if abs(calculated - price) > _NEAR:
@@ -73,8 +83,7 @@ def _part(p: Dict[str, Any], cnc: Optional[Dict[str, Any]], threed: Optional[Dic
     if qty and _js_num(cnc.get("cnc_qty")) != qty:
         notes.append(f"The calculation was made for quantity {_js_num(cnc.get('cnc_qty')):g}, not {qty:g}.")
     hours = _js_num(cnc.get("cnc_roughing_time_min")) + _js_num(cnc.get("cnc_finishing_time_min"))
-    return {**out, "material": cnc.get("cnc_material_grade"), "finish": (cnc.get("cnc_surface_finish") or "").strip() or None,
-            "tolerance": (cnc.get("cnc_tolerance") or "").strip() or None, "machining_minutes_per_piece": round(hours, 1),
+    return {**out, **(spec or calculated_for), "machining_minutes_per_piece": round(hours, 1),
             "cost_lines_per_piece": lines, "calculated_cost_per_piece": round(cost, 2),
             "margin_multiplier": margin or None, "calculated_price_per_piece": round(calculated, 2),
             **({"note": " ".join(notes)} if notes else {})}
@@ -131,7 +140,8 @@ def get_quotation_price_breakdown(reference: str, version: Optional[int] = None,
             "currency": cur["currency"], "currency_symbol": cur["currency_symbol"],
             "totals_by_option": {name.upper(): totals(m) or "not priced" for name, m in _DELIVERY_OPTIONS.items()},
             "explained_option": next(name.upper() for name, m in _DELIVERY_OPTIONS.items() if m == method),
-            "parts": [_part(p, cnc.get(p.get("masterPartsDataCNCId")), threed.get(p.get("masterPartsDataThreeDId")), method) for p in parts[:_MOST_PARTS]],
+            "parts": [_part(p, cnc.get(p.get("masterPartsDataCNCId")), threed.get(p.get("masterPartsDataThreeDId")), method, spec)
+                      for p, spec in zip(parts[:_MOST_PARTS], part_specs(db, parts[:_MOST_PARTS]))],
             **({"parts_note": f"The {_MOST_PARTS} most expensive of {len(parts)} parts."} if len(parts) > _MOST_PARTS else {}),
             "rules": "Cost lines are per piece and add up to calculated_cost_per_piece. With a margin_multiplier the calculated price is cost x "
                      "margin: give it as the multiplier (cost x 1.5), never as a percentage margin; without one the price was worked out automatically and has no separate margin: say that, never state a margin of 0. "
