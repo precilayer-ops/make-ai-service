@@ -43,6 +43,15 @@ class CostLines(unittest.TestCase):
         self.assertIn("do not add up", quote_price._part(part, {**CALCULATOR, "cnc_material_cost1": 9}, None, 1)["note"])
         self.assertIn("No price calculation", quote_price._part(part, None, None, 1)["note"])
 
+    def test_a_price_calculated_for_another_material_is_said_so(self):
+        part, saved = {"price1": 5300.43, "Qty": 1}, {**CALCULATOR, "cnc_material_grade": "Aluminum-AL 6061", "cnc_surface_finish": "As Machined "}
+        same = quote_price._part(part, saved, None, 1, {"material": "Aluminum - AL 6061", "finish": "As Machined"})
+        self.assertEqual((same["material"], "note" in same), ("Aluminum - AL 6061", False))
+        changed = quote_price._part(part, saved, None, 1, {"material": "Brass - C260"})
+        self.assertEqual((changed["material"], "finish" in changed), ("Brass - C260", False))  # the page shows no finish either
+        self.assertIn("calculated for material Aluminum-AL 6061, but the quotation now has Brass - C260", changed["note"])
+        self.assertEqual(quote_price._part(part, saved, None, 1)["material"], "Aluminum-AL 6061")  # an old line that names none
+
 
 @unittest.skipUnless(_LIVE, "database not available")
 class LiveQuotes(unittest.TestCase):

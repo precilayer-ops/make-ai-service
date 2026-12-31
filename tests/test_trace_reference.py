@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from bson import ObjectId
 
-from services.analytics_tools import _js_num, _latest_comments, _listed_parts, _reference_base, _supplier_reply, order_row_status, part_name, parts_total, quotation_asked_for
+from services.analytics_tools import _js_num, _latest_comments, _listed_parts, _reference_base, _supplier_reply, order_row_status, part_name, part_specs, parts_total, quotation_asked_for
 
 try:
     from services.analytics_tools import get_analytics_db, get_sc_analytics_db, trace_reference
@@ -53,7 +53,7 @@ class Parts(unittest.TestCase):
         self.assertEqual((parts_total(quote, 1), parts_total(quote, 2), parts_total({}, 1)), (42.5, 0, 0))
 
     def test_a_long_list_says_how_many_there_are(self):
-        got = _listed_parts([{"linePartName": f"P{i}", "Qty": "2", "masterPartsDataCNCId": f"id{i}"} for i in range(20)], {"id0": {"material": "AL6061"}})
+        got = _listed_parts([{"linePartName": f"P{i}", "Qty": "2", } for i in range(20)], [{"material": "AL6061"}] + [{}] * 19)
         self.assertEqual((got["parts_count"], len(got["parts"])), (20, 15))
         self.assertEqual(got["parts"][:2], [{"part": "P0", "quantity": 2, "material": "AL6061"}, {"part": "P1", "quantity": 2}])
         self.assertEqual(_listed_parts([{"partName": "A", "qty": 3}])["parts"], [{"part": "A", "quantity": 3}])
@@ -129,6 +129,21 @@ class TraceOnLiveRecords(unittest.TestCase):
                 break
         if not checked:
             self.skipTest("no order on an older version in this database")
+
+    def test_the_material_is_the_one_on_the_line_not_of_an_older_calculation(self):
+        db = get_analytics_db()
+        changed = 0
+        for q in db["quotes"].find({"partsData.cncMaterial": {"$ne": None}}).sort("_id", -1).limit(60):
+            for p, spec in zip(q["partsData"], part_specs(db, q["partsData"])):
+                line = db["cnc_materials"].find_one({"_id": p.get("cncMaterial")})
+                if not line:
+                    continue
+                self.assertEqual(spec["material"], f"{line['cnc_material'].strip()} - {line['cnc_grade'].strip()}", q["RefId"])
+                saved = db["master_part_data_cncs"].find_one({"_id": p.get("masterPartsDataCNCId")}) or {}
+                changed += line["cnc_material"].strip() not in (saved.get("cnc_material_grade") or line["cnc_material"])
+            if changed >= 3:
+                return
+        self.skipTest("no part whose material was changed after its price was calculated")
 
     def test_an_order_on_another_version_than_the_details_lists_its_own_parts(self):
         db = get_analytics_db()
