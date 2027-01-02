@@ -94,6 +94,12 @@ class MessyQuotations(unittest.TestCase):
                 want = page[by_ref[(row["quotation"], row["version"])]]
                 for got, exp in zip((row["rapid"], row["standard"], row["economy"]), want):
                     self.assertAlmostEqual(got, exp, delta=0.01)
+            cards = analytics_tools._quotation_cards(quotes, datetime.utcnow())
+            latest = {str(q["_id"]) for q in analytics_tools._latest_per_ref(cards["every"])}
+            self.assertEqual(len(latest), res["quotations_on_page"])
+            self.assertGreater(len(latest), len(res["quotations"]))  # the totals are of every quotation, not of those listed
+            for got, exp in zip(res["total_value_of_all"].values(), zip(*(page[i] for i in latest))):
+                self.assertAlmostEqual(got, sum(exp), delta=0.5)
             rapid = [r["rapid"] for r in res["quotations"]]
             self.assertEqual(rapid, sorted(rapid, reverse=True))
 

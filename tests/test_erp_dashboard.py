@@ -204,9 +204,19 @@ class SameAsTheDashboardCodeOnLiveRecords(unittest.TestCase):
     def test_the_tool_lists_every_overdue_order_the_tracker_counts(self):
         r = get_erp_dashboard_summary(limit=50)
         self.assertNotIn("error", r)
-        overdue = next(row for row in r["cedd_tracker"] if row["row"] == "CEDD Overdue")
+        overdue = next(row for row in r["cedd_all_years"] if row["row"] == "CEDD Overdue")
         self.assertEqual(len(r["cedd_overdue_orders"]), min(overdue["count"], 50))
         self.assertTrue(all(o["days_overdue"] is None or o["days_overdue"] >= 0 for o in r["cedd_overdue_orders"]))
+
+    def test_late_orders_of_earlier_years_are_still_counted(self):
+        """On 1 January the page's year filter left no overdue orders, though last year's were still open and late."""
+        db, now = get_analytics_db(), datetime.now(timezone.utc)
+        processes = [-1, *CORE_PROCESS_IDS]
+        late = {o["_id"] for o in dashboard_panels(*read_records(db, list(range(12)), list(range(2015, now.year + 1)), processes),
+                                                   [], [], processes, now)["cedd_overdue_orders"]}
+        count = {y: next(row["count"] for row in get_erp_dashboard_summary(year=y)["cedd_all_years"] if row["row"] == "CEDD Overdue")
+                 for y in (None, now.year - 1)}
+        self.assertEqual(count, {None: len(late), now.year - 1: len(late)})
 
 
 if __name__ == "__main__":
