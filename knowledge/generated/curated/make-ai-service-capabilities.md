@@ -23,7 +23,7 @@
 ## 3. MAKE (ERP) Analytics & Overdue Sales Orders
 * **`get_customer_order_rankings(year, top_n, sort_by)`** (`services/analytics_tools.py`):
   * Ranks top customers by order count, total spend, and AOV (sales orders not refunded or cancelled).
-* **Overdue sales orders**: orders past their customer expected delivery date (CEDD), from `get_erp_dashboard_summary` (`services/erp_dashboard.py`), the ERP admin Dashboard's CEDD Tracker.
+* **Overdue sales orders**: orders past their customer expected delivery date (CEDD), from `get_erp_dashboard_summary` (`services/erp_dashboard.py`), by the rules of the ERP admin Dashboard's CEDD Tracker but for orders created in any year (the Dashboard shows one year at a time).
 * **Overdue invoices**: `get_customer_invoice_status_summary` gives outstanding invoices (Sent unpaid, plus Approved and Shipment notified not yet paid) and the overdue ones among them (due date passed).
 * **`get_sales_analytics`**: Monthly/annual sales and invoiced turnover breakdowns.
 * **`get_rfq_quote_summary`**: RFQ volume, quote conversions, and win/loss rates.

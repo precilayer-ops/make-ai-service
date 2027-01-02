@@ -145,6 +145,21 @@ def _is_followup(text: str) -> bool:
     return bool(text) and len(text.split()) <= 12 and bool(_FOLLOWUP.search(text.strip()))
 
 
+_PERIOD = re.compile(
+    r"\b((19|20)\d\d|\d\d-\d\d|fy ?\d*|ytd|annual(ly)?|years?|yearly|quarter(s|ly)?|q[1-4]|months?|monthly|weeks?|weekly|days|"
+    r"since|jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|(in|of|since|until|by|from|to) may|may \d+|june?|july?|aug(ust)?|sept?(ember)?|"
+    r"oct(ober)?|nov(ember)?|dec(ember)?)\b",
+    _I,
+)
+
+
+def names_period(text: str, earlier_user_texts: List[str]) -> bool:
+    """True when the message, or one of the last few questions when it is a short follow-up, names a year or another period."""
+    if _is_followup(text):
+        text = " ".join([*earlier_user_texts[-3:], text])
+    return bool(_PERIOD.search(text or ""))
+
+
 def followup_note(text: str, earlier_user_texts: List[str]) -> str:
     """For a short follow-up, a note telling the model which earlier question it continues (empty otherwise)."""
     if not earlier_user_texts or not _is_followup(text):
