@@ -470,7 +470,7 @@ def get_quotation_values(year: Optional[int] = None, option: str = "rapid", limi
     """
     Lists the quotations, each with its customer, company, date, card and value, ranked by value, with the totals the admin
     Quotations page shows for its three delivery options (RAPID, STANDARD, ECONOMY): parts at that option's price times quantity, plus shipping, certification and tax. Use this when
-    asked which quotation has the highest value, for the largest or top quotations by value, for a list of quotations
+    asked for the total value of all quotations, which quotation has the highest value, for the largest or top quotations by value, for a list of quotations
     with their customers and values, or for a quotation's overall value. For which customers have the most quotations on a
     card (most cancelled, most completed, most waiting), pass count_by_customer_on.
 
@@ -552,12 +552,15 @@ def get_quotation_values(year: Optional[int] = None, option: str = "rapid", limi
             "ranked_by": names[method],
             **by_customer,
             "quotations_on_page": len(listed),
+            "total_value_of_all": {name.lower(): round(sum(total(q, m) for q in listed), 2) for m, name in names.items()},
             "quotations": [row(q) for q in listed[:min(max(int(limit or 10), 1), 50)]],
             **({"highest_on_any_option": {"quotation": best[2].get("RefId"), "option": names[best[1]], "total": best[0]}} if other else {}),
             "rules": "Each quotation once, at its latest version, as on the Quotations page's All card. A total is that delivery option's "
                      "parts price times quantity plus shipping, certification and tax, in the organization currency: the page's "
                      "Organization Currency column shows the RAPID total, and its RAPID, STANDARD and ECONOMY columns show the totals "
-                     "in the customer's currency. Another option of a quotation can be higher than the one ranked by.",
+                     "in the customer's currency. Another option of a quotation can be higher than the one ranked by. "
+                     "total_value_of_all adds up every quotation on the page for each option, cancelled ones and those that became "
+                     "orders included; the options are alternatives, so never add them together.",
         }
     except Exception as e:  # noqa: BLE001
         logger.error(f"Error in get_quotation_values: {e}")

@@ -24,13 +24,14 @@ from core.guardrails import (
     should_force_tool,
     wants_technical,
 )
-from core.intent import callable_tools, challenge_note, draft_note, followup_note, nc_context, outside_letter, resolve_intent, select_tools, supplier_letter
+from core.intent import callable_tools, challenge_note, draft_note, followup_note, names_period, nc_context, outside_letter, resolve_intent, select_tools, supplier_letter
 from core.progress import BACKUP_MODEL, CORRECTING, READING, START, StatusTracker, tool_status
 from core.numfmt import indian_grouping
 from core.timefmt import india_times
 from core.verify import check_answer, checks_apply, closing_note, repair_figures, repair_notice
 from core.prompts import UPLOAD_DIR, get_system_instruction_async, today_note
 from schemas.chat import ChatMessage, ChatResponse
+from core.tool_topics import narrow_to_topics, show_more_tools
 from core.access import denied_tool_reply, filter_tools, without_internal_notes
 from services.action_cards import ASK_COMMENT, card_request, cards_from, cards_text, comment_without_text, not_saved_note, without_card_turns
 from services.nc_tools import add_source, start_sources
@@ -43,7 +44,7 @@ _BEDROCK_MAX_DOC_BYTES = 4_500_000
 _ENGINEERING_KEYWORDS = (
     "gd&t", "gdt", "tolerance", "blueprint", "2d drawing", "cam", "fixture",
     "feeds and speeds", "feed rate", "rpm", "chatter", "dfm", "thin wall",
-    "ncr", "capa", "root cause", "surface finish", "ra ", "anodiz", "heat treat",
+    "surface finish", "ra ", "anodiz", "heat treat",
     "passivat", "milling setup", "turning setup", "workholding", "step ", ".stp",
 )
 
@@ -291,6 +292,39 @@ def _execute_tool(registry: Dict[str, Callable[..., Any]], name: str, tool_input
         return json.dumps({"error": str(e)})
 
 
+def _tool_setup(
+    intent: str, permitted: List[Callable[..., Any]], user_text: str, earlier: List[str], page_note: str = "",
+    card_tools: Optional[List[Callable[..., Any]]] = None,
+) -> Tuple[Dict[str, Any], Dict[str, Any], Dict[str, Callable[..., Any]]]:
+    """The tools offered at first (those for the question's subject), the full list for when they turn out not to be
+    enough, and the functions a call may run."""
+    cards = card_tools or []
+    full = select_tools(intent, permitted, nc_context(user_text, earlier))
+    offered = narrow_to_topics(full, intent, user_text, earlier, page_note)
+    registry = {**callable_tools(full + cards, permitted + cards), show_more_tools.__name__: show_more_tools}
+    configs = [build_bedrock_tool_config(tools + cards)[0] for tools in (offered, full)]
+    if not names_period(user_text, earlier):
+        for config in configs:
+            _without_year(config)
+    return configs[0], configs[1], registry
+
+
+def _without_year(tool_config: Dict[str, Any]) -> None:
+    """Take the optional year filter off the tools. The model filled in the current year by itself for questions that
+    named no period, and in January answered that there were no records. The ERP dashboard keeps it: without a year it
+    shows the current one, not all time."""
+    for tool in tool_config["tools"]:
+        spec = tool["toolSpec"]
+        if spec["name"] != "get_erp_dashboard_summary":
+            spec["inputSchema"]["json"]["properties"].pop("year", None)
+
+
+def _needs_more_tools(tool_uses: List[Dict[str, Any]], tool_config: Dict[str, Any]) -> bool:
+    """True when the model asked for the remaining tools, or called one it was not offered."""
+    offered = {t["toolSpec"]["name"] for t in tool_config["tools"]} - {show_more_tools.__name__}
+    return any(tu["name"] not in offered for tu in tool_uses)
+
+
 _CACHE_POINT = {"cachePoint": {"type": "default"}}
 
 
@@ -439,6 +473,9 @@ async def _execute_tool_uses(
             return json.dumps({"note": "You already made this exact call; its result is earlier in the conversation. "
                                        "Answer the user now using that result, or state what could not be found."})
         seen.add(key)
+        if tu["name"] == show_more_tools.__name__:  # not a lookup: an answer after it alone still has no data behind it
+            logger.info("The model asked for the tools left out for this question")
+            return show_more_tools()
         usage_totals["tool_calls_count"] += 1
         usage_totals["tool_names"].append(tu["name"])
         return await asyncio.to_thread(_execute_tool, registry, tu["name"], tu.get("input") or {})
@@ -540,6 +577,7 @@ class LLMRouter:
         intent: str = "unknown",
         usage_totals: Optional[Dict[str, Any]] = None,
         user_text: str = "",
+        full_tool_config: Optional[Dict[str, Any]] = None,
     ) -> Tuple[str, str, Dict[str, Any]]:
         """Execute multi-round Bedrock Converse tool-calling loop and accumulate token usage."""
         client = self.bedrock_client
@@ -612,6 +650,8 @@ class LLMRouter:
 
             tool_uses = [b["toolUse"] for b in out_msg.get("content", []) if "toolUse" in b]
             tool_results = await _execute_tool_uses(registry, tool_uses, usage_totals, seen_calls)
+            if full_tool_config is not None and _needs_more_tools(tool_uses, tool_config):
+                tool_config = full_tool_config
             working_msgs.append({"role": "user", "content": _with_budget_notice(tool_results, round_idx)})
 
         return _EMPTY_ANSWER, "max_tokens", usage_totals
@@ -653,15 +693,13 @@ class LLMRouter:
             if not disable_tools:
                 sys_prompt += followup_note(user_text, earlier_user_texts(prompt, messages))
             if disable_tools:
-                tool_config, registry = None, {}
+                tool_config, full_tool_config, registry = None, None, {}
             else:
                 logger.info(f"Chat intent={intent}")
                 start_sources(earlier_user_texts(prompt, messages) + [user_text])
                 permitted, access_note = filter_tools(ERP_ANALYTICS_TOOLS)
-                allowed_tools = select_tools(intent, permitted, nc_context(user_text, earlier_user_texts(prompt, messages)))
                 sys_prompt += access_note
-                tool_config, _ = build_bedrock_tool_config(allowed_tools)
-                registry = callable_tools(allowed_tools, permitted)
+                tool_config, full_tool_config, registry = _tool_setup(intent, permitted, user_text, earlier_user_texts(prompt, messages))
             temp_val = float(temperature if temperature is not None else 0.2)
             last_err: Optional[Exception] = None
             carry = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
@@ -672,7 +710,7 @@ class LLMRouter:
                     text, stop_reason, usage_totals = await self._run_bedrock_converse(
                         m_id, converse_msgs, sys_prompt, temp_val, tool_config, registry,
                         force_tool=force_tool, require_code=(intent == "app_howto"), intent=intent,
-                        usage_totals=attempt, user_text=user_text,
+                        usage_totals=attempt, user_text=user_text, full_tool_config=full_tool_config,
                     )
                     for k, v in carry.items():
                         usage_totals[k] += v
@@ -746,17 +784,16 @@ class LLMRouter:
             if not disable_tools:
                 sys_prompt += followup_note(user_text, earlier_user_texts(prompt, messages))
             if disable_tools:
-                tool_config, registry = None, {}
+                tool_config, full_tool_config, registry = None, None, {}
             else:
                 logger.info(f"Chat intent={intent}")
                 start_sources(earlier_user_texts(prompt, messages) + [user_text])
                 permitted, access_note = filter_tools(ERP_ANALYTICS_TOOLS)
                 if to_outsider:
                     permitted = without_internal_notes(permitted, to_supplier=supplier_letter(user_text, page_note))
-                allowed_tools = select_tools(intent, permitted, nc_context(user_text, earlier_user_texts(prompt, messages))) + card_tools
                 sys_prompt += access_note
-                tool_config, _ = build_bedrock_tool_config(allowed_tools)
-                registry = callable_tools(allowed_tools, permitted + card_tools)
+                tool_config, full_tool_config, registry = _tool_setup(
+                    intent, permitted, user_text, earlier_user_texts(prompt, messages), page_note, card_tools)
             require_code = intent == "app_howto"
             tail_note = "\n\n".join(n for n in (page_note, _turn_notes(intent, user_text, converse_msgs), card_rules) if n)
             page_facts = [{"role": "user", "content": [{"text": page_note}]}] if page_note else []  # the answer may state them
@@ -915,6 +952,8 @@ class LLMRouter:
                                 yield f"data: {json.dumps({'card': card, 'done': False})}\n\n"
                             yield f"data: {json.dumps({'text': '', 'done': True, 'model': m_id, 'usage': _reported(usage_totals)})}\n\n"
                             return
+                        if full_tool_config is not None and _needs_more_tools(tool_uses, tool_config):
+                            tool_config = full_tool_config
                         working_msgs.append({"role": "user", "content": _with_budget_notice(tool_results, round_idx)})
 
                     yield f"data: {json.dumps({'text': _EMPTY_ANSWER, 'done': False})}\n\n"

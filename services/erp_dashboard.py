@@ -347,6 +347,22 @@ def _date_ranges(field: str, months: List[int], years: List[int]) -> List[Dict[s
     return out
 
 
+def _read_orders(db: Any, where: List[Dict[str, Any]], processes: List[int]) -> List[Dict[str, Any]]:
+    """Orders with their invoices, customer, quotation and issues, as the page reads them; `where` holds the conditions on the order."""
+    return list(db["checkouts"].aggregate([
+        {"$match": {"$and": [*where, {"status": {"$nin": ["cancelled", "refunded"]}}]}},
+        {"$lookup": {"from": "invoices", "localField": "_id", "foreignField": "salesOrderId", "as": "invoicesForOrder"}},
+        {"$lookup": {"from": "users", "localField": "userId", "foreignField": "_id", "as": "userId"}},
+        {"$unwind": "$userId"},
+        {"$lookup": {"from": "quotes", "localField": "quoteId", "foreignField": "_id", "as": "quoteId"}},
+        {"$lookup": {"from": "companies", "localField": "userId.companySiteId", "foreignField": "_id", "as": "companyInfo"}},
+        {"$unwind": {"path": "$companyInfo", "preserveNullAndEmptyArrays": True}},
+        {"$lookup": {"from": "issues", "localField": "_id", "foreignField": "orderId", "as": "issuesForOrder"}},
+        {"$unwind": {"path": "$quoteId"}},
+        {"$match": {"quoteId.selectedProcess": {"$in": processes}}},
+    ]))
+
+
 def read_records(db: Any, months: List[int], years: List[int], processes: List[int]) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]]]:
     """(quotes, orders, invoices) as fetchDashboardDataForMake reads them for these filters (no company or user filter)."""
     quotes = list(db["quotes"].aggregate([
@@ -364,18 +380,7 @@ def read_records(db: Any, months: List[int], years: List[int], processes: List[i
         {"$unwind": "$latestDocuments"},
         {"$replaceRoot": {"newRoot": "$latestDocuments"}},
     ]))
-    orders = list(db["checkouts"].aggregate([
-        {"$lookup": {"from": "invoices", "localField": "_id", "foreignField": "salesOrderId", "as": "invoicesForOrder"}},
-        {"$lookup": {"from": "users", "localField": "userId", "foreignField": "_id", "as": "userId"}},
-        {"$unwind": "$userId"},
-        {"$lookup": {"from": "quotes", "localField": "quoteId", "foreignField": "_id", "as": "quoteId"}},
-        {"$lookup": {"from": "companies", "localField": "userId.companySiteId", "foreignField": "_id", "as": "companyInfo"}},
-        {"$unwind": {"path": "$companyInfo", "preserveNullAndEmptyArrays": True}},
-        {"$lookup": {"from": "issues", "localField": "_id", "foreignField": "orderId", "as": "issuesForOrder"}},
-        {"$unwind": {"path": "$quoteId"}},
-        {"$match": {"$and": [{"$or": _date_ranges("createdAt", months, years)}, {"status": {"$nin": ["cancelled", "refunded"]}},
-                             {"quoteId.selectedProcess": {"$in": processes}}]}},
-    ]))
+    orders = _read_orders(db, [{"$or": _date_ranges("createdAt", months, years)}], processes)
     # InvoiceModel.find({}) with salesOrderId (and its quoteId) populated; a reference that finds nothing becomes null
     invoices = list(db["invoices"].find({}))
     so_ids = list({i["salesOrderId"] for i in invoices if isinstance(i.get("salesOrderId"), ObjectId)})
@@ -422,6 +427,12 @@ def _processes(text: Optional[str]) -> Tuple[List[int], List[str]]:
     return (picked, [names[p] for p in picked]) if picked else ([-1, *CORE_PROCESS_IDS], ["All Processes"])
 
 
+def _cedd_rows(tracker: Dict[str, Any]) -> List[Dict[str, Any]]:
+    return [_row(label, *tracker[k]) for label, k in (
+        ("CEDD Overdue", "overdue"), ("Less than 7 Days", "within_7_days"), ("7-14 Days", "7_to_14_days"),
+        ("Greater than 14 Days", "over_14_days"))]
+
+
 def _row(label: str, count: Any, inc: float, ex: float) -> Dict[str, Any]:
     return {"row": label, "count": count, "value_inc_tax": round(inc, 2), "value_ex_tax": round(ex, 2)}
 
@@ -433,7 +444,8 @@ def get_erp_dashboard_summary(year: Optional[int] = None, months: Optional[str] 
     shipped, completed orders, sales order issues), Process Selected Summary, CEDD Tracker (in-progress orders by customer
     expected delivery date: overdue, within 7 days, 7-14 days, over 14 days), Lead Time Tracker (average days, early and
     late orders) and Invoice Summary, each with count and value with and without tax. Use it for questions about that
-    dashboard and for orders past or near their CEDD (cedd_overdue_orders lists the overdue ones).
+    dashboard and for orders past or near their CEDD: cedd_all_years counts them whatever year they were created in, and
+    cedd_overdue_orders lists the overdue ones.
 
     Args:
         year: Calendar year of creation, like the page's year filter. Omit for the current year (the page's default).
@@ -449,9 +461,12 @@ def get_erp_dashboard_summary(year: Optional[int] = None, months: Optional[str] 
         db = get_analytics_db()
         quotes, orders, invoices = read_records(db, mo, [yr], procs)
         p = dashboard_panels(quotes, orders, invoices, mo, [yr], procs, now)
+        # the page's tracker drops an order that is still late once its year is over, so late orders are also counted over all years
+        open_orders = _read_orders(db, [{"customerExpectedDeliveryDate": {"$ne": None}}, {"isCompleted": {"$ne": True}}], procs)
+        every_year = dashboard_panels([], open_orders, [], [], [], procs, now)
         s, c, lt, inv = p["orders_summary"], p["cedd_tracker"], p["lead_time_tracker"], p["invoice_summary"]
         today = now.replace(tzinfo=None)
-        overdue = sorted(p["cedd_overdue_orders"], key=lambda o: _ms(o["customerExpectedDeliveryDate"], 0.0))
+        overdue = sorted(every_year["cedd_overdue_orders"], key=lambda o: _ms(o["customerExpectedDeliveryDate"], 0.0))
         cap = min(max(int(limit or 50), 1), 100)
         return serialize_mongo({
             "page": "ERP admin Dashboard",
@@ -460,16 +475,16 @@ def get_erp_dashboard_summary(year: Optional[int] = None, months: Optional[str] 
                 ("Quotations", "quotations"), ("In Progress Orders", "in_progress"), ("Shipped Orders", "shipped"),
                 ("Orders Completed", "completed"), ("Sales Order Issues", "issues"))],
             "process_selected_summary": [_row(r["name"], r["orders"], r["value_inc_tax"], r["value_ex_tax"]) for r in p["process_summary"]],
-            "cedd_tracker": [_row(label, *c[k]) for label, k in (
-                ("CEDD Overdue", "overdue"), ("Less than 7 Days", "within_7_days"), ("7-14 Days", "7_to_14_days"),
-                ("Greater than 14 Days", "over_14_days"))],
-            "cedd_overdue_listed": f"{min(cap, len(overdue))} of {len(overdue)} orders past their CEDD (the CEDD Overdue row's count); "
-                                   "give the row's count and value as the total",
+            "cedd_tracker": _cedd_rows(c),
+            "cedd_all_years": _cedd_rows(every_year["cedd_tracker"]),
+            "cedd_overdue_listed": f"{min(cap, len(overdue))} of {len(overdue)} orders past their CEDD, of every year (cedd_all_years' CEDD "
+                                   "Overdue row); give that row's count and value as the total",
             "cedd_overdue_orders": [{
                 "order_ref": o.get("RefId"),
                 "customer": ((o.get("companyInfo") or {}).get("companyName")
                              or " ".join(x for x in ((o.get("userId") or {}).get("firstName"), (o.get("userId") or {}).get("lastName")) if x) or None),
                 "customer_po": o.get("purchaseOrderNumber"),
+                "order_date": o["createdAt"].date().isoformat() if isinstance(o.get("createdAt"), datetime) else None,
                 "cedd": o["customerExpectedDeliveryDate"].date().isoformat() if isinstance(o.get("customerExpectedDeliveryDate"), datetime) else o.get("customerExpectedDeliveryDate"),
                 "days_overdue": (today - o["customerExpectedDeliveryDate"]).days if isinstance(o.get("customerExpectedDeliveryDate"), datetime) else None,
                 "value_inc_tax": round(_order_values(o)[0], 2), "value_ex_tax": round(_order_values(o)[1], 2),
@@ -487,7 +502,9 @@ def get_erp_dashboard_summary(year: Optional[int] = None, months: Optional[str] 
                 "quotations": "Count: latest logged version of each quotation not yet ordered or cancelled (the 45-day rule of the Quotations "
                               "page does not apply here). Value: all those latest versions, ordered and cancelled included, at the first ship method.",
                 "in_progress": "Not completed, not shipped, no open issue, and quantities not all on invoices or an invoice neither shipped nor delivered.",
-                "cedd_tracker": "In-progress orders by customer expected delivery date (CEDD) against today; orders without a CEDD are on no row.",
+                "cedd_tracker": "In-progress orders by customer expected delivery date (CEDD) against today; orders without a CEDD are on no row. "
+                                "cedd_tracker is the page's: only orders created in the chosen year and months. cedd_all_years and "
+                                "cedd_overdue_orders ignore the year and months, so their counts can be higher than the page's.",
                 "lead_time": "Sales Orders (avg days): days from order to completion, counting today for orders not completed. Quotations "
                              "(avg days) shows 0 on this page because it does not read the quote sent date; for quote turnaround use the "
                              "Spend Dashboard's process timing. Early or late: the last invoice shipped date against the CEDD.",

@@ -45,6 +45,10 @@ class TestBedrockLLMRouter(unittest.TestCase):
         self.assertEqual(prov2, "bedrock")
         self.assertEqual(eng_cands[0], settings.BEDROCK_ENG_MODEL)
 
+        # records questions, and words that only contain "capa", are not engineering
+        for text in ("Show open NCRs", "Which CAPAs are overdue?", "Top root causes of NCRs", "How much machine capacity is free?"):
+            self.assertEqual(select_bedrock_models(text, None, None, "auto")[1][0], settings.BEDROCK_FAST_MODEL, text)
+
         prov3, media_cands = select_bedrock_models("Quote this drawing", None, None, "auto", has_media=True)
         self.assertEqual(prov3, "bedrock")
         self.assertEqual(media_cands[0], settings.BEDROCK_ENG_MODEL)
